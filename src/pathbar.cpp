@@ -42,12 +42,6 @@ PathBar::PathBar(QWidget *parent) : QWidget(parent)
     m_edit = new QLineEdit;
     m_edit->installEventFilter(this);
     m_edit->setPlaceholderText(i18n("Ruta o dirección (sftp://usuario@servidor, smb://, ftp://)"));
-    auto *fsm = new QFileSystemModel(this);
-    fsm->setFilter(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
-    fsm->setRootPath("/");
-    auto *comp = new QCompleter(fsm, this);
-    comp->setCaseSensitivity(Qt::CaseInsensitive);
-    m_edit->setCompleter(comp);
     m_stack->addWidget(m_edit);
     connect(m_edit, &QLineEdit::returnPressed, this, &PathBar::submit);
 
@@ -142,6 +136,26 @@ void PathBar::submit()
     emit navigate(QDir::cleanPath(t));
 }
 
+// Folder completion only while the path is being typed: the model behind it
+// runs a thread and an inotify watch for as long as it exists.
+void PathBar::setCompleting(bool on)
+{
+    if (on == (m_edit->completer() != nullptr)) return;
+    if (!on) {
+        QCompleter *comp = m_edit->completer();
+        m_edit->setCompleter(nullptr);
+        comp->model()->deleteLater();
+        comp->deleteLater();
+        return;
+    }
+    auto *fsm = new QFileSystemModel(this);
+    fsm->setFilter(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
+    fsm->setRootPath("/");
+    auto *comp = new QCompleter(fsm, this);
+    comp->setCaseSensitivity(Qt::CaseInsensitive);
+    m_edit->setCompleter(comp);
+}
+
 bool PathBar::eventFilter(QObject *o, QEvent *e)
 {
     if (o == m_edit) {
@@ -150,7 +164,11 @@ bool PathBar::eventFilter(QObject *o, QEvent *e)
             m_edit->setText(m_path);
             return true;
         }
-        if (e->type() == QEvent::FocusOut && !m_edit->completer()->popup()->isVisible()) showCrumbs();
+        if (e->type() == QEvent::FocusIn) setCompleting(true);
+        if (e->type() == QEvent::FocusOut && !(m_edit->completer() && m_edit->completer()->popup()->isVisible())) {
+            showCrumbs();
+            setCompleting(false);
+        }
     }
     return QWidget::eventFilter(o, e);
 }

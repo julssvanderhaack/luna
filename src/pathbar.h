@@ -33,6 +33,7 @@ private:
     void scheduleRebuild();
     void submit();
     void showCrumbs();
+    void setCompleting(bool on);
     QString m_path;
     bool m_rebuildPending = false;
     int m_lastWidth = -1;

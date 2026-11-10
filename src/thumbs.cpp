@@ -19,6 +19,7 @@
 #include <QTransform>
 #include <exiv2/exiv2.hpp>
 #include <poppler-qt6.h>
+#include <malloc.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -51,6 +52,45 @@ QImage fit(const QImage &img)
     if (img.isNull()) return img;
     if (img.width() <= kSize && img.height() <= kSize) return img;
     return img.scaled(kSize, kSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
+// Thumb::MTime of a cached thumbnail, read from the PNG's own tEXt chunks.
+// QImageReader::text() can't be used: Qt 6.12 splits text at the first ':'
+// and turns "Thumb::MTime" into a key "Thumb", so a cache lookup through it
+// never matched and every visible thumbnail was made again on each visit.
+qint64 pngMTime(const QString &file)
+{
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly)) return -1;
+    const QByteArray head = f.read(64 * 1024);   // text chunks come before the pixels
+    if (!head.startsWith("\x89PNG\r\n\x1a\n")) return -1;
+    qsizetype at = 8;
+    while (at + 12 <= head.size()) {
+        const auto *b = reinterpret_cast<const uchar *>(head.constData() + at);
+        const quint32 len = quint32(b[0]) << 24 | quint32(b[1]) << 16 | quint32(b[2]) << 8 | b[3];
+        const QByteArray type = head.mid(at + 4, 4);
+        if (type == "IDAT" || type == "IEND" || len > quint32(head.size() - at - 12)) break;
+        if (type == "tEXt" || type == "iTXt") {
+            const QByteArray data = head.mid(at + 8, len);
+            const int nul = data.indexOf('\0');
+            if (nul > 0 && data.left(nul) == "Thumb::MTime") {
+                QByteArray value = data.mid(nul + 1);
+                // iTXt: compression flag, method, language\0, translated keyword\0
+                if (type == "iTXt") {
+                    if (value.size() < 2 || value.at(0) != 0) return -1;
+                    const int lang = value.indexOf('\0', 2);
+                    const int key = lang < 0 ? -1 : value.indexOf('\0', lang + 1);
+                    if (key < 0) return -1;
+                    value = value.mid(key + 1);
+                }
+                bool ok = false;
+                const qint64 t = value.trimmed().toLongLong(&ok);
+                return ok ? t : -1;
+            }
+        }
+        at += 12 + qsizetype(len);
+    }
+    return -1;
 }
 
 // Last time each thumbnail was asked for (by painting): jobs for items that
@@ -160,7 +200,17 @@ Thumbs &Thumbs::get()
     return t;
 }
 
-Thumbs::Thumbs() { m_mem.setMaxCost(96 * 1024); }   // ~96 MB of pixmaps
+Thumbs::Thumbs()
+{
+    m_mem.setMaxCost(96 * 1024);   // ~96 MB of pixmaps
+    // Decoding photos on several threads leaves megabytes freed but still
+    // held by glibc's per-thread arenas; hand them back once the batch is over.
+    m_trim.setSingleShot(true);
+    m_trim.setInterval(2000);
+    connect(&m_trim, &QTimer::timeout, this, [this] {
+        if (m_pending.isEmpty()) malloc_trim(0);
+    });
+}
 
 bool Thumbs::canThumb(const QString &mime, qint64 size)
 {
@@ -201,9 +251,9 @@ QPixmap Thumbs::thumbnail(const QString &path, qint64 mtime, const QString &mime
         }
         // 1) any freedesktop cache size already made by Luna, Nautilus…
         for (const char *dir : {"large", "x-large", "normal"}) {
-            QImageReader r(cacheDir(dir) + '/' + hash + ".png");
-            if (r.canRead() && r.text("Thumb::MTime").toLongLong() == mtime) {
-                QImage img = r.read();
+            const QString cached = cacheDir(dir) + '/' + hash + ".png";
+            if (pngMTime(cached) == mtime) {
+                QImage img(cached, "png");
                 if (!img.isNull()) {
                     post(img, true);
                     return;
@@ -254,6 +304,7 @@ void Thumbs::deliver(const QString &path, qint64 mtime, const QImage &img, bool 
     }
     m_pending.remove(key);
     m_preview.remove(key);
+    if (m_pending.isEmpty()) m_trim.start();
     {
         QMutexLocker l(&wantedMutex);   // done with it: keep the map small
         wanted.remove(key);

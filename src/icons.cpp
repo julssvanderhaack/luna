@@ -96,13 +96,7 @@ private:
 
 QString gsettingsIconTheme()
 {
-    QProcess p;
-    p.start("gsettings", {"get", "org.gnome.desktop.interface", "icon-theme"});
-    if (p.waitForFinished(1500)) {
-        QString t = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
-        t.remove('\'');
-        if (!t.isEmpty()) return t;
-    }
+    if (const QString t = Theme::desktopSetting("icon-theme"); !t.isEmpty()) return t;
     QSettings gtk(QDir::homePath() + "/.config/gtk-3.0/settings.ini", QSettings::IniFormat);
     return gtk.value("Settings/gtk-icon-theme-name", "Adwaita").toString();
 }
@@ -212,6 +206,14 @@ void Icons::reload()
     m_cache.clear();
     m_emblemed.clear();
     m_gtkTheme = Settings::get().iconTheme.isEmpty() ? gsettingsIconTheme() : Settings::get().iconTheme;
+    // The XDG icon folders, whatever Qt's platform plugin would have said
+    // (without one, offscreen for instance, it says none).
+    QStringList paths = QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, "icons", QStandardPaths::LocateDirectory);
+    if (const QString dot = QDir::homePath() + "/.icons"; QFileInfo(dot).isDir()) paths.prepend(dot);
+    paths << ":/icons";
+    paths.removeDuplicates();
+    QIcon::setThemeSearchPaths(paths);
+    if (QIcon::fallbackSearchPaths().isEmpty() && QFileInfo("/usr/share/pixmaps").isDir()) QIcon::setFallbackSearchPaths({"/usr/share/pixmaps"});
     QIcon::setThemeName(m_gtkTheme);
     QIcon::setFallbackThemeName("hicolor");
     m_special.clear();

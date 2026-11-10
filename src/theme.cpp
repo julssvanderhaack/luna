@@ -6,6 +6,7 @@
 #include <QFontDatabase>
 #include <QHash>
 #include <QPalette>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QTextStream>
 
@@ -33,9 +34,36 @@ static QHash<QString, QString> readColors()
     return c;
 }
 
+static QHash<QString, QString> &desktopCache()
+{
+    static QHash<QString, QString> c;
+    return c;
+}
+static bool desktopRead = false;
+
+QString Theme::desktopSetting(const QString &key)
+{
+    if (!desktopRead) {
+        desktopRead = true;
+        QProcess p;
+        p.start("gsettings", {"list-recursively", "org.gnome.desktop.interface"});
+        if (p.waitForFinished(1500))
+            for (const QString &line : QString::fromUtf8(p.readAllStandardOutput()).split('\n')) {
+                const QStringList f = line.split(' ');
+                if (f.size() < 3) continue;
+                QString v = f.mid(2).join(' ');
+                if (v.size() >= 2 && v.startsWith('\'') && v.endsWith('\'')) v = v.mid(1, v.size() - 2);
+                desktopCache().insert(f.at(1), v);
+            }
+    }
+    return desktopCache().value(key);
+}
+
 void Theme::load()
 {
     ++generation;
+    desktopRead = false;   // a new theme may bring a new icon theme or font
+    desktopCache().clear();
     auto c = readColors();
     auto col = [&](const char *k, const QString &fallback) {
         QColor q(c.value(k, fallback));
@@ -88,6 +116,20 @@ void Theme::load()
 
 void Theme::applyToApp() const
 {
+    if (ownDesktopSettings) {
+        // "Adwaita Sans 11": the family, then the size in points, as GTK has it.
+        const QString name = desktopSetting("font-name");
+        const int cut = name.lastIndexOf(' ');
+        bool ok = false;
+        const double pt = cut > 0 ? name.mid(cut + 1).toDouble(&ok) : 0;
+        if (ok && pt > 0) {
+            QFont f(name.left(cut));
+            f.setPointSizeF(pt);
+            QApplication::setFont(f);
+        }
+        if (desktopSetting("cursor-blink") == "false") QApplication::setCursorFlashTime(0);
+        else if (const int ms = desktopSetting("cursor-blink-time").toInt(); ms > 0) QApplication::setCursorFlashTime(ms);
+    }
     QPalette pal;
     pal.setColor(QPalette::Window, bgDark);
     pal.setColor(QPalette::WindowText, fg);
@@ -188,7 +230,7 @@ QListWidget#settingsNav::item { padding: 8px 10px; }
     s.replace("%FG%", n(fg)).replace("%DIM%", n(fgDim)).replace("%MUTED%", n(muted));
     s.replace("%SELA%", n(selA)).replace("%SELI%", n(selI)).replace("%SEL%", n(selection));
     s.replace("%ACCT%", n(accentText)).replace("%ACC%", n(accent));
-    s.replace("%UIFONT%", QFontDatabase::systemFont(QFontDatabase::GeneralFont).family());
+    s.replace("%UIFONT%", QApplication::font().family());
     s.replace("%HOVERA%", n(hovA)).replace("%HOVER%", n(hover)).replace("%ALT%", n(alt));
     return s;
 }

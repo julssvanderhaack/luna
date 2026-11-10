@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QPixmap>
 #include <QSet>
+#include <QTimer>
 
 class Thumbs : public QObject {
     Q_OBJECT
@@ -27,4 +28,5 @@ private:
     QCache<QString, QPixmap> m_mem;
     QSet<QString> m_pending, m_failed;
     QHash<QString, QPixmap> m_preview;   // EXIF previews until the real one arrives
+    QTimer m_trim;   // after a batch: give the decoders' freed memory back
 };

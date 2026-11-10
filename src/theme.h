@@ -11,9 +11,15 @@ struct Theme {
     bool dark = true;
     int generation = 0;   // bumped by load(): windows compare it to notice a new theme
     QString mono, nerd;   // monospace UI font, Nerd Font for glyph icons
+    // Luna drops Qt's gtk3 platform theme (it loads GTK itself: ~20 MB and five
+    // threads); then the desktop's font and cursor blink come from here.
+    bool ownDesktopSettings = false;
 
     static Theme &get();
     void load();
     QString styleSheet() const;
     void applyToApp() const;   // palette and style sheet of the whole application
+    // org.gnome.desktop.interface <key>, unquoted; read with one gsettings call
+    // per theme load (empty without gsettings).
+    static QString desktopSetting(const QString &key);
 };

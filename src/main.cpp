@@ -10,6 +10,7 @@
 #include "testhooks.h"
 #endif
 #include <QApplication>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -32,6 +33,7 @@ public:
     int styleHint(StyleHint h, const QStyleOption *o, const QWidget *w, QStyleHintReturn *r) const override
     {
         if (h == SH_DialogButtonBox_ButtonsHaveIcons) return 0;
+        if (h == SH_DialogButtonLayout) return QDialogButtonBox::GnomeLayout;   // Cancel left, OK right, as in GTK
         return QProxyStyle::styleHint(h, o, w, r);
     }
     // Tree view expanders: a thin chevron in the text colour. (A style sheet
@@ -60,7 +62,16 @@ int main(int argc, char **argv)
 {
     QElapsedTimer startup;
     startup.start();
+    // Qt's gtk3 platform theme loads GTK, Pango and dconf into the process
+    // (~20 MB and five more threads) just to learn a font and a few hints:
+    // Luna draws its own palette, style and icons. Read those from gsettings
+    // instead (Theme::applyToApp). LUNA_GTK3=1 keeps the plugin.
+    const QByteArray platformTheme = qgetenv("QT_QPA_PLATFORMTHEME");
+    const bool dropGtk3 = (platformTheme == "gtk3" || platformTheme.isEmpty()) && qEnvironmentVariableIsEmpty("LUNA_GTK3");
+    if (dropGtk3 && !platformTheme.isEmpty()) qputenv("QT_QPA_PLATFORMTHEME", "");
     QApplication app(argc, argv);
+    if (dropGtk3 && !platformTheme.isEmpty()) qputenv("QT_QPA_PLATFORMTHEME", platformTheme);   // for the apps Luna opens
+    Theme::get().ownDesktopSettings = dropGtk3;
     QApplication::setApplicationName("luna");
     QApplication::setApplicationDisplayName("Luna");
     QGuiApplication::setDesktopFileName("luna");
