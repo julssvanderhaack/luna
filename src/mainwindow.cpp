@@ -952,7 +952,7 @@ void MainWindow::showAbout()
     box.setWindowTitle(i18n("Acerca de Luna"));
     box.setIconPixmap(QIcon::fromTheme("luna", QIcon(":/luna.svg")).pixmap(96, 96));
     box.setText(i18n("<h2>Luna</h2>Explorador de archivos para Omarchy.<br>Llamado así por Luna, la gata siamesa. 🐾"));
-    box.setInformativeText(i18n("C++ y Qt 6 · metadatos con libmediainfo y exiv2 · miniaturas con ffmpegthumbnailer y poppler"));
+    box.setInformativeText(i18n("C++ y Qt 6 · metadatos con FFmpeg y exiv2 · miniaturas con ffmpegthumbnailer y poppler"));
     box.exec();
 }
 

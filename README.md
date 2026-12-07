@@ -62,7 +62,7 @@ inventados) y el tema Cobalt2 de Omarchy.*
   derecho → *Abrir en el escritorio*) y navega atrás/adelante deslizando dos
   dedos en horizontal, como el navegador.
 - **Propiedades:** permisos (casillas, octal, bits especiales, recursivo) y
-  metadatos de audio y vídeo (libmediainfo) y de fotos, con EXIF y GPS (exiv2).
+  metadatos de audio y vídeo (FFmpeg) y de fotos, con EXIF y GPS (exiv2).
 - **Conectar a un servidor:** SFTP/SSH, FTP, FTPS, SMB y NFS a través de GVFS. Los
   servidores SFTP de la red aparecen solos en *Red*, también el móvil con
   [Luna Android](https://github.com/julssvanderhaack/luna-android) (avahi).
@@ -91,7 +91,7 @@ compiló (**Qt 6.12**, exiv2 0.28, poppler 26): en la práctica, Omarchy o cualq
 distribución basada en Arch al día.
 
 ```sh
-sudo pacman -S --needed qt6-base qt6-svg libmediainfo exiv2 poppler-qt6 libarchive libvterm ffmpeg libpipewire
+sudo pacman -S --needed qt6-base qt6-svg exiv2 poppler-qt6 libarchive libvterm ffmpeg libpipewire
 # opcionales: miniaturas de vídeo, servidores remotos, comprimir/extraer,
 # buscar dentro de archivos, imágenes, servidores de la red, Ctrl + P,
 # portadas de documentos de Office, cifrar y git
@@ -115,11 +115,11 @@ En otras distribuciones, o si el ejecutable se queja de alguna biblioteca, comp�
 ## Compilar
 
 Necesitas un compilador con C++17, CMake ≥ 3.20, Qt 6 (Widgets, Svg),
-libmediainfo, exiv2, poppler-qt6 y libarchive.
+FFmpeg, exiv2, poppler-qt6 y libarchive.
 
 ```sh
-# Arch: sudo pacman -S --needed base-devel cmake qt6-base qt6-svg libmediainfo exiv2 poppler-qt6 libarchive libvterm ffmpeg libpipewire
-# opcionales: libvterm (terminal integrado), ffmpeg y libpipewire (escuchar canciones en la vista previa)
+# Arch: sudo pacman -S --needed base-devel cmake qt6-base qt6-svg exiv2 poppler-qt6 libarchive libvterm ffmpeg libpipewire
+# opcionales: libvterm (terminal integrado), libpipewire (escuchar canciones en la vista previa)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
 cmake --install build --prefix ~/.local

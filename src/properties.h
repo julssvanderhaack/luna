@@ -1,13 +1,17 @@
 // Properties window: general info, permissions editor, media metadata
-// (libmediainfo + exiv2) and the default application for the file type.
+// (FFmpeg, Qt and exiv2) and the default application for the file type.
 #pragma once
 #include <QDialog>
 #include <QPair>
 #include <QStringList>
 
 // A few lines of audio/video facts (duration, resolution, artist…) for the
-// quick preview. Slow-ish (libmediainfo reads the file): call it off the GUI thread.
+// quick preview. Slow-ish (FFmpeg reads the file): call it off the GUI thread.
 QList<QPair<QString, QString>> mediaSummary(const QString &path);
+
+// Everything the Metadatos tab shows, as (section title, [(label, value)]):
+// audio/video through FFmpeg, images (image = true) through Qt. Reads the file.
+QList<QPair<QString, QList<QPair<QString, QString>>>> mediaDetails(const QString &path, bool image);
 
 class QCheckBox;
 class QComboBox;

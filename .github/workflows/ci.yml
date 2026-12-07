@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Dependencies
         run: |
-          pacman -Syu --noconfirm --needed base-devel cmake qt6-base qt6-svg libmediainfo exiv2 \
+          pacman -Syu --noconfirm --needed base-devel cmake qt6-base qt6-svg exiv2 \
             poppler-qt6 libarchive libvterm ffmpeg libpipewire gnupg
       - uses: actions/checkout@v4
       - name: Configure

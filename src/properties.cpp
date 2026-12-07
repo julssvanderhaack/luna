@@ -6,7 +6,11 @@
 #include "icons.h"
 #include "theme.h"
 #include "thumbs.h"
-#include <MediaInfo/MediaInfo.h>
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/pixdesc.h>
+}
 #include <exiv2/exiv2.hpp>
 #include <QCheckBox>
 #include <QComboBox>
@@ -80,89 +84,225 @@ QString dateOf(const QDateTime &d)
 using Section = QList<QPair<QString, QString>>;
 using Sections = QList<QPair<QString, Section>>;
 
-QString mi(MediaInfoLib::MediaInfo &m, MediaInfoLib::stream_t s, size_t n, const wchar_t *key)
+// ---- audio/video facts from FFmpeg (libavformat), image facts from Qt ----
+
+QString tag(AVDictionary *d, const char *key)
 {
-    return QString::fromStdWString(m.Get(s, n, key)).trimmed();
+    const AVDictionaryEntry *e = d ? av_dict_get(d, key, nullptr, 0) : nullptr;   // case-insensitive
+    return e ? QString::fromUtf8(e->value).trimmed() : QString();
 }
 
-Sections mediaSections(const QString &path)
+// Short, familiar codec names (FFmpeg's long names are a mouthful).
+QString codecName(AVCodecID id, int profile)
+{
+    static const QHash<int, const char *> names = {
+        {AV_CODEC_ID_H264, "H.264 (AVC)"}, {AV_CODEC_ID_HEVC, "H.265 (HEVC)"}, {AV_CODEC_ID_AV1, "AV1"},
+        {AV_CODEC_ID_VVC, "H.266 (VVC)"}, {AV_CODEC_ID_VP8, "VP8"}, {AV_CODEC_ID_VP9, "VP9"},
+        {AV_CODEC_ID_MPEG4, "MPEG-4 Visual"}, {AV_CODEC_ID_MPEG2VIDEO, "MPEG-2"}, {AV_CODEC_ID_MPEG1VIDEO, "MPEG-1"},
+        {AV_CODEC_ID_PRORES, "ProRes"}, {AV_CODEC_ID_THEORA, "Theora"}, {AV_CODEC_ID_MJPEG, "Motion JPEG"},
+        {AV_CODEC_ID_AAC, "AAC"}, {AV_CODEC_ID_MP3, "MP3"}, {AV_CODEC_ID_MP2, "MP2"}, {AV_CODEC_ID_FLAC, "FLAC"},
+        {AV_CODEC_ID_OPUS, "Opus"}, {AV_CODEC_ID_VORBIS, "Vorbis"}, {AV_CODEC_ID_ALAC, "ALAC"},
+        {AV_CODEC_ID_AC3, "AC-3"}, {AV_CODEC_ID_EAC3, "E-AC-3"}, {AV_CODEC_ID_TRUEHD, "Dolby TrueHD"},
+        {AV_CODEC_ID_DTS, "DTS"}, {AV_CODEC_ID_WMAV1, "WMA"}, {AV_CODEC_ID_WMAV2, "WMA"},
+        {AV_CODEC_ID_WMAPRO, "WMA Pro"}, {AV_CODEC_ID_WMALOSSLESS, "WMA Lossless"}, {AV_CODEC_ID_WAVPACK, "WavPack"},
+        {AV_CODEC_ID_APE, "Monkey's Audio"}, {AV_CODEC_ID_AMR_NB, "AMR"}, {AV_CODEC_ID_SUBRIP, "SubRip"},
+        {AV_CODEC_ID_ASS, "ASS"}, {AV_CODEC_ID_HDMV_PGS_SUBTITLE, "PGS"}, {AV_CODEC_ID_MOV_TEXT, "MP4 Timed Text"},
+        {AV_CODEC_ID_DVD_SUBTITLE, "VobSub"}, {AV_CODEC_ID_WEBVTT, "WebVTT"}};
+    QString name;
+    if (const char *n = names.value(id)) {
+        name = QString::fromLatin1(n);
+    } else if (const AVCodecDescriptor *d = avcodec_descriptor_get(id)) {
+        name = QString::fromLatin1(d->name);
+        name = name.startsWith("pcm_") ? QStringLiteral("PCM") : name.toUpper();
+    }
+    if (name != "PCM")
+        if (const char *p = avcodec_profile_name(id, profile)) name += " · " + QString::fromLatin1(p);
+    return name;
+}
+
+QString containerName(const AVInputFormat *f, const QString &path)
+{
+    const QString n = QString::fromLatin1(f->name);
+    const QString ext = QFileInfo(path).suffix().toLower();
+    if (n.startsWith("mov,")) return ext == "mov" ? "QuickTime" : ext == "3gp" ? "3GP" : "MPEG-4";
+    if (n.startsWith("matroska")) return ext == "webm" ? "WebM" : "Matroska";
+    static const QHash<QString, const char *> names = {
+        {"mp3", "MP3"}, {"flac", "FLAC"}, {"ogg", "Ogg"}, {"wav", "WAV"}, {"asf", "ASF (Windows Media)"},
+        {"avi", "AVI"}, {"mpegts", "MPEG-TS"}, {"mpeg", "MPEG-PS"}, {"aac", "ADTS (AAC)"}, {"flv", "Flash Video"},
+        {"aiff", "AIFF"}, {"ape", "Monkey's Audio"}, {"wv", "WavPack"}, {"amr", "AMR"}, {"dsf", "DSD (DSF)"}};
+    if (const char *c = names.value(n)) return QString::fromLatin1(c);
+    return f->long_name ? QString::fromUtf8(f->long_name) : n;
+}
+
+// "spa" → "español"; "und" or nothing → empty
+QString languageName(const QString &code)
+{
+    if (code.isEmpty() || code == "und") return {};
+    const QLocale::Language l = QLocale::codeToLanguage(code, QLocale::AnyLanguageCode);
+    if (l == QLocale::AnyLanguage || l == QLocale::C) return code;
+    // CLDR names some languages after their default country ("American
+    // English", "español de España"); the World variant avoids it for most.
+    if (l == QLocale::Spanish) return QStringLiteral("español");
+    return QLocale(l, QLocale::World).nativeLanguageName();
+}
+
+double msOf(int64_t v, AVRational tb) { return v == AV_NOPTS_VALUE || v <= 0 ? 0 : v * av_q2d(tb) * 1000; }
+
+Sections imageSections(const QString &path)
 {
     Sections out;
-    MediaInfoLib::MediaInfo m;
-    if (m.Open(path.toStdWString()) == 0) return out;
-    using namespace MediaInfoLib;
+    QImageReader r(path);
+    if (!r.canRead()) return out;
+    Section im;
+    auto add = [&](const QString &label, const QString &v) {
+        if (!v.isEmpty()) im << qMakePair(label, v);
+    };
+    add(i18n("Formato"), QString::fromLatin1(r.format()).toUpper());
+    const QSize sz = r.size();
+    if (sz.isValid()) add(i18n("Dimensiones"), QString::number(sz.width()) + QString::fromUtf8(" × ") + QString::number(sz.height()) + i18n(" píxeles"));
+    if (r.supportsAnimation() && r.imageCount() > 1) add(i18n("Fotogramas"), QString::number(r.imageCount()));
+    if (!im.isEmpty()) out << qMakePair(i18n("Imagen"), im);
+    return out;
+}
+
+Sections avSections(const QString &path)
+{
+    Sections out;
+    AVFormatContext *fc = avformat_alloc_context();
+    if (!fc) return out;
+    // Headers say almost everything; only MPEG-TS, raw ADTS and the like need
+    // a few packets decoded. Keep that bounded on slow (SFTP) files.
+    fc->probesize = 2 << 20;
+    fc->max_analyze_duration = 2 * AV_TIME_BASE;
+    if (avformat_open_input(&fc, QFile::encodeName(path).constData(), nullptr, nullptr) < 0) return out;   // frees fc
+    struct Closer {
+        AVFormatContext **fc;
+        ~Closer() { avformat_close_input(fc); }
+    } closer{&fc};
+    if (avformat_find_stream_info(fc, nullptr) < 0) return out;
+
     auto add = [](Section &s, const QString &label, const QString &v) {
         if (!v.isEmpty()) s << qMakePair(label, v);
     };
+    QList<AVStream *> video, audio, subs;
+    for (unsigned i = 0; i < fc->nb_streams; ++i) {
+        AVStream *st = fc->streams[i];
+        switch (st->codecpar->codec_type) {
+        case AVMEDIA_TYPE_VIDEO:
+            if (!(st->disposition & AV_DISPOSITION_ATTACHED_PIC)) video << st;   // album covers are not video
+            break;
+        case AVMEDIA_TYPE_AUDIO: audio << st; break;
+        case AVMEDIA_TYPE_SUBTITLE: subs << st; break;
+        default: break;
+        }
+    }
+    // Ogg (Vorbis, Opus, FLAC) keeps the tags on the audio stream, not the container.
+    auto meta = [&](const char *key) {
+        QString v = tag(fc->metadata, key);
+        if (v.isEmpty() && !audio.isEmpty()) v = tag(audio[0]->metadata, key);
+        return v;
+    };
+
     Section g;
-    add(g, i18n("Título"), mi(m, Stream_General, 0, L"Title"));
-    add(g, i18n("Artista"), mi(m, Stream_General, 0, L"Performer"));
-    add(g, i18n("Álbum"), mi(m, Stream_General, 0, L"Album"));
-    add(g, i18n("Artista del álbum"), mi(m, Stream_General, 0, L"Album/Performer"));
-    QString track = mi(m, Stream_General, 0, L"Track/Position");
-    if (!track.isEmpty() && !mi(m, Stream_General, 0, L"Track/Position_Total").isEmpty()) track += i18n(" de ") + mi(m, Stream_General, 0, L"Track/Position_Total");
+    add(g, i18n("Título"), meta("title"));
+    add(g, i18n("Artista"), meta("artist"));
+    add(g, i18n("Álbum"), meta("album"));
+    add(g, i18n("Artista del álbum"), meta("album_artist"));
+    QString track = meta("track"), total = meta("tracktotal");
+    if (total.isEmpty()) total = meta("totaltracks");
+    if (track.contains('/')) {   // ID3/MP4: "3/12"
+        total = track.section('/', 1).trimmed();
+        track = track.section('/', 0, 0).trimmed();
+    }
+    if (!track.isEmpty() && !total.isEmpty() && total != "0") track += i18n(" de ") + total;
     add(g, i18n("Pista"), track);
-    add(g, i18n("Género"), mi(m, Stream_General, 0, L"Genre"));
-    if (m.Count_Get(Stream_Image) == 0) add(g, i18n("Año"), mi(m, Stream_General, 0, L"Recorded_Date"));
-    add(g, i18n("Compositor"), mi(m, Stream_General, 0, L"Composer"));
-    add(g, i18n("Contenedor"), mi(m, Stream_General, 0, L"Format"));
-    add(g, i18n("Duración"), fmtDuration(mi(m, Stream_General, 0, L"Duration").toDouble()));
-    add(g, i18n("Tasa de bits total"), fmtBitrate(mi(m, Stream_General, 0, L"OverallBitRate").toDouble()));
-    if (m.Count_Get(Stream_Image) == 0) add(g, i18n("Fecha de codificación"), mi(m, Stream_General, 0, L"Encoded_Date"));
-    add(g, i18n("Aplicación"), mi(m, Stream_General, 0, L"Encoded_Application"));
-    add(g, i18n("Comentario"), mi(m, Stream_General, 0, L"Comment"));
+    add(g, i18n("Género"), meta("genre"));
+    if (video.isEmpty()) {
+        QString year = meta("date");
+        if (year.isEmpty()) year = meta("year");
+        add(g, i18n("Año"), year);
+    }
+    add(g, i18n("Compositor"), meta("composer"));
+    add(g, i18n("Contenedor"), containerName(fc->iformat, path));
+    add(g, i18n("Duración"), fmtDuration(fc->duration > 0 ? fc->duration / 1000.0 : 0));
+    add(g, i18n("Tasa de bits total"), fmtBitrate(double(fc->bit_rate)));
+    if (!video.isEmpty()) {
+        const QDateTime made = QDateTime::fromString(meta("creation_time"), Qt::ISODateWithMs);
+        if (made.isValid() && made.date().year() > 1970)
+            add(g, i18n("Fecha de codificación"), I18n::locale().toString(made.toLocalTime(), i18n("d 'de' MMMM 'de' yyyy, HH:mm:ss")));
+    }
+    QString app = meta("encoder");
+    if (app.isEmpty()) app = meta("encoded_by");
+    add(g, i18n("Aplicación"), app);
+    add(g, i18n("Comentario"), meta("comment"));
     if (!g.isEmpty()) out << qMakePair(i18n("General"), g);
 
-    for (size_t i = 0; i < m.Count_Get(Stream_Video); ++i) {
+    auto bitrate = [](AVStream *st) -> double {
+        if (st->codecpar->bit_rate > 0) return double(st->codecpar->bit_rate);
+        return tag(st->metadata, "BPS").toDouble();   // Matroska writes it as a tag
+    };
+    for (int i = 0; i < video.size(); ++i) {
+        AVStream *st = video[i];
+        const AVCodecParameters *p = st->codecpar;
         Section v;
-        add(v, i18n("Códec"), mi(m, Stream_Video, i, L"Format") + (mi(m, Stream_Video, i, L"Format_Profile").isEmpty() ? QString() : " (" + mi(m, Stream_Video, i, L"Format_Profile") + ")"));
-        QString w = mi(m, Stream_Video, i, L"Width"), h = mi(m, Stream_Video, i, L"Height");
-        if (!w.isEmpty()) add(v, i18n("Resolución"), w + QString::fromUtf8(" × ") + h);
-        add(v, i18n("Relación de aspecto"), mi(m, Stream_Video, i, L"DisplayAspectRatio/String"));
-        QString fps = mi(m, Stream_Video, i, L"FrameRate");
-        if (!fps.isEmpty()) add(v, i18n("Fotogramas por segundo"), QString::number(fps.toDouble(), 'g', 5));
-        add(v, i18n("Tasa de bits"), fmtBitrate(mi(m, Stream_Video, i, L"BitRate").toDouble()));
-        add(v, i18n("Profundidad de color"), mi(m, Stream_Video, i, L"BitDepth").isEmpty() ? QString() : mi(m, Stream_Video, i, L"BitDepth") + " bits");
-        add(v, "HDR", mi(m, Stream_Video, i, L"HDR_Format"));
-        add(v, i18n("Duración"), fmtDuration(mi(m, Stream_Video, i, L"Duration").toDouble()));
-        if (!v.isEmpty()) out << qMakePair(m.Count_Get(Stream_Video) > 1 ? i18n("Vídeo %1").arg(i + 1) : i18n("Vídeo"), v);
+        add(v, i18n("Códec"), codecName(p->codec_id, p->profile));
+        if (p->width > 0 && p->height > 0) {
+            add(v, i18n("Resolución"), QString::number(p->width) + QString::fromUtf8(" × ") + QString::number(p->height));
+            AVRational sar = av_guess_sample_aspect_ratio(fc, st, nullptr);
+            if (sar.num <= 0 || sar.den <= 0) sar = {1, 1};
+            int num = 0, den = 0;
+            av_reduce(&num, &den, int64_t(p->width) * sar.num, int64_t(p->height) * sar.den, 1 << 16);
+            // 1920×804 is "2.39:1", not "160:67"
+            add(v, i18n("Relación de aspecto"), den > 16 ? QString::number(double(num) / den, 'f', 2) + ":1" : QString("%1:%2").arg(num).arg(den));
+        }
+        const AVRational fr = av_guess_frame_rate(fc, st, nullptr);
+        if (fr.num > 0 && fr.den > 0) add(v, i18n("Fotogramas por segundo"), QString::number(av_q2d(fr), 'g', 5));
+        add(v, i18n("Tasa de bits"), fmtBitrate(bitrate(st)));
+        int depth = p->bits_per_raw_sample;
+        if (const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(AVPixelFormat(p->format))) depth = d->comp[0].depth;
+        if (depth > 0) add(v, i18n("Profundidad de color"), QString::number(depth) + " bits");
+        QString hdr = p->color_trc == AVCOL_TRC_SMPTE2084 ? QStringLiteral("HDR10 (PQ)")
+                    : p->color_trc == AVCOL_TRC_ARIB_STD_B67 ? QStringLiteral("HLG") : QString();
+        if (av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_DOVI_CONF))
+            hdr = hdr.isEmpty() ? QStringLiteral("Dolby Vision") : "Dolby Vision, " + hdr;
+        add(v, "HDR", hdr);
+        add(v, i18n("Duración"), fmtDuration(msOf(st->duration, st->time_base)));
+        if (!v.isEmpty()) out << qMakePair(video.size() > 1 ? i18n("Vídeo %1").arg(i + 1) : i18n("Vídeo"), v);
     }
-    for (size_t i = 0; i < m.Count_Get(Stream_Audio); ++i) {
+    for (int i = 0; i < audio.size(); ++i) {
+        AVStream *st = audio[i];
+        const AVCodecParameters *p = st->codecpar;
         Section a;
-        add(a, i18n("Códec"), mi(m, Stream_Audio, i, L"Format") + (mi(m, Stream_Audio, i, L"Format_Profile").isEmpty() ? QString() : " " + mi(m, Stream_Audio, i, L"Format_Profile")));
-        QString ch = mi(m, Stream_Audio, i, L"Channel(s)");
-        add(a, i18n("Canales"), ch == "1" ? i18n("1 (mono)") : ch == "2" ? i18n("2 (estéreo)") : ch);
-        QString sr = mi(m, Stream_Audio, i, L"SamplingRate");
-        if (!sr.isEmpty()) add(a, i18n("Frecuencia de muestreo"), QString::number(sr.toDouble() / 1000, 'g', 4) + " kHz");
-        QString br = fmtBitrate(mi(m, Stream_Audio, i, L"BitRate").toDouble());
-        QString mode = mi(m, Stream_Audio, i, L"BitRate_Mode");
-        if (!br.isEmpty()) add(a, i18n("Tasa de bits"), br + (mode == "VBR" ? i18n(" (variable)") : mode == "CBR" ? i18n(" (constante)") : QString()));
-        add(a, i18n("Profundidad"), mi(m, Stream_Audio, i, L"BitDepth").isEmpty() ? QString() : mi(m, Stream_Audio, i, L"BitDepth") + " bits");
-        add(a, i18n("Idioma"), mi(m, Stream_Audio, i, L"Language/String"));
-        if (!a.isEmpty()) out << qMakePair(m.Count_Get(Stream_Audio) > 1 ? i18n("Audio %1").arg(i + 1) : i18n("Audio"), a);
+        add(a, i18n("Códec"), codecName(p->codec_id, p->profile));
+        const int ch = p->ch_layout.nb_channels;
+        if (ch > 0) add(a, i18n("Canales"), ch == 1 ? i18n("1 (mono)") : ch == 2 ? i18n("2 (estéreo)") : QString::number(ch));
+        if (p->sample_rate > 0) add(a, i18n("Frecuencia de muestreo"), QString::number(p->sample_rate / 1000.0, 'g', 4) + " kHz");
+        double br = bitrate(st);
+        if (br <= 0 && audio.size() == 1 && video.isEmpty()) br = double(fc->bit_rate);   // FLAC, Ogg…: the file's rate
+        add(a, i18n("Tasa de bits"), fmtBitrate(br));
+        int depth = p->bits_per_raw_sample;
+        const AVCodecDescriptor *d = avcodec_descriptor_get(p->codec_id);
+        if (depth <= 0 && d && (d->props & AV_CODEC_PROP_LOSSLESS)) depth = p->bits_per_coded_sample;   // PCM
+        if (depth > 0) add(a, i18n("Profundidad"), QString::number(depth) + " bits");
+        add(a, i18n("Idioma"), languageName(tag(st->metadata, "language")));
+        if (!a.isEmpty()) out << qMakePair(audio.size() > 1 ? i18n("Audio %1").arg(i + 1) : i18n("Audio"), a);
     }
-    if (size_t n = m.Count_Get(Stream_Text)) {
+    if (!subs.isEmpty()) {
         Section t;
         QStringList langs;
-        for (size_t i = 0; i < n; ++i) {
-            QString l = mi(m, Stream_Text, i, L"Language/String");
-            langs << (l.isEmpty() ? mi(m, Stream_Text, i, L"Format") : l);
+        for (AVStream *st : subs) {
+            const QString l = languageName(tag(st->metadata, "language"));
+            langs << (l.isEmpty() ? codecName(st->codecpar->codec_id, AV_PROFILE_UNKNOWN) : l);
         }
         add(t, i18n("Pistas"), langs.join(", "));
         out << qMakePair(i18n("Subtítulos"), t);
     }
-    if (m.Count_Get(Stream_Image) && m.Count_Get(Stream_Video) == 0) {
-        Section im;
-        add(im, i18n("Formato"), mi(m, Stream_Image, 0, L"Format"));
-        QString w = mi(m, Stream_Image, 0, L"Width"), h = mi(m, Stream_Image, 0, L"Height");
-        if (!w.isEmpty()) add(im, i18n("Dimensiones"), w + QString::fromUtf8(" × ") + h + i18n(" píxeles"));
-        add(im, i18n("Profundidad de color"), mi(m, Stream_Image, 0, L"BitDepth").isEmpty() ? QString() : mi(m, Stream_Image, 0, L"BitDepth") + " bits");
-        add(im, i18n("Espacio de color"), mi(m, Stream_Image, 0, L"ColorSpace"));
-        add(im, i18n("Compresión"), mi(m, Stream_Image, 0, L"Compression_Mode/String"));
-        if (!im.isEmpty()) out << qMakePair(i18n("Imagen"), im);
-    }
-    m.Close();
     return out;
+}
+
+Sections mediaSections(const QString &path, bool image)
+{
+    return image ? imageSections(path) : avSections(path);
 }
 
 Sections exifSections(const QString &path)
@@ -233,6 +373,11 @@ Sections exifSections(const QString &path)
 
 } // namespace
 
+QList<QPair<QString, QList<QPair<QString, QString>>>> mediaDetails(const QString &path, bool image)
+{
+    return mediaSections(path, image);
+}
+
 QList<QPair<QString, QString>> mediaSummary(const QString &path)
 {
     static const QStringList keep = {i18n("Título"), i18n("Artista"), i18n("Álbum"), i18n("Duración"),
@@ -240,7 +385,7 @@ QList<QPair<QString, QString>> mediaSummary(const QString &path)
                                      i18n("Frecuencia de muestreo"), i18n("Tasa de bits")};
     QList<QPair<QString, QString>> out;
     QSet<QString> seen;
-    for (const auto &section : mediaSections(path))
+    for (const auto &section : mediaSections(path, false))
         for (const auto &kv : section.second)
             if (keep.contains(kv.first) && !seen.contains(kv.first)) {   // first stream wins (video before audio)
                 seen.insert(kv.first);
@@ -536,7 +681,7 @@ QWidget *PropertiesDialog::metadataTab()
     const QString path = m_paths[0];
     const bool image = QMimeDatabase().mimeTypeForFile(path).name().startsWith("image/");
     QThreadPool::globalInstance()->start([target, path, image] {
-        Sections s = mediaSections(path);
+        Sections s = mediaSections(path, image);
         if (image) s += exifSections(path);
         QMetaObject::invokeMethod(qApp, [target, s] {
             if (!target) return;

@@ -491,57 +491,57 @@ and you can sign yours. The password protects the private key.</translation>
       <translation>1 item</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1110" />
+      <location filename="../src/fsmodel.cpp" line="1111" />
       <source>No tienes permiso para leer este archivo.</source>
       <translation>You do not have permission to read this file.</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1150" />
+      <location filename="../src/fsmodel.cpp" line="1151" />
       <source>El nombre no puede contener «/».</source>
       <translation>The name can't contain “/”.</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1163" />
+      <location filename="../src/fsmodel.cpp" line="1164" />
       <source>No se pudo renombrar: %1</source>
       <translation>Couldn't rename: %1</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1171" />
+      <location filename="../src/fsmodel.cpp" line="1172" />
       <source>Ya existe «%1».</source>
       <translation>“%1” already exists.</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1197" />
+      <location filename="../src/fsmodel.cpp" line="1198" />
       <source>Nombre</source>
       <translation>Name</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1198" />
+      <location filename="../src/fsmodel.cpp" line="1199" />
       <source>Tamaño</source>
       <translation>Size</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1199" />
+      <location filename="../src/fsmodel.cpp" line="1200" />
       <source>Ubicación</source>
       <translation>Location</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1199" />
+      <location filename="../src/fsmodel.cpp" line="1200" />
       <source>Tipo</source>
       <translation>Type</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1200" />
+      <location filename="../src/fsmodel.cpp" line="1201" />
       <source>Modificado</source>
       <translation>Modified</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1201" />
+      <location filename="../src/fsmodel.cpp" line="1202" />
       <source>Permisos</source>
       <translation>Permissions</translation>
     </message>
     <message>
-      <location filename="../src/fsmodel.cpp" line="1202" />
+      <location filename="../src/fsmodel.cpp" line="1203" />
       <source>Propietario</source>
       <translation>Owner</translation>
     </message>
@@ -1411,8 +1411,8 @@ Existing: %3, %4</translation>
     </message>
     <message>
       <location filename="../src/mainwindow.cpp" line="955" />
-      <source>C++ y Qt 6 · metadatos con libmediainfo y exiv2 · miniaturas con ffmpegthumbnailer y poppler</source>
-      <translation>C++ and Qt 6 · metadata with libmediainfo and exiv2 · thumbnails with ffmpegthumbnailer and poppler</translation>
+      <source>C++ y Qt 6 · metadatos con FFmpeg y exiv2 · miniaturas con ffmpegthumbnailer y poppler</source>
+      <translation>C++ and Qt 6 · metadata with FFmpeg and exiv2 · thumbnails with ffmpegthumbnailer and poppler</translation>
     </message>
     <message>
       <location filename="../src/office.cpp" line="91" />
@@ -2266,22 +2266,22 @@ Delete them permanently?</translation>
       <translation>Path or address (sftp://user@server, smb://, ftp://)</translation>
     </message>
     <message>
-      <location filename="../src/pathbar.cpp" line="56" />
+      <location filename="../src/pathbar.cpp" line="50" />
       <source>Conectar a un servidor (SSH, FTP, SMB…)</source>
       <translation>Connect to a server (SSH, FTP, SMB…)</translation>
     </message>
     <message>
-      <location filename="../src/pathbar.cpp" line="81" />
+      <location filename="../src/pathbar.cpp" line="75" />
       <source>Mostrar la ruta como botones</source>
       <translation>Show the path as buttons</translation>
     </message>
     <message>
-      <location filename="../src/pathbar.cpp" line="81" />
+      <location filename="../src/pathbar.cpp" line="75" />
       <source>Escribir la ruta (Ctrl+L)</source>
       <translation>Type the path (Ctrl+L)</translation>
     </message>
     <message>
-      <location filename="../src/pathbar.cpp" line="197" />
+      <location filename="../src/pathbar.cpp" line="215" />
       <source>Administrador</source>
       <translation>Administrator</translation>
     </message>
@@ -2440,526 +2440,511 @@ Delete them permanently?</translation>
       <translation>Opened “%1” (temporary copy)</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="76" />
+      <location filename="../src/properties.cpp" line="80" />
       <source>desconocida</source>
       <translation>unknown</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="77" />
+      <location filename="../src/properties.cpp" line="81" />
       <source>dddd, d 'de' MMMM 'de' yyyy, HH:mm:ss</source>
       <translation>dddd, MMMM d, yyyy, h:mm:ss AP</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="98" />
-      <source>Título</source>
-      <translation>Title</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="99" />
-      <source>Artista</source>
-      <translation>Artist</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="100" />
-      <source>Álbum</source>
-      <translation>Album</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="101" />
-      <source>Artista del álbum</source>
-      <translation>Album Artist</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="103" />
-      <source> de </source>
-      <translation> of </translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="104" />
-      <source>Pista</source>
-      <translation>Track</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="105" />
-      <source>Género</source>
-      <translation>Genre</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="106" />
-      <source>Año</source>
-      <translation>Year</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="107" />
-      <source>Compositor</source>
-      <translation>Composer</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="108" />
-      <source>Contenedor</source>
-      <translation>Container</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="109" />
-      <source>Duración</source>
-      <translation>Duration</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="110" />
-      <source>Tasa de bits total</source>
-      <translation>Overall Bit Rate</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="111" />
-      <source>Fecha de codificación</source>
-      <translation>Encoded Date</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="112" />
-      <source>Aplicación</source>
-      <translation>Application</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="113" />
-      <source>Comentario</source>
-      <translation>Comment</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="114" />
-      <source>General</source>
-      <translation>General</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="118" />
-      <source>Códec</source>
-      <translation>Codec</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="120" />
-      <source>Resolución</source>
-      <translation>Resolution</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="121" />
-      <source>Relación de aspecto</source>
-      <translation>Aspect Ratio</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="123" />
-      <source>Fotogramas por segundo</source>
-      <translation>Frames per Second</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="124" />
-      <source>Tasa de bits</source>
-      <translation>Bit Rate</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="125" />
-      <source>Profundidad de color</source>
-      <translation>Color Depth</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="128" />
-      <source>Vídeo %1</source>
-      <translation>Video %1</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="128" />
-      <source>Vídeo</source>
-      <translation>Video</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="134" />
-      <source>Canales</source>
-      <translation>Channels</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="134" />
-      <source>1 (mono)</source>
-      <translation>1 (mono)</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="134" />
-      <source>2 (estéreo)</source>
-      <translation>2 (stereo)</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="136" />
-      <source>Frecuencia de muestreo</source>
-      <translation>Sample Rate</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="139" />
-      <source> (variable)</source>
-      <translation> (variable)</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="139" />
-      <source> (constante)</source>
-      <translation> (constant)</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="140" />
-      <source>Profundidad</source>
-      <translation>Bit Depth</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="141" />
-      <source>Idioma</source>
-      <translation>Language</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="142" />
-      <source>Audio %1</source>
-      <translation>Audio %1</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="142" />
-      <source>Audio</source>
-      <translation>Audio</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="151" />
-      <source>Pistas</source>
-      <translation>Tracks</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="152" />
-      <source>Subtítulos</source>
-      <translation>Subtitles</translation>
-    </message>
-    <message>
-      <location filename="../src/properties.cpp" line="156" />
+      <location filename="../src/properties.cpp" line="160" />
       <source>Formato</source>
       <translation>Format</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="158" />
+      <location filename="../src/properties.cpp" line="162" />
       <source>Dimensiones</source>
       <translation>Dimensions</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="158" />
+      <location filename="../src/properties.cpp" line="162" />
       <source> píxeles</source>
       <translation> pixels</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="160" />
-      <source>Espacio de color</source>
-      <translation>Color Space</translation>
+      <location filename="../src/properties.cpp" line="163" />
+      <source>Fotogramas</source>
+      <translation>Frames</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="161" />
-      <source>Compresión</source>
-      <translation>Compression</translation>
+      <location filename="../src/properties.cpp" line="207" />
+      <source>Título</source>
+      <translation>Title</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="188" />
-      <source>Cámara</source>
-      <translation>Camera</translation>
+      <location filename="../src/properties.cpp" line="208" />
+      <source>Artista</source>
+      <translation>Artist</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="189" />
-      <source>Objetivo</source>
-      <translation>Lens</translation>
+      <location filename="../src/properties.cpp" line="209" />
+      <source>Álbum</source>
+      <translation>Album</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="192" />
-      <source>Fecha de la foto</source>
-      <translation>Date Taken</translation>
+      <location filename="../src/properties.cpp" line="210" />
+      <source>Artista del álbum</source>
+      <translation>Album Artist</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="192" />
+      <location filename="../src/properties.cpp" line="217" />
+      <source> de </source>
+      <translation> of </translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="218" />
+      <source>Pista</source>
+      <translation>Track</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="219" />
+      <source>Género</source>
+      <translation>Genre</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="223" />
+      <source>Año</source>
+      <translation>Year</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="225" />
+      <source>Compositor</source>
+      <translation>Composer</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="226" />
+      <source>Contenedor</source>
+      <translation>Container</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="227" />
+      <source>Duración</source>
+      <translation>Duration</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="228" />
+      <source>Tasa de bits total</source>
+      <translation>Overall Bit Rate</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="232" />
+      <source>Fecha de codificación</source>
+      <translation>Encoded Date</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="232" />
       <source>d 'de' MMMM 'de' yyyy, HH:mm:ss</source>
       <translation>MMMM d, yyyy, h:mm:ss AP</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="193" />
+      <location filename="../src/properties.cpp" line="236" />
+      <source>Aplicación</source>
+      <translation>Application</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="237" />
+      <source>Comentario</source>
+      <translation>Comment</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="238" />
+      <source>General</source>
+      <translation>General</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="248" />
+      <source>Códec</source>
+      <translation>Codec</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="250" />
+      <source>Resolución</source>
+      <translation>Resolution</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="256" />
+      <source>Relación de aspecto</source>
+      <translation>Aspect Ratio</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="259" />
+      <source>Fotogramas por segundo</source>
+      <translation>Frames per Second</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="260" />
+      <source>Tasa de bits</source>
+      <translation>Bit Rate</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="263" />
+      <source>Profundidad de color</source>
+      <translation>Color Depth</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="270" />
+      <source>Vídeo %1</source>
+      <translation>Video %1</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="270" />
+      <source>Vídeo</source>
+      <translation>Video</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="278" />
+      <source>Canales</source>
+      <translation>Channels</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="278" />
+      <source>1 (mono)</source>
+      <translation>1 (mono)</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="278" />
+      <source>2 (estéreo)</source>
+      <translation>2 (stereo)</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="279" />
+      <source>Frecuencia de muestreo</source>
+      <translation>Sample Rate</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="286" />
+      <source>Profundidad</source>
+      <translation>Bit Depth</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="287" />
+      <source>Idioma</source>
+      <translation>Language</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="288" />
+      <source>Audio %1</source>
+      <translation>Audio %1</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="288" />
+      <source>Audio</source>
+      <translation>Audio</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="297" />
+      <source>Pistas</source>
+      <translation>Tracks</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="298" />
+      <source>Subtítulos</source>
+      <translation>Subtitles</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="328" />
+      <source>Cámara</source>
+      <translation>Camera</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="329" />
+      <source>Objetivo</source>
+      <translation>Lens</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="332" />
+      <source>Fecha de la foto</source>
+      <translation>Date Taken</translation>
+    </message>
+    <message>
+      <location filename="../src/properties.cpp" line="333" />
       <source>Exposición</source>
       <translation>Exposure</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="194" />
+      <location filename="../src/properties.cpp" line="334" />
       <source>Apertura</source>
       <translation>Aperture</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="196" />
+      <location filename="../src/properties.cpp" line="336" />
       <source>Distancia focal</source>
       <translation>Focal Length</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="197" />
+      <location filename="../src/properties.cpp" line="337" />
       <source>Focal equivalente 35 mm</source>
       <translation>35 mm Equivalent Focal Length</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="198" />
+      <location filename="../src/properties.cpp" line="338" />
       <source>Flash</source>
       <translation>Flash</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="199" />
+      <location filename="../src/properties.cpp" line="339" />
       <source>Balance de blancos</source>
       <translation>White Balance</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="201" />
+      <location filename="../src/properties.cpp" line="341" />
       <source>normal</source>
       <translation>normal</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="201" />
+      <location filename="../src/properties.cpp" line="341" />
       <source>volteada en horizontal</source>
       <translation>flipped horizontally</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="202" />
+      <location filename="../src/properties.cpp" line="342" />
       <source>girada 180°</source>
       <translation>rotated 180°</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="202" />
+      <location filename="../src/properties.cpp" line="342" />
       <source>volteada en vertical</source>
       <translation>flipped vertically</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="203" />
+      <location filename="../src/properties.cpp" line="343" />
       <source>traspuesta</source>
       <translation>transposed</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="203" />
+      <location filename="../src/properties.cpp" line="343" />
       <source>girada 90° (vertical)</source>
       <translation>rotated 90° (portrait)</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="204" />
+      <location filename="../src/properties.cpp" line="344" />
       <source>transversa</source>
       <translation>transverse</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="204" />
+      <location filename="../src/properties.cpp" line="344" />
       <source>girada 270° (vertical)</source>
       <translation>rotated 270° (portrait)</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="206" />
+      <location filename="../src/properties.cpp" line="346" />
       <source>Orientación</source>
       <translation>Orientation</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="222" />
+      <location filename="../src/properties.cpp" line="362" />
       <source>Coordenadas</source>
       <translation>Coordinates</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="224" />
+      <location filename="../src/properties.cpp" line="364" />
       <source>Altitud</source>
       <translation>Altitude</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="227" />
+      <location filename="../src/properties.cpp" line="367" />
       <source>Toma</source>
       <translation>Shot</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="257" />
+      <location filename="../src/properties.cpp" line="402" />
       <source>Propiedades de «%1»</source>
       <translation>“%1” Properties</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="258" />
+      <location filename="../src/properties.cpp" line="403" />
       <source>Propiedades de %1 elementos</source>
       <translation>Properties of %1 Items</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="267" />
+      <location filename="../src/properties.cpp" line="412" />
       <source>Metadatos</source>
       <translation>Metadata</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="271" />
+      <location filename="../src/properties.cpp" line="416" />
       <source>Cerrar</source>
       <translation>Close</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="314" />
+      <location filename="../src/properties.cpp" line="459" />
       <source>&lt;b&gt;%1 elementos&lt;/b&gt;</source>
       <translation>&lt;b&gt;%1 items&lt;/b&gt;</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="322" />
+      <location filename="../src/properties.cpp" line="467" />
       <source>calculando…</source>
       <translation>calculating…</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="323" />
+      <location filename="../src/properties.cpp" line="468" />
       <source>Tamaño:</source>
       <translation>Size:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="351" />
+      <location filename="../src/properties.cpp" line="496" />
       <source>
 %1 archivos, %2 carpetas</source>
       <translation>
 %1 files, %2 folders</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="361" />
+      <location filename="../src/properties.cpp" line="506" />
       <source>Ubicación:</source>
       <translation>Location:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="362" />
+      <location filename="../src/properties.cpp" line="507" />
       <source>Enlace a:</source>
       <translation>Link to:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="363" />
+      <location filename="../src/properties.cpp" line="508" />
       <source>Ubicación original:</source>
       <translation>Original location:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="364" />
+      <location filename="../src/properties.cpp" line="509" />
       <source>Creado:</source>
       <translation>Created:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="365" />
+      <location filename="../src/properties.cpp" line="510" />
       <source>Modificado:</source>
       <translation>Modified:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="366" />
+      <location filename="../src/properties.cpp" line="511" />
       <source>Último acceso:</source>
       <translation>Last accessed:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="370" />
+      <location filename="../src/properties.cpp" line="515" />
       <source>Dimensiones:</source>
       <translation>Dimensions:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="370" />
+      <location filename="../src/properties.cpp" line="515" />
       <source>%1 × %2 píxeles</source>
       <translation>%1 × %2 pixels</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="375" />
+      <location filename="../src/properties.cpp" line="520" />
       <source>Espacio libre:</source>
       <translation>Free space:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="376" />
+      <location filename="../src/properties.cpp" line="521" />
       <source>%1 de %2 en %3</source>
       <translation>%1 of %2 on %3</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="391" />
+      <location filename="../src/properties.cpp" line="536" />
       <source>Propietario:</source>
       <translation>Owner:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="406" />
+      <location filename="../src/properties.cpp" line="551" />
       <source>Grupo:</source>
       <translation>Group:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="412" />
+      <location filename="../src/properties.cpp" line="557" />
       <source>&lt;b&gt;Lectura&lt;/b&gt;</source>
       <translation>&lt;b&gt;Read&lt;/b&gt;</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="413" />
+      <location filename="../src/properties.cpp" line="558" />
       <source>&lt;b&gt;Escritura&lt;/b&gt;</source>
       <translation>&lt;b&gt;Write&lt;/b&gt;</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="414" />
+      <location filename="../src/properties.cpp" line="559" />
       <source>&lt;b&gt;Acceso&lt;/b&gt;</source>
       <translation>&lt;b&gt;Access&lt;/b&gt;</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="414" />
+      <location filename="../src/properties.cpp" line="559" />
       <source>&lt;b&gt;Ejecución&lt;/b&gt;</source>
       <translation>&lt;b&gt;Execute&lt;/b&gt;</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="415" />
+      <location filename="../src/properties.cpp" line="560" />
       <source>Grupo</source>
       <translation>Group</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="415" />
+      <location filename="../src/properties.cpp" line="560" />
       <source>Otros</source>
       <translation>Others</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="433" />
+      <location filename="../src/properties.cpp" line="578" />
       <source>Permitir ejecutar el archivo como un programa</source>
       <translation>Allow executing the file as a program</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="445" />
+      <location filename="../src/properties.cpp" line="590" />
       <source>Especiales</source>
       <translation>Special</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="446" />
+      <location filename="../src/properties.cpp" line="591" />
       <source>Establecer UID (setuid)</source>
       <translation>Set UID (setuid)</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="447" />
+      <location filename="../src/properties.cpp" line="592" />
       <source>Establecer GID (setgid)</source>
       <translation>Set GID (setgid)</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="448" />
+      <location filename="../src/properties.cpp" line="593" />
       <source>Bit pegajoso (sticky): solo el dueño puede borrar</source>
       <translation>Sticky bit: only the owner can delete</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="457" />
+      <location filename="../src/properties.cpp" line="602" />
       <source>Valor octal:</source>
       <translation>Octal value:</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="473" />
+      <location filename="../src/properties.cpp" line="618" />
       <source>Aplicar también a todo lo que contiene
 (a los archivos no se les añade ejecución)</source>
       <translation>Also apply to everything inside
 (files don't get execute permission)</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="478" />
+      <location filename="../src/properties.cpp" line="623" />
       <source>Solo el propietario puede cambiar los permisos.</source>
       <translation>Only the owner can change the permissions.</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="530" />
+      <location filename="../src/properties.cpp" line="675" />
       <source>Leyendo metadatos…</source>
       <translation>Reading metadata…</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="549" />
+      <location filename="../src/properties.cpp" line="694" />
       <source>Este archivo no tiene metadatos legibles.</source>
       <translation>This file has no readable metadata.</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="572" />
+      <location filename="../src/properties.cpp" line="717" />
       <source>Aplicación predeterminada para «%1» (%2):</source>
       <translation>Default application for “%1” (%2):</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="579" />
+      <location filename="../src/properties.cpp" line="724" />
       <source>  ✓ predeterminada</source>
       <translation>  ✓ default</translation>
     </message>
     <message>
-      <location filename="../src/properties.cpp" line="587" />
+      <location filename="../src/properties.cpp" line="732" />
       <source>Establecer como predeterminada</source>
       <translation>Set as Default</translation>
     </message>
@@ -3681,6 +3666,26 @@ Delete them permanently?</translation>
       <location filename="../src/undo.cpp" line="194" />
       <source> (con errores: %1)</source>
       <translation> (with errors: %1)</translation>
+    </message>
+    <message>
+      <source>C++ y Qt 6 · metadatos con libmediainfo y exiv2 · miniaturas con ffmpegthumbnailer y poppler</source>
+      <translation type="vanished">C++ and Qt 6 · metadata with libmediainfo and exiv2 · thumbnails with ffmpegthumbnailer and poppler</translation>
+    </message>
+    <message>
+      <source> (variable)</source>
+      <translation type="vanished"> (variable)</translation>
+    </message>
+    <message>
+      <source> (constante)</source>
+      <translation type="vanished"> (constant)</translation>
+    </message>
+    <message>
+      <source>Espacio de color</source>
+      <translation type="vanished">Color Space</translation>
+    </message>
+    <message>
+      <source>Compresión</source>
+      <translation type="vanished">Compression</translation>
     </message>
     <message>
       <source>1 elemento

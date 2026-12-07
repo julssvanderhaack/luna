@@ -32,7 +32,9 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Svg)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libmediainfo exiv2 poppler-qt6)
+# Audio/video metadata comes from FFmpeg (libavformat), which every desktop has
+# anyway; image metadata from exiv2 and Qt.
+pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil exiv2 poppler-qt6)
 pkg_check_modules(LIBARCHIVE REQUIRED IMPORTED_TARGET libarchive)
 pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)   # admin:// (root-only folders, like Nautilus)
 
@@ -85,7 +87,7 @@ endif()
 # 30 s of a song in the preview: optional, with FFmpeg and PipeWire.
 option(LUNA_WITH_AUDIO "Play a fragment of songs in the preview (needs FFmpeg and PipeWire)" ON)
 if(LUNA_WITH_AUDIO)
-  pkg_check_modules(AUDIO IMPORTED_TARGET libavformat libavcodec libavutil libswresample libpipewire-0.3)
+  pkg_check_modules(AUDIO IMPORTED_TARGET libswresample libpipewire-0.3)
 endif()
 if(AUDIO_FOUND)
   target_compile_definitions(lunacore PUBLIC LUNA_AUDIO)
