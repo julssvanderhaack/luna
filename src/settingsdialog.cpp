@@ -288,7 +288,8 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
     f->addRow(i18n("Estilo de iconos:"), style);
     auto *theme = new QComboBox;
     theme->addItem(i18n("Seguir al sistema (%1)").arg(Icons::get().gtkTheme()), QString());
-    for (const QString &t : Icons::installedThemes()) theme->addItem(t, t);
+    for (const QString &t : Icons::installedThemes())
+        theme->addItem(Icons::isBundled(t) ? i18n("%1 (incluido en Luna)").arg(t) : t, t);
     theme->setCurrentIndex(std::max(0, theme->findData(s.iconTheme)));
     connect(theme, &QComboBox::currentIndexChanged, this, [theme](int) {
         Settings::get().iconTheme = theme->currentData().toString();

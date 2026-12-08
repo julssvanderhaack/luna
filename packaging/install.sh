@@ -18,6 +18,7 @@ done
 bin="$prefix/bin/luna"
 desktop="$prefix/share/applications/luna.desktop"
 icon="$prefix/share/icons/hicolor/scalable/apps/luna.svg"
+themes="$prefix/share/luna/icons"   # Yaru, solo para Luna
 
 refresh() {
   command -v update-desktop-database >/dev/null && update-desktop-database -q "$prefix/share/applications" 2>/dev/null || true
@@ -26,6 +27,8 @@ refresh() {
 
 if [ "$uninstall" = 1 ]; then
   rm -f "$bin" "$desktop" "$icon"
+  rm -rf "$themes"
+  rmdir "$prefix/share/luna" 2>/dev/null || true
   refresh
   echo "Luna desinstalado de $prefix (tus ajustes siguen en ~/.config/luna)."
   exit 0
@@ -43,6 +46,11 @@ fi
 
 install -Dm755 "$here/luna" "$bin"
 install -Dm644 "$here/luna.svg" "$icon"
+if [ -d "$here/icons" ]; then
+  rm -rf "$themes"
+  mkdir -p "$themes"
+  cp -R "$here/icons/." "$themes/"   # -R guarda los enlaces de Yaru como enlaces
+fi
 # ruta completa en Exec: funciona aunque ~/.local/bin no esté en el PATH
 mkdir -p "$(dirname "$desktop")"
 sed -E "s#^Exec=luna( |\$)#Exec=$bin\1#" "$here/luna.desktop" > "$desktop"

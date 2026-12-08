@@ -2,6 +2,7 @@
 #include "fsmodel.h"
 #include "settings.h"
 #include "theme.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QMimeDatabase>
 #include <QMimeType>
@@ -187,14 +188,55 @@ Icons &Icons::get()
     return i;
 }
 
+namespace {
+// An icon theme lists its icon folders; a cursor theme (also with an
+// index.theme) does not. Some icon themes, Yaru among them, carry cursors too.
+bool isIconTheme(const QString &dir)
+{
+    QFile f(dir + "/index.theme");
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    while (!f.atEnd())
+        if (f.readLine().startsWith("Directories=")) return true;
+    return false;
+}
+} // namespace
+
+QStringList Icons::bundledDirs()
+{
+    QStringList out;
+    auto add = [&out](const QString &d) {
+        const QString c = QDir(d).canonicalPath();
+        if (!c.isEmpty() && !out.contains(c)) out << c;
+    };
+    add(QCoreApplication::applicationDirPath() + "/../share/luna/icons");
+    for (const QString &d : QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, "luna/icons", QStandardPaths::LocateDirectory)) add(d);
+#ifdef LUNA_SOURCE_ICONS
+    if (out.isEmpty()) add(QStringLiteral(LUNA_SOURCE_ICONS));   // ./build/luna and the tests
+#endif
+    return out;
+}
+
+bool Icons::isBundled(const QString &theme)
+{
+    const QStringList bundled = bundledDirs();
+    bool inBundle = false;
+    for (const QString &base : QIcon::themeSearchPaths()) {
+        if (!QFileInfo(base + "/" + theme + "/index.theme").exists()) continue;
+        if (!bundled.contains(QDir(base).canonicalPath())) return false;   // the system has it too
+        inBundle = true;
+    }
+    return inBundle;
+}
+
 QStringList Icons::installedThemes()
 {
     QStringList out;
     for (const QString &base : QIcon::themeSearchPaths()) {
+        if (base.startsWith(':')) continue;
         QDir d(base);
         for (const QString &t : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
             if (out.contains(t) || t == "default" || t == "hicolor") continue;
-            if (QFile::exists(d.filePath(t + "/index.theme")) && !QDir(d.filePath(t + "/cursors")).exists()) out << t;
+            if (isIconTheme(d.filePath(t))) out << t;
         }
     }
     out.sort(Qt::CaseInsensitive);
@@ -210,6 +252,7 @@ void Icons::reload()
     // (without one, offscreen for instance, it says none).
     QStringList paths = QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, "icons", QStandardPaths::LocateDirectory);
     if (const QString dot = QDir::homePath() + "/.icons"; QFileInfo(dot).isDir()) paths.prepend(dot);
+    paths << bundledDirs();   // after the system's: an installed Yaru wins
     paths << ":/icons";
     paths.removeDuplicates();
     QIcon::setThemeSearchPaths(paths);

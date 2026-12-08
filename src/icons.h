@@ -23,6 +23,11 @@ public:
     static QString kindForPath(const QString &path);
     QString gtkTheme() const { return m_gtkTheme; }
     static QStringList installedThemes();
+    // Icon themes Luna carries itself (Yaru and its colour variants, see
+    // data/icons): <prefix>/share/luna/icons next to the executable, any
+    // XDG data dir's luna/icons, or the source tree for a build-dir run.
+    static QStringList bundledDirs();
+    static bool isBundled(const QString &theme);   // only found in a bundled dir
 
 private:
     QIcon glyph(char32_t cp, const QColor &c);

@@ -79,6 +79,10 @@ inventados) y el tema Cobalt2 de Omarchy.*
   reposo.
 - **Muy configurable:** barra superior (solo iconos, iconos y texto, o agrupados),
   tamaños, columnas, comportamiento al abrir… en *Ajustes*.
+- **Iconos Yaru incluidos:** Luna trae los iconos Yaru de Ubuntu con todas sus
+  variantes de color, claras y oscuras (Yaru, Yaru-blue, Yaru-purple-dark…).
+  Se eligen en *Ajustes → Apariencia → Tema de iconos GTK* aunque el sistema no
+  los tenga, y solo cambian los iconos de Luna, no los del escritorio.
 - **Idiomas:** español e inglés (EE. UU.). Sigue el idioma del sistema y se puede
   cambiar en *Ajustes → Apariencia → Idioma*. Ver [Traducir Luna](#traducir-luna).
 
@@ -200,3 +204,8 @@ Los ajustes se guardan en `~/.config/luna/luna.conf`.
 ## Licencia
 
 [GPL-3.0](LICENSE).
+
+Los iconos Yaru de `data/icons` son del proyecto [Yaru](https://github.com/ubuntu/yaru)
+(equipo de Yaru y comunidad de Ubuntu), con licencia
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); ver
+[data/icons/README.md](data/icons/README.md).

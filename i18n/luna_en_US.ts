@@ -3268,257 +3268,262 @@ Delete them permanently?</translation>
       <translation>Follow the system (%1)</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="297" />
+      <location filename="../src/settingsdialog.cpp" line="292" />
+      <source>%1 (incluido en Luna)</source>
+      <translation>%1 (bundled with Luna)</translation>
+    </message>
+    <message>
+      <location filename="../src/settingsdialog.cpp" line="298" />
       <source>Tema de iconos GTK:</source>
       <translation>GTK icon theme:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="302" />
+      <location filename="../src/settingsdialog.cpp" line="303" />
       <source>Usar el del tema</source>
       <translation>Use the theme's</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="305" />
+      <location filename="../src/settingsdialog.cpp" line="306" />
       <source>Del tema (%1)</source>
       <translation>From the theme (%1)</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="313" />
+      <location filename="../src/settingsdialog.cpp" line="314" />
       <source>Color de acento</source>
       <translation>Accent Color</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="326" />
+      <location filename="../src/settingsdialog.cpp" line="327" />
       <source>Color de acento:</source>
       <translation>Accent color:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="327" />
+      <location filename="../src/settingsdialog.cpp" line="328" />
       <source>Texto de las vistas:</source>
       <translation>View text:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="327" />
+      <location filename="../src/settingsdialog.cpp" line="328" />
       <source>Como el sistema</source>
       <translation>Like the system</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="328" />
+      <location filename="../src/settingsdialog.cpp" line="329" />
       <source>«Seguir al sistema» usa el tema que pone Omarchy al cambiar de tema (gsettings). Los demás colores de la ventana salen del tema activo de Omarchy.</source>
       <translation>“Follow the system” uses the theme Omarchy sets when you change themes (gsettings). The other window colors come from the active Omarchy theme.</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="333" />
+      <location filename="../src/settingsdialog.cpp" line="334" />
       <source>Estilo:</source>
       <translation>Style:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="333" />
+      <location filename="../src/settingsdialog.cpp" line="334" />
       <source>Iconos juntos (agrupados)</source>
       <translation>Grouped icons</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="336" />
+      <location filename="../src/settingsdialog.cpp" line="337" />
       <source>De arriba abajo = de izquierda a derecha. Arrastra para mover, marca para mostrar y usa las separaciones para formar grupos (con el estilo «Iconos juntos» cada grupo va unido). Clic derecho sobre la barra para cambios rápidos.</source>
       <translation>Top to bottom = left to right. Drag to move, tick to show and use separators to form groups (with the “Grouped icons” style each group is joined). Right-click the bar for quick changes.</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="343" />
+      <location filename="../src/settingsdialog.cpp" line="344" />
       <source>Izquierda</source>
       <translation>Left</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="343" />
+      <location filename="../src/settingsdialog.cpp" line="344" />
       <source>Derecha</source>
       <translation>Right</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="349" />
+      <location filename="../src/settingsdialog.cpp" line="350" />
       <source>Posición:</source>
       <translation>Position:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="350" />
+      <location filename="../src/settingsdialog.cpp" line="351" />
       <source>Mostrar la barra lateral (F9)</source>
       <translation>Show the sidebar (F9)</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="351" />
+      <location filename="../src/settingsdialog.cpp" line="352" />
       <source>Tamaño del texto:</source>
       <translation>Text size:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="351" />
+      <location filename="../src/settingsdialog.cpp" line="352" />
       <source>Automático (algo menor)</source>
       <translation>Automatic (a bit smaller)</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="361" />
+      <location filename="../src/settingsdialog.cpp" line="362" />
       <source>Espaciado:</source>
       <translation>Spacing:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="361" />
+      <location filename="../src/settingsdialog.cpp" line="362" />
       <source>Compacto</source>
       <translation>Compact</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="361" />
+      <location filename="../src/settingsdialog.cpp" line="362" />
       <source>Normal</source>
       <translation>Normal</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="361" />
+      <location filename="../src/settingsdialog.cpp" line="362" />
       <source>Amplio</source>
       <translation>Roomy</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="362" />
+      <location filename="../src/settingsdialog.cpp" line="363" />
       <source>Lugares</source>
       <translation>Places</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="363" />
+      <location filename="../src/settingsdialog.cpp" line="364" />
       <source>Marcadores</source>
       <translation>Bookmarks</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="364" />
+      <location filename="../src/settingsdialog.cpp" line="365" />
       <source>Dispositivos</source>
       <translation>Devices</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="365" />
+      <location filename="../src/settingsdialog.cpp" line="366" />
       <source>Los marcadores son los de GTK (~/.config/gtk-3.0/bookmarks): los mismos que ve Nautilus y la barra. Arrastra carpetas a la barra para añadirlas y arrástralos para reordenarlos.</source>
       <translation>Bookmarks are GTK's (~/.config/gtk-3.0/bookmarks): the same ones Nautilus and the bar show. Drag folders onto the sidebar to add them and drag them to reorder.</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="369" />
+      <location filename="../src/settingsdialog.cpp" line="370" />
       <source>Comportamiento</source>
       <translation>Behavior</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="370" />
+      <location filename="../src/settingsdialog.cpp" line="371" />
       <source>Abrir con un solo clic</source>
       <translation>Open with a single click</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="371" />
+      <location filename="../src/settingsdialog.cpp" line="372" />
       <source>Clic central abre carpetas en pestaña nueva</source>
       <translation>Middle click opens folders in a new tab</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="372" />
+      <location filename="../src/settingsdialog.cpp" line="373" />
       <source>Desplazamiento suave con la rueda del ratón</source>
       <translation>Smooth mouse wheel scrolling</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="373" />
+      <location filename="../src/settingsdialog.cpp" line="374" />
       <source>Velocidad de la rueda:</source>
       <translation>Wheel speed:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="374" />
+      <location filename="../src/settingsdialog.cpp" line="375" />
       <source>Velocidad del touchpad:</source>
       <translation>Touchpad speed:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="375" />
+      <location filename="../src/settingsdialog.cpp" line="376" />
       <source>Escribir filtra la carpeta (si no, salta al nombre)</source>
       <translation>Typing filters the folder (otherwise jumps to the name)</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="376" />
+      <location filename="../src/settingsdialog.cpp" line="377" />
       <source>Al buscar, incluir subcarpetas por defecto</source>
       <translation>When searching, include subfolders by default</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="377" />
+      <location filename="../src/settingsdialog.cpp" line="378" />
       <source>Preguntar antes de mover a la papelera</source>
       <translation>Ask before moving to the trash</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="378" />
+      <location filename="../src/settingsdialog.cpp" line="379" />
       <source>Preguntar antes de eliminar definitivamente</source>
       <translation>Ask before deleting permanently</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="379" />
+      <location filename="../src/settingsdialog.cpp" line="380" />
       <source>Recordar las pestañas al cerrar</source>
       <translation>Remember tabs on close</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="381" />
+      <location filename="../src/settingsdialog.cpp" line="382" />
       <source>En la vista previa de una canción, escuchar 30 segundos de la mitad</source>
       <translation>In a song's preview, play 30 seconds from its middle</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="382" />
+      <location filename="../src/settingsdialog.cpp" line="383" />
       <source>Programas y scripts:</source>
       <translation>Programs and scripts:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="382" />
+      <location filename="../src/settingsdialog.cpp" line="383" />
       <source>Preguntar qué hacer</source>
       <translation>Ask what to do</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="382" />
+      <location filename="../src/settingsdialog.cpp" line="383" />
       <source>Abrirlos como texto</source>
       <translation>Open them as text</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="382" />
+      <location filename="../src/settingsdialog.cpp" line="383" />
       <source>Ejecutarlos</source>
       <translation>Run them</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="385" />
+      <location filename="../src/settingsdialog.cpp" line="386" />
       <source>Miniaturas</source>
       <translation>Thumbnails</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="386" />
+      <location filename="../src/settingsdialog.cpp" line="387" />
       <source>Mostrar miniaturas</source>
       <translation>Show thumbnails</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="387" />
+      <location filename="../src/settingsdialog.cpp" line="388" />
       <source>De vídeos y carátulas de música (ffmpegthumbnailer)</source>
       <translation>For videos and music covers (ffmpegthumbnailer)</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="388" />
+      <location filename="../src/settingsdialog.cpp" line="389" />
       <source>De documentos PDF</source>
       <translation>For PDF documents</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="397" />
+      <location filename="../src/settingsdialog.cpp" line="398" />
       <source>Tamaño máximo de imagen:</source>
       <translation>Maximum image size:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="398" />
+      <location filename="../src/settingsdialog.cpp" line="399" />
       <source>Las miniaturas se guardan en ~/.cache/thumbnails (compartidas con Nautilus) y se generan con dos hilos como máximo para no cargar la CPU.</source>
       <translation>Thumbnails are stored in ~/.cache/thumbnails (shared with Nautilus) and made with at most two threads so the CPU isn't loaded.</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="408" />
+      <location filename="../src/settingsdialog.cpp" line="409" />
       <source>Orden:</source>
       <translation>Command:</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="409" />
+      <location filename="../src/settingsdialog.cpp" line="410" />
       <source>Terminal aparte, en la carpeta actual (Mayús+F4). Por defecto xdg-terminal-exec, la terminal de Omarchy.</source>
       <translation>Separate terminal, in the current folder (Shift+F4). Default is xdg-terminal-exec, Omarchy's terminal.</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="410" />
+      <location filename="../src/settingsdialog.cpp" line="411" />
       <source>Con el terminal integrado abierto (F4), un clic en un archivo escribe su nombre</source>
       <translation>With the docked terminal open (F4), clicking a file types its name</translation>
     </message>
     <message>
-      <location filename="../src/settingsdialog.cpp" line="411" />
+      <location filename="../src/settingsdialog.cpp" line="412" />
       <source>Solo mientras el terminal espera órdenes. Arrastrar archivos al terminal escribe sus rutas completas.</source>
       <translation>Only while the terminal waits for commands. Dragging files onto the terminal types their full paths.</translation>
     </message>

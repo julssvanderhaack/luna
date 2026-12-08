@@ -69,6 +69,8 @@ add_library(lunacore STATIC
   src/clip.h src/clip.cpp
 )
 target_include_directories(lunacore PUBLIC src)
+# lets ./build/luna and the tests find data/icons before it is installed
+target_compile_definitions(lunacore PRIVATE LUNA_SOURCE_ICONS="${PROJECT_SOURCE_DIR}/data/icons")
 target_link_libraries(lunacore PUBLIC Qt6::Widgets Qt6::Svg PkgConfig::MEDIA PkgConfig::LIBARCHIVE PkgConfig::GIO)
 
 # Docked terminal (F4): optional, only with libvterm (Arch: libvterm).
@@ -112,3 +114,10 @@ endif()
 install(TARGETS luna RUNTIME DESTINATION bin)
 install(FILES data/luna.desktop DESTINATION share/applications)
 install(FILES data/luna.svg DESTINATION share/icons/hicolor/scalable/apps)
+# Yaru icon themes (data/icons, CC BY-SA 4.0), picked in Ajustes → Apariencia;
+# only Luna sees them. Not in the shared icons folder, so the desktop's own
+# choice of themes stays as it was.
+option(LUNA_BUNDLE_ICONS "Install the Yaru icon themes that ship with Luna" ON)
+if(LUNA_BUNDLE_ICONS)
+  install(DIRECTORY data/icons/ DESTINATION share/luna/icons)
+endif()
