@@ -71,6 +71,10 @@ class TestFileOps : public QObject {
     QString src, dst;
 
 private slots:
+    // each job's worker thread is freed by a deleteLater the next event
+    // loop runs: let it run, or the last ones count as leaks under ASan
+    void cleanup() { QTest::qWait(50); }
+
     void init()
     {
         QVERIFY(m_tmp.isValid());

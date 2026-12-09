@@ -128,7 +128,7 @@ MainWindow::MainWindow(const QStringList &paths)
     connect(m_back, &QToolButton::clicked, this, [this] { pane()->back(); });
     connect(m_forward, &QToolButton::clicked, this, [this] { pane()->forward(); });
     connect(m_up, &QToolButton::clicked, this, [this] { pane()->up(); });
-    m_pathbar = new PathBar;
+    m_pathbar = new PathBar(this);
     connect(m_pathbar, &PathBar::navigate, this, [this](const QString &p) {
         pane()->setPath(p);
         pane()->focusView();
@@ -366,7 +366,7 @@ MainWindow::MainWindow(const QStringList &paths)
 
 QToolButton *MainWindow::toolButton(const QString &glyph, const QString &tip)
 {
-    auto *b = new QToolButton;
+    auto *b = new QToolButton(this);   // owned by the window even before a layout takes it
     b->setIcon(Icons::get().ui(glyph));
     b->setIconSize(QSize(20, 20));
     b->setToolTip(tip);
@@ -568,7 +568,9 @@ void MainWindow::layoutSidebar()
 void MainWindow::rebuildHeader()
 {
     const QStringList layout = Settings::get().toolbarLayout;
-    if (layout == m_headerLayout) return;
+    // the first build always runs, even from an empty layout
+    if (m_headerBuilt && layout == m_headerLayout) return;
+    m_headerBuilt = true;
     m_headerLayout = layout;
     const QHash<QString, QWidget *> items = {{"back", m_back}, {"forward", m_forward}, {"up", m_up}, {"path", m_pathbar}, {"search", m_search}, {"menu", m_menuBtn}};
     for (QWidget *w : items) {   // park them while the groups are rebuilt

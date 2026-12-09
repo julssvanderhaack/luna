@@ -66,7 +66,7 @@ public:
     // Order of the header items, left to right: "|" starts a new group and a
     // leading "-" hides an item but keeps its place. "path" and "menu" are
     // always shown. See toolbarItems().
-    QStringList toolbarLayout;
+    QStringList toolbarLayout = defaultToolbar();
     static QStringList toolbarItems();                                // every item, in default order
     static QStringList defaultToolbar();                              // the logo menu first, then the buttons
     static QStringList normalizeToolbar(const QStringList &layout);  // valid, complete, tidy

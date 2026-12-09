@@ -5,6 +5,7 @@
 #include "mainwindow.h"
 #include "settings.h"
 #include "sidebar.h"
+#include "pathbar.h"
 #include <QApplication>
 #include <QDir>
 #include <QTest>
@@ -52,6 +53,9 @@ private slots:
         Settings::get().sidebarVisible = true;
         Settings::get().changed();
         QTRY_VERIFY(sidebarShown(w));
+        // the header is part of the window even without a saved toolbar
+        // layout (it once stayed parentless: leaked, never shown)
+        QVERIFY(w.findChild<PathBar *>());
     }
 
     void autoHideHidesItInNarrowWindows()
@@ -81,6 +85,15 @@ private slots:
         Settings::get().sidebarAutoHide = false;
         Settings::get().changed();
         QTRY_VERIFY(sidebarShown(w));
+    }
+
+    // nothing of a closed window may stay behind as a loose top-level widget
+    void cleanup()
+    {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QStringList loose;
+        for (QWidget *x : QApplication::topLevelWidgets()) loose << x->metaObject()->className();
+        QVERIFY2(loose.isEmpty(), qPrintable(loose.join(", ")));
     }
 
     void cleanupTestCase() { FsModel::shutdown(); }

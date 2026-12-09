@@ -85,6 +85,7 @@ private:
     QList<QFrame *> m_groups;        // header button groups, see rebuildHeader()
     QHBoxLayout *m_header = nullptr;
     QStringList m_headerLayout;      // layout the header was last built from
+    bool m_headerBuilt = false;
     bool m_sidebarForced = false;   // shown with F9 although the window is narrow
     int m_widthClass = -1;          // 0 very narrow, 1 narrow, 2 wide (resizeEvent)
     QList<QAction *> m_viewActions;
