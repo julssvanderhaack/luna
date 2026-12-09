@@ -95,6 +95,7 @@ protected:
     bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
+    void repolishFrame();   // after "active"/"split" changed
     QAbstractItemView *view() const;
     QModelIndex sourceIndex(const QModelIndex &proxyIndex) const;
     QStringList pathsFor(const QModelIndexList &proxyRows) const;

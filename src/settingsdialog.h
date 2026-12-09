@@ -1,9 +1,11 @@
 // Preferences window: every change applies live and is saved immediately.
+// Laid out like SkyTermX's and Cid's: page buttons on top, a footer below.
 #pragma once
 #include <QDialog>
 
+class QButtonGroup;
 class QFormLayout;
-class QListWidget;
+class QHBoxLayout;
 class QStackedWidget;
 
 class SettingsDialog : public QDialog {
@@ -13,8 +15,9 @@ public:
     void showPage(const QString &title);
 
 private:
-    QFormLayout *page(const QString &title, const QString &glyph);
+    QFormLayout *page(const QString &title);
     void restartLuna();
-    QListWidget *m_nav;
+    QButtonGroup *m_nav;
+    QHBoxLayout *m_navRow;
     QStackedWidget *m_pages;
 };

@@ -1,6 +1,7 @@
 #include "theme.h"
 #include "settings.h"
 #include <QApplication>
+#include <algorithm>
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
@@ -159,33 +160,38 @@ QString Theme::styleSheet() const
 QWidget { background: %BGD%; color: %FG%; }
 QToolTip { background: %BGL%; color: %FG%; border: 1px solid %MUTED%; padding: 4px; }
 QLineEdit, QPlainTextEdit, QSpinBox, QComboBox {
-  background: %BG%; border: 1px solid %MUTED%; border-radius: 3px; padding: 4px 7px;
+  background: %BG%; border: 1px solid %MUTED%; border-radius: %R%px; padding: 4px 7px;
   selection-background-color: %SEL%; selection-color: %FG%;
 }
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-color: %ACC%; }
 QComboBox::drop-down { border: none; width: 18px; }
 QComboBox QAbstractItemView { background: %BGL%; border: 1px solid %MUTED%; selection-background-color: %SEL%; }
-QPushButton, QToolButton { background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 4px 8px; }
+QPushButton, QToolButton { background: transparent; border: 1px solid transparent; border-radius: %RS%px; padding: 4px 8px; }
 QPushButton { background: %BGL%; }
 QPushButton:hover, QToolButton:hover { background: %HOVER%; }
 QPushButton:pressed, QToolButton:pressed, QToolButton:checked { background: %SEL%; }
 QPushButton:default, QPushButton[role="primary"] { background: %ACC%; color: %ACCT%; font-weight: bold; }
 QToolButton::menu-indicator { image: none; width: 0; }
+QToolButton[role="logo"] { background: transparent; font-weight: bold; padding: 2px 8px 2px 4px; }
+QToolButton[role="logo"]:hover, QToolButton[role="logo"]:pressed { background: %HOVER%; }
 QToolButton[role="crumb"] { padding: 3px 5px; }
 QToolButton[role="crumb"]:checked { background: transparent; color: %ACC%; font-weight: bold; }
 QAbstractItemView {
   background: %BG%; border: none; outline: none;
   selection-background-color: %SELA%; selection-color: %FG%; alternate-background-color: %ALT%;
 }
-QAbstractItemView::item { border-radius: 2px; padding: 1px; }
+QAbstractItemView::item { border-radius: %RS%px; padding: 1px; }
 QAbstractItemView::item:hover { background: %HOVERA%; }
 QAbstractItemView::item:selected { background: %SELA%; color: %FG%; }
 QAbstractItemView::item:selected:!active { background: %SELI%; }
 QHeaderView::section { background: %BG%; color: %DIM%; border: none; border-bottom: 1px solid %MUTED%; padding: 4px 6px; }
 QTabBar { font-family: "%UIFONT%"; }
-QTabBar::tab { background: transparent; color: %DIM%; padding: 6px 14px; border-bottom: 2px solid transparent; }
-QTabBar::tab:selected { color: %FG%; border-bottom: 2px solid %ACC%; }
-QTabBar::tab:hover { color: %FG%; }
+QTabBar::tab { background: %BGL%; color: %DIM%; padding: 5px 12px; margin: 4px 2px; border-radius: %R%px; min-width: 70px; }
+QTabBar::tab:first { margin-left: 6px; }
+QTabBar::tab:selected { background: %ACC%; color: %ACCT%; font-weight: bold; }
+QTabBar::tab:hover:!selected { background: %HOVER%; color: %FG%; }
+QToolButton[role="tabClose"] { background: transparent; border: none; padding: 0; color: %ACCT%; font-weight: bold; }
+QToolButton[role="tabClose"]:hover { background: transparent; color: %BGD%; }
 QTabWidget::pane { border: none; }
 QSplitter::handle { background: %BGD%; }
 QScrollBar:vertical { background: transparent; width: 6px; margin: 1px; }
@@ -195,28 +201,35 @@ QScrollBar::handle:horizontal { background: %MUTED%; border-radius: 1px; min-wid
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QMenu { background: %BGL%; border: 1px solid %MUTED%; padding: 4px; }
-QMenu::item { padding: 5px 22px 5px 10px; border-radius: 2px; }
+QMenu::item { padding: 5px 22px 5px 10px; border-radius: %RS%px; }
 QMenu::item:selected { background: %SEL%; }
 QMenu::separator { height: 1px; background: %MUTED%; margin: 4px 6px; }
 QMenu::icon { padding-left: 6px; }
 QLabel[role="dim"] { color: %DIM%; }
 QLabel[role="section"] { color: %DIM%; font-weight: bold; }
 QFrame[role="pane"] { border: none; }
-QWidget#paneTitle { background: %BG%; border-bottom: 2px solid transparent; }
-QWidget#paneTitle[active="true"] { border-bottom: 2px solid %ACC%; }
-QWidget#pathBar { background: %BG%; border: 1px solid %MUTED%; border-radius: 3px; }
+QFrame[role="pane"][split="true"] { background: %BG%; border: 2px solid %MUTED%; border-radius: %R%px; }
+QFrame[role="pane"][split="true"][active="true"] { border-color: %ACC%; }
+QWidget#paneTitle { background: %BG%; }
+QWidget#paneTitle[active="true"] QLabel { color: %ACC%; }
+QWidget#pathBar { background: %BG%; border: 1px solid %MUTED%; border-radius: %R%px; }
 QWidget#pathBar QLineEdit { border: none; background: transparent; padding: 2px 4px; }
 QWidget#pathBar QStackedWidget, QWidget#pathBar QStackedWidget > QWidget { background: transparent; }
-QFrame#toolGroup { background: %BG%; border: 1px solid %MUTED%; border-radius: 3px; }
+QFrame#toolGroup { background: %BG%; border: 1px solid %MUTED%; border-radius: %R%px; }
 QFrame#toolGroup QToolButton { border-radius: 0; border: none; }
-QSplitter#panes::handle { background: %MUTED%; width: 1px; }
+QSplitter#panes::handle { background: transparent; }
 QStatusBar { color: %DIM%; }
 QStatusBar QLabel { color: %DIM%; }
 QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid %MUTED%; border-radius: 2px; background: %BG%; }
 QCheckBox::indicator:checked { background: %ACC%; border-color: %ACC%; }
 QProgressBar { background: %BG%; border: none; border-radius: 1px; height: 6px; text-align: center; }
 QProgressBar::chunk { background: %ACC%; border-radius: 1px; }
-QListWidget#settingsNav::item { padding: 8px 10px; }
+QPushButton[role="pageTab"] { background: %BGL%; padding: 7px 14px; border-radius: %R%px; }
+QPushButton[role="pageTab"]:hover:!checked { background: %HOVER%; }
+QPushButton[role="pageTab"]:checked { background: %ACC%; color: %ACCT%; font-weight: bold; }
+QPushButton[role="outline"] { background: transparent; border: 1px solid %ACC%; color: %ACC%; font-weight: bold; padding: 7px 28px; border-radius: %R%px; }
+QPushButton[role="outline"]:hover { background: %SELA%; }
+QFrame#rule { background: %MUTED%; max-height: 1px; min-height: 1px; border: none; }
 )";
     QColor selA = accent;
     selA.setAlpha(70);
@@ -231,6 +244,10 @@ QListWidget#settingsNav::item { padding: 8px 10px; }
     s.replace("%SELA%", n(selA)).replace("%SELI%", n(selI)).replace("%SEL%", n(selection));
     s.replace("%ACCT%", n(accentText)).replace("%ACC%", n(accent));
     s.replace("%UIFONT%", QApplication::font().family());
+    // corners: Ajustes → Apariencia → Redondez (0 square … 16); small things
+    // (buttons, rows) round a little less so they do not turn into pills
+    const int r = std::clamp(Settings::get().cornerRadius, 0, 16);
+    s.replace("%RS%", QString::number(std::min(r, 4))).replace("%R%", QString::number(r));
     s.replace("%HOVERA%", n(hovA)).replace("%HOVER%", n(hover)).replace("%ALT%", n(alt));
     return s;
 }

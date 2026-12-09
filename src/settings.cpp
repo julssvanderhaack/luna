@@ -28,6 +28,12 @@ QStringList Settings::toolbarItems()
     return {"back", "forward", "up", "path", "search", "menu"};
 }
 
+// The logo button with the menu first, like SkyTermX and Cid.
+QStringList Settings::defaultToolbar()
+{
+    return {"menu", "|", "back", "forward", "up", "|", "path", "|", "search"};
+}
+
 QStringList Settings::normalizeToolbar(const QStringList &layout)
 {
     const QStringList items = toolbarItems();
@@ -118,12 +124,20 @@ void Settings::load()
     tbUp = q.value("toolbar/up", tbUp).toBool();
     tbSearch = q.value("toolbar/search", tbSearch).toBool();
     toolbarLayout = q.value("toolbar/layout").toStringList();
-    if (toolbarLayout.isEmpty()) {   // from the older per-button switches
+    if (toolbarLayout.isEmpty() && q.contains("toolbar/forward")) {   // from the older per-button switches
         auto item = [](const char *name, bool on) { return (on ? QString() : QStringLiteral("-")) + name; };
-        toolbarLayout = {"back", item("forward", tbForward), item("up", tbUp), "|", "path", "|", item("search", tbSearch), "menu"};
+        toolbarLayout = {"menu", "|", "back", item("forward", tbForward), item("up", tbUp), "|", "path", "|", item("search", tbSearch)};
+    }
+    if (toolbarLayout.isEmpty()) toolbarLayout = defaultToolbar();
+    // Once: the menu became the logo button and goes first, as in SkyTermX
+    // and Cid. Only the untouched old default moves; a layout of your own stays.
+    if (!q.value("toolbar/logoFirst").toBool()) {
+        const QStringList oldDefault = {"back", "forward", "up", "|", "path", "|", "search", "menu"};
+        if (normalizeToolbar(toolbarLayout) == normalizeToolbar(oldDefault)) toolbarLayout = defaultToolbar();
     }
     toolbarLayout = normalizeToolbar(toolbarLayout);
     accentColor = q.value("look/accent", accentColor).toString();
+    cornerRadius = std::clamp(q.value("look/cornerRadius", cornerRadius).toInt(), 0, 16);
     viewFontPt = q.value("look/viewFontPt", viewFontPt).toDouble();
     sidebarIconSize = q.value("sidebar/iconSize", sidebarIconSize).toInt();
     sidebarFontPt = q.value("sidebar/fontPt", sidebarFontPt).toDouble();
@@ -185,6 +199,8 @@ void Settings::save() const
     for (const char *k : {"toolbar/view", "toolbar/split", "toolbar/sidebar"}) q.remove(k);   // these buttons live in the status bar now
     q.setValue("toolbar/layout", toolbarLayout);
     q.setValue("look/accent", accentColor);
+    q.setValue("look/cornerRadius", cornerRadius);
+    q.setValue("toolbar/logoFirst", true);
     q.setValue("look/viewFontPt", viewFontPt);
     q.setValue("sidebar/iconSize", sidebarIconSize);
     q.setValue("sidebar/fontPt", sidebarFontPt);

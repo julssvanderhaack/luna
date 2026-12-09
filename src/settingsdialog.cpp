@@ -6,6 +6,7 @@
 #include "settings.h"
 #include "theme.h"
 #include <QApplication>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -100,7 +101,7 @@ QWidget *toolbarEditor()
     struct Info { const char *name, *glyph; };
     static const QHash<QString, Info> info = {
         {"back", {I18N_NOOP("Atrás"), "back"}}, {"forward", {I18N_NOOP("Adelante"), "forward"}}, {"up", {I18N_NOOP("Carpeta superior"), "up"}},
-        {"path", {I18N_NOOP("Barra de ruta"), "crumbs"}}, {"search", {I18N_NOOP("Buscar"), "search"}}, {"menu", {I18N_NOOP("Menú"), "menu"}},
+        {"path", {I18N_NOOP("Barra de ruta"), "crumbs"}}, {"search", {I18N_NOOP("Buscar"), "search"}}, {"menu", {I18N_NOOP("Luna (menú)"), "menu"}},
     };
     auto *w = new QWidget;
     auto *h = new QHBoxLayout(w);
@@ -203,7 +204,7 @@ QWidget *toolbarEditor()
     });
     buttons->addSpacing(10);
     button(i18n("Restablecer"), [=] {
-        fill(Settings::normalizeToolbar({"back", "forward", "up", "|", "path", "|", "search", "menu"}));
+        fill(Settings::normalizeToolbar(Settings::defaultToolbar()));
         save();
     });
     buttons->addStretch();
@@ -214,20 +215,41 @@ QWidget *toolbarEditor()
 SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
 {
     setWindowTitle(i18n("Ajustes de Luna"));
-    resize(780, 620);
-    auto *h = new QHBoxLayout(this);
-    m_nav = new QListWidget;
-    m_nav->setObjectName("settingsNav");
-    m_nav->setFixedWidth(190);
-    m_nav->setIconSize(QSize(18, 18));
+    resize(900, 640);
+    // As in SkyTermX and Cid: the pages are buttons along the top (the open
+    // one filled with the accent), and a footer says changes are kept at once.
+    auto *v = new QVBoxLayout(this);
+    v->setContentsMargins(22, 18, 22, 16);
+    v->setSpacing(12);
+    auto *title = new QLabel(i18n("Ajustes"));
+    title->setStyleSheet("font-weight: bold; font-size: 13pt; background: transparent;");
+    v->addWidget(title);
+    m_navRow = new QHBoxLayout;
+    m_navRow->setSpacing(8);
+    v->addLayout(m_navRow);
+    m_nav = new QButtonGroup(this);
+    m_nav->setExclusive(true);
+    auto *rule = new QFrame;
+    rule->setObjectName("rule");
+    v->addWidget(rule);
     m_pages = new QStackedWidget;
-    h->addWidget(m_nav);
-    h->addWidget(m_pages, 1);
-    connect(m_nav, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
+    v->addWidget(m_pages, 1);
+    connect(m_nav, &QButtonGroup::idClicked, m_pages, &QStackedWidget::setCurrentIndex);
+    auto *foot = new QHBoxLayout;
+    auto *saved = new QLabel(i18n("Se guarda al momento · Esc: cerrar"));
+    saved->setProperty("role", "dim");
+    foot->addWidget(saved);
+    foot->addStretch();
+    auto *close = new QPushButton(i18n("Cerrar"));
+    close->setProperty("role", "outline");
+    close->setAutoDefault(false);
+    connect(close, &QPushButton::clicked, this, &QDialog::accept);
+    foot->addWidget(close);
+    v->addLayout(foot);
     Settings &s = Settings::get();
 
     // ---- Vista
-    QFormLayout *f = page(i18n("Vista"), "icons");
+    QFormLayout *f = page(i18n("Vista"));
     auto *mode = new QComboBox;
     mode->addItems({i18n("Iconos"), i18n("Compacta"), i18n("Lista"), i18n("Lista detallada"), i18n("Árbol"), i18n("Columnas")});
     mode->setCurrentIndex(int(s.viewMode));
@@ -254,7 +276,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
     f->addRow("", check(i18n("Mostrar cuántos elementos tiene cada carpeta"), s.showItemCounts));
 
     // ---- Apariencia
-    f = page(i18n("Apariencia"), "star");
+    f = page(i18n("Apariencia"));
     auto *lang = new QComboBox;
     lang->addItem(i18n("Del sistema (%1)").arg(I18n::nativeName(I18n::systemLanguage())), QString());
     for (const QString &code : I18n::available()) lang->addItem(I18n::nativeName(code), code);
@@ -326,11 +348,30 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
     ah->addWidget(reset);
     f->addRow(i18n("Color de acento:"), accentRow);
     f->addRow(i18n("Texto de las vistas:"), pointSize(s.viewFontPt, i18n("Como el sistema")));
+    // like SkyTermX and Cid: 0 square … 16, seen at once while dragging
+    auto *radiusRow = new QWidget;
+    auto *rh2 = new QHBoxLayout(radiusRow);
+    rh2->setContentsMargins(0, 0, 0, 0);
+    auto *radius = new QSlider(Qt::Horizontal);
+    radius->setRange(0, 16);
+    radius->setValue(s.cornerRadius);
+    auto *radiusText = new QLabel;
+    radiusText->setMinimumWidth(80);
+    auto showRadius = [radiusText](int v) { radiusText->setText(v == 0 ? i18n("cuadradas") : QString("%1 px").arg(v)); };
+    showRadius(s.cornerRadius);
+    rh2->addWidget(radius, 1);
+    rh2->addWidget(radiusText);
+    connect(radius, &QSlider::valueChanged, this, [showRadius](int v) {
+        showRadius(v);
+        Settings::get().cornerRadius = v;
+        Settings::get().changed();
+    });
+    f->addRow(i18n("Redondez de las esquinas:"), radiusRow);
     f->addRow("", note(i18n("«Seguir al sistema» usa el tema que pone Omarchy al cambiar de tema (gsettings). "
                                          "Los demás colores de la ventana salen del tema activo de Omarchy.")));
 
     // ---- Barra superior
-    f = page(i18n("Barra superior"), "menu");
+    f = page(i18n("Barra superior"));
     f->addRow(i18n("Estilo:"), combo({i18n("Solo iconos"), i18n("Iconos y texto"), i18n("Iconos juntos (agrupados)")}, s.toolbarStyle));
     f->addRow(i18n("Tamaño de los iconos:"), combo({i18n("Pequeños"), i18n("Medianos"), i18n("Grandes")}, s.toolbarIconSize));
     f->addRow(toolbarEditor());
@@ -339,7 +380,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
                                      "Clic derecho sobre la barra para cambios rápidos.")));
 
     // ---- Barra lateral
-    f = page(i18n("Barra lateral"), "sidebar");
+    f = page(i18n("Barra lateral"));
     auto *side = new QComboBox;
     side->addItems({i18n("Izquierda"), i18n("Derecha")});
     side->setCurrentIndex(s.sidebarRight ? 1 : 0);
@@ -369,7 +410,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
                                          "Arrastra carpetas a la barra para añadirlas y arrástralos para reordenarlos.")));
 
     // ---- Comportamiento
-    f = page(i18n("Comportamiento"), "settings");
+    f = page(i18n("Comportamiento"));
     f->addRow("", check(i18n("Abrir con un solo clic"), s.singleClick));
     f->addRow("", check(i18n("Clic central abre carpetas en pestaña nueva"), s.middleClickNewTab));
     f->addRow("", check(i18n("Desplazamiento suave con la rueda del ratón"), s.smoothScroll));
@@ -385,7 +426,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
     f->addRow(i18n("Programas y scripts:"), combo({i18n("Preguntar qué hacer"), i18n("Abrirlos como texto"), i18n("Ejecutarlos")}, s.executableText));
 
     // ---- Miniaturas
-    f = page(i18n("Miniaturas"), "icons");
+    f = page(i18n("Miniaturas"));
     f->addRow("", check(i18n("Mostrar miniaturas"), s.thumbnails));
     f->addRow("", check(i18n("De vídeos y carátulas de música (ffmpegthumbnailer)"), s.thumbVideos));
     f->addRow("", check(i18n("De documentos PDF"), s.thumbPdf));
@@ -402,7 +443,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
                                          "dos hilos como máximo para no cargar la CPU.")));
 
     // ---- Terminal
-    f = page("Terminal", "terminal");
+    f = page("Terminal");
     auto *term = new QLineEdit(s.terminal);
     connect(term, &QLineEdit::editingFinished, this, [term] {
         Settings::get().terminal = term->text().trimmed();
@@ -413,7 +454,9 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
     f->addRow("", check(i18n("Con el terminal integrado abierto (F4), un clic en un archivo escribe su nombre"), s.terminalClickInserts));
     f->addRow("", note(i18n("Solo mientras el terminal espera órdenes. Arrastrar archivos al terminal escribe sus rutas completas.")));
 
-    m_nav->setCurrentRow(0);
+    m_navRow->addStretch();
+    if (QAbstractButton *b = m_nav->button(0)) b->setChecked(true);
+    m_pages->setCurrentIndex(0);
 }
 
 // Starts a new Luna on the same folders and closes this one: the texts are
@@ -435,17 +478,28 @@ void SettingsDialog::restartLuna()
 
 void SettingsDialog::showPage(const QString &title)
 {
-    for (int i = 0; i < m_nav->count(); ++i)
-        if (m_nav->item(i)->text() == title) m_nav->setCurrentRow(i);
+    for (QAbstractButton *b : m_nav->buttons())
+        if (b->text() == title) {
+            b->setChecked(true);
+            m_pages->setCurrentIndex(m_nav->id(b));
+        }
 }
 
-QFormLayout *SettingsDialog::page(const QString &title, const QString &glyph)
+QFormLayout *SettingsDialog::page(const QString &title)
 {
-    m_nav->addItem(new QListWidgetItem(Icons::get().ui(glyph), title));
+    auto *b = new QPushButton(title);
+    b->setProperty("role", "pageTab");
+    b->setCheckable(true);
+    b->setAutoDefault(false);
+    b->setFocusPolicy(Qt::TabFocus);
+    QFont bold = b->font();   // the open page is bold: make room for that from the start
+    bold.setBold(true);
+    b->setMinimumWidth(QFontMetrics(bold).horizontalAdvance(title) + 32);
+    m_nav->addButton(b, m_pages->count());
+    m_navRow->addWidget(b);
     auto *w = new QWidget;
     auto *v = new QVBoxLayout(w);
-    auto *t = new QLabel("<h2>" + title + "</h2>");
-    v->addWidget(t);
+    v->setContentsMargins(0, 4, 0, 0);
     auto *form = new QFormLayout;
     form->setLabelAlignment(Qt::AlignRight);
     form->setVerticalSpacing(10);

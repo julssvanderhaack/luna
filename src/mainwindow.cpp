@@ -54,7 +54,7 @@ TabPage::TabPage(const QString &path, QWidget *parent) : QWidget(parent)
     l->setContentsMargins(0, 0, 0, 0);
     m_split = new QSplitter(Qt::Horizontal);
     m_split->setObjectName("panes");
-    m_split->setHandleWidth(1);
+    m_split->setHandleWidth(8);   // the gap between the tiles of a split view
     m_split->setChildrenCollapsible(false);
     l->addWidget(m_split);
     m_a = new Pane;
@@ -82,6 +82,7 @@ void TabPage::setSplit(bool on)
         m_split->addWidget(m_b);
         m_b->setViewMode(m_a->viewMode());
         m_b->setPath(m_a->path());
+        layout()->setContentsMargins(6, 6, 6, 6);   // tiles, with room around them
         m_a->setSplitMode(true);
         m_b->setSplitMode(true);
         m_a->setOtherPane(m_b);
@@ -96,6 +97,7 @@ void TabPage::setSplit(bool on)
         drop->deleteLater();
         m_a = keep;
         m_b = nullptr;
+        layout()->setContentsMargins(0, 0, 0, 0);
         m_a->setSplitMode(false);
         m_a->setOtherPane(nullptr);
         setActive(m_a);
@@ -189,7 +191,11 @@ MainWindow::MainWindow(const QStringList &paths)
         Settings::get().sidebarVisible = on;
         Settings::get().changed();
     });
-    auto *menuBtn = toolButton("menu", i18n("Menú"));
+    // The menu lives in the logo button, as in SkyTermX and Cid: Luna's icon
+    // and name, styled in applyHeaderStyle().
+    auto *menuBtn = toolButton("menu", i18n("Menú de Luna"));
+    menuBtn->setProperty("role", "logo");
+    menuBtn->setIcon(QIcon::fromTheme("luna", QIcon(":/luna.svg")));
     m_menuBtn = menuBtn;
     menuBtn->setPopupMode(QToolButton::InstantPopup);
     auto *menu = new QMenu(menuBtn);
@@ -298,6 +304,8 @@ MainWindow::MainWindow(const QStringList &paths)
     connect(m_tabBar, &QTabBar::currentChanged, this, [this](int i) {
         if (i < 0) return;
         m_pages->setCurrentWidget(m_tabBar->tabData(i).value<QWidget *>());
+        for (int k = 0; k < m_tabBar->count(); ++k)   // the × only on the current chip, as in Cid
+            if (QWidget *b = m_tabBar->tabButton(k, QTabBar::RightSide)) b->setVisible(k == i);
         syncHeader();
     });
     connect(m_tabBar, &QTabBar::tabCloseRequested, this, &MainWindow::closeTab);
@@ -380,11 +388,13 @@ int MainWindow::newTab(const QString &path, bool activate)
     int i = m_tabBar->addTab(Places::displayName(p));
     m_tabBar->setTabData(i, QVariant::fromValue<QWidget *>(tp));
     m_tabBar->setTabToolTip(i, p);
+    // A plain ×: it sits on the accent chip, where the theme's glyph colour
+    // would not show; the style sheet gives it the chip's text colour.
     auto *close = new QToolButton;
-    close->setIcon(Icons::get().ui("close"));
-    close->setIconSize(QSize(12, 12));
+    close->setProperty("role", "tabClose");
+    close->setText(QString::fromUtf8("×"));
     close->setAutoRaise(true);
-    close->setFixedSize(22, 22);
+    close->setFixedSize(18, 18);
     close->setToolTip(i18n("Cerrar pestaña (Ctrl+W)"));
     close->setFocusPolicy(Qt::NoFocus);
     connect(close, &QToolButton::clicked, this, [this, close] {
@@ -392,6 +402,7 @@ int MainWindow::newTab(const QString &path, bool activate)
             if (m_tabBar->tabButton(k, QTabBar::RightSide) == close) closeTab(k);
     });
     m_tabBar->setTabButton(i, QTabBar::RightSide, close);
+    close->setVisible(i == m_tabBar->currentIndex());
     m_tabBar->setVisible(m_tabBar->count() > 1);
     if (activate) {
         m_tabBar->setCurrentIndex(i);
@@ -603,7 +614,7 @@ void MainWindow::applyHeaderStyle()
     const bool text = style == 1 && !narrow();
     const bool grouped = style == 2;
     struct B { QToolButton *b; const char *label; };
-    const B buttons[] = {{m_back, I18N_NOOP("Atrás")}, {m_forward, I18N_NOOP("Adelante")}, {m_up, I18N_NOOP("Subir")}, {m_search, I18N_NOOP("Buscar")}, {m_menuBtn, I18N_NOOP("Menú")}};
+    const B buttons[] = {{m_back, I18N_NOOP("Atrás")}, {m_forward, I18N_NOOP("Adelante")}, {m_up, I18N_NOOP("Subir")}, {m_search, I18N_NOOP("Buscar")}};
     for (const B &x : buttons) {
         x.b->setIconSize(QSize(icon, icon));
         x.b->setToolButtonStyle(text ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
@@ -618,6 +629,13 @@ void MainWindow::applyHeaderStyle()
     }
     // What goes first when the window is narrow
     const bool tiny = width() < 560;
+    // the logo button: icon and name with a ▾, just the icon in a tiny window
+    m_menuBtn->setIconSize(QSize(icon + 2, icon + 2));
+    m_menuBtn->setText(QString::fromUtf8("Luna ▾"));
+    m_menuBtn->setToolButtonStyle(tiny ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+    m_menuBtn->setMinimumSize(0, h);
+    m_menuBtn->setMaximumSize(QWIDGETSIZE_MAX, h);
+    if (tiny) m_menuBtn->setFixedSize(h + 2, h);
     m_forward->setVisible(s.toolbarLayout.contains("forward") && !tiny);
     for (QFrame *g : m_groups) {
         g->setObjectName(grouped ? "toolGroup" : "");
@@ -710,6 +728,9 @@ void MainWindow::applySettings()
         Theme::get().load();
         Theme::get().applyToApp();
     }
+    static int lastRadius = -1;   // Redondez de las esquinas: just the style sheet
+    if (!accentChanged && lastRadius >= 0 && lastRadius != s.cornerRadius) qApp->setStyleSheet(Theme::get().styleSheet());
+    lastRadius = s.cornerRadius;
     const bool iconsChanged = lastStyle != s.iconStyle || lastTheme != s.iconTheme || accentChanged;
     if (iconsChanged) Icons::get().reload();
     // A new Omarchy theme (main.cpp watches it) already reloaded colours and

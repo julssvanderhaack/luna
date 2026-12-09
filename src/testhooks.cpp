@@ -435,8 +435,12 @@ void install(MainWindow *w, const QStringList &paths, QElapsedTimer startup)
             shot(w, "5b-dividida");
             w->page()->setSplit(false);
             w->pane()->setViewMode(ViewMode::Icons);
-            QMetaObject::invokeMethod(w, [w] { w->findChild<QWidget *>(); });
+            // a few tabs: the chips of the tab bar
+            const QString here = w->pane()->path();
+            w->newTab(QDir::homePath(), false);
+            w->newTab(QFileInfo(here).dir().path(), false);
         });
+        QTimer::singleShot(5150, w, [=] { shot(w, "5c-pestanas"); });
         QTimer::singleShot(5200, w, [=] {
             if (!photo.isEmpty()) {
                 auto *d = new PropertiesDialog({photo}, w);

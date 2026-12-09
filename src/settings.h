@@ -30,6 +30,7 @@ public:
     QString iconTheme;             // empty = follow GTK (gsettings)
     bool useOmarchyColors = true;
     QString accentColor;           // empty = the Omarchy theme's accent
+    int cornerRadius = 6;          // px, 0 (square) … 16, like SkyTermX and Cid
     double viewFontPt = 0;         // file views; 0 = system size
     // Barra lateral
     int sidebarIconSize = 16;      // px
@@ -67,6 +68,7 @@ public:
     // always shown. See toolbarItems().
     QStringList toolbarLayout;
     static QStringList toolbarItems();                                // every item, in default order
+    static QStringList defaultToolbar();                              // the logo menu first, then the buttons
     static QStringList normalizeToolbar(const QStringList &layout);  // valid, complete, tidy
     // Barra de ruta: false = botones (migas), true = texto editable
     bool pathbarText = false;

@@ -194,6 +194,7 @@ Pane::~Pane()
 Pane::Pane(QWidget *parent) : QFrame(parent)
 {
     setProperty("role", "pane");
+    setAttribute(Qt::WA_StyledBackground);   // the split view's tile frame comes from the style sheet
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(2);
@@ -641,11 +642,28 @@ void Pane::adminOp(std::function<QString(QString *error)> op, const QString &fai
 
 bool Pane::recursiveSearch() const { return m_recursive->isChecked() && !isVirtual(); }
 
+// Restyle after a property the style sheet keys on changed. Only the frame
+// and the title: repolishing the views would reset their own fonts.
+void Pane::repolishFrame()
+{
+    for (QWidget *w : {static_cast<QWidget *>(this), m_title}) {
+        w->style()->unpolish(w);
+        w->style()->polish(w);
+    }
+    for (QLabel *l : m_title->findChildren<QLabel *>()) {
+        l->style()->unpolish(l);
+        l->style()->polish(l);
+    }
+    update();
+}
+
+// In the split view each pane is a tile, the active one framed in the
+// accent (SkyTermX's focused panel).
 void Pane::setActive(bool a)
 {
     m_title->setProperty("active", a);
-    m_title->style()->unpolish(m_title);
-    m_title->style()->polish(m_title);
+    setProperty("active", a);
+    repolishFrame();
 }
 
 void Pane::applySettings()
@@ -945,7 +963,16 @@ void Pane::updateTitle()
                               .arg(shownName.toHtmlEscaped(), Theme::get().fgDim.name(), shownPath.toHtmlEscaped()));
 }
 
-void Pane::setSplitMode(bool split) { m_title->setVisible(split); }
+void Pane::setSplitMode(bool split)
+{
+    m_title->setVisible(split);
+    setProperty("split", split);
+    // the views would cover the tile's border: 2 px of border + 2 of air,
+    // which also keeps their square corners inside the rounded frame
+    const int m = split ? 4 : 0;
+    layout()->setContentsMargins(m, m, m, m);
+    repolishFrame();
+}
 
 // ----------------------------------------------------------------- opening
 void Pane::activateIndex(const QModelIndex &ix, bool newTab)
