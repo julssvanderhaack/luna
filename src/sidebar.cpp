@@ -1,4 +1,5 @@
 #include "sidebar.h"
+#include "procs.h"
 #include "i18n.h"
 #include "discovery.h"
 #include "fileops.h"
@@ -84,6 +85,9 @@ public:
 } // namespace
 
 QString Sidebar::bookmarksFile() { return QDir::homePath() + "/.config/gtk-3.0/bookmarks"; }
+
+// lsblk and friends still running must not report to a half-gone sidebar
+Sidebar::~Sidebar() { stopChildProcesses(this); }
 
 Sidebar::Sidebar(QWidget *parent) : QTreeWidget(parent)
 {

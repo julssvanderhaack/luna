@@ -54,6 +54,7 @@ add_library(lunacore STATIC
   src/admin.h src/admin.cpp
   src/sidebar.h src/sidebar.cpp
   src/pane.h src/pane.cpp
+  src/procs.h
   src/properties.h src/properties.cpp
   src/settingsdialog.h src/settingsdialog.cpp
   src/smoothscroll.h src/smoothscroll.cpp

@@ -6,6 +6,7 @@ class Sidebar : public QTreeWidget {
     Q_OBJECT
 public:
     explicit Sidebar(QWidget *parent = nullptr);
+    ~Sidebar() override;
     void reload();
     void applySizes();   // text, icon size and spacing from the settings
     void setCurrentPath(const QString &path);

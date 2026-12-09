@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "procs.h"
 #include "admin.h"
 #include "i18n.h"
 #include "apps.h"
@@ -105,6 +106,9 @@ void TabPage::setSplit(bool on)
 }
 
 // --------------------------------------------------------------- MainWindow
+// processes parented to the window (git menu, remote mounts) go first
+MainWindow::~MainWindow() { stopChildProcesses(this); }
+
 MainWindow::MainWindow(const QStringList &paths)
 {
     m_themeGen = Theme::get().generation;   // the theme it starts with needs no refresh

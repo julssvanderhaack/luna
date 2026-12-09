@@ -39,6 +39,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(const QStringList &paths = {});
+    ~MainWindow() override;
     Pane *pane() const;
     TabPage *page() const;
     int newTab(const QString &path, bool activate = true);
