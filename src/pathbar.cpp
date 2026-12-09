@@ -230,9 +230,9 @@ void PathBar::rebuild()
         crumbs << Crumb{QString(), "/", Icons::get().place("root")};
         tail("", m_path);
     }
-    // Build every crumb, then drop the least important ones until it fits:
-    // middle folders (replaced by "…"), the first crumb's label, the first
-    // crumb, and only then elide the current folder, which always stays.
+    // Build every crumb, then drop them from the start until it fits
+    // (replaced by "…"), and only then elide the current folder, which
+    // always stays.
     struct Item { QLabel *sep = nullptr; QToolButton *btn = nullptr; };
     auto makeSep = [] {
         auto *l = new QLabel("/");
@@ -299,29 +299,22 @@ void PathBar::rebuild()
     m_connect->setVisible(width() >= 300);
     const int buttons = (m_connect->isVisibleTo(this) ? m_connect->sizeHint().width() : 0) + m_toggle->sizeHint().width();
     const int avail = std::max(60, width() - buttons - 14);
+    // The start goes first: "… / penúltima / actual". The user wants to see
+    // where they are, not where the path began; "…" leads to the deepest
+    // folder it hides.
     int hiddenDeepest = -1;
-    for (int i = 1; i < n - 1 && total() > avail; ++i) {
+    for (int i = 0; i < n - 1 && total() > avail; ++i) {
         shown[i] = false;
         showDots = true;
         hiddenDeepest = i;
     }
-    if (total() > avail && n > 1 && !crumbs[0].icon.isNull() && !crumbs[0].label.isEmpty()) {
-        items[0].btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        items[0].btn->setToolTip(crumbs[0].label);
-        firstIconOnly = true;
-    }
-    if (total() > avail && n > 1) {
-        shown[0] = false;
-        showDots = true;
-        if (hiddenDeepest < 0) hiddenDeepest = 0;
-    }
     if (total() > avail && showDots) showDots = false;   // the up button still goes there
-    if (total() > avail) {   // last resort: elide the current folder's name
+    if (total() > avail) {   // last resort: cut the current folder's name, also from the left
         QToolButton *last = items[n - 1].btn;
         const int others = total() - widthOf(last);
         const int room = std::max(40, avail - others - (last->sizeHint().width() - last->fontMetrics().horizontalAdvance(last->text())));
         last->setToolTip(crumbs[n - 1].label);
-        last->setText(last->fontMetrics().elidedText(crumbs[n - 1].label, Qt::ElideMiddle, room));
+        last->setText(last->fontMetrics().elidedText(crumbs[n - 1].label, Qt::ElideLeft, room));
     }
     Q_UNUSED(firstIconOnly);
     if (showDots && hiddenDeepest >= 0) {
