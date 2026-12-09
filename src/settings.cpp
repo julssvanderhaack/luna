@@ -87,6 +87,7 @@ void Settings::load()
     useOmarchyColors = q.value("look/omarchyColors", useOmarchyColors).toBool();
     sidebarRight = q.value("sidebar/right", sidebarRight).toBool();
     sidebarVisible = q.value("sidebar/visible", sidebarVisible).toBool();
+    sidebarAutoHide = q.value("sidebar/autoHide", sidebarAutoHide).toBool();
     showPlaces = q.value("sidebar/places", showPlaces).toBool();
     showBookmarks = q.value("sidebar/bookmarks", showBookmarks).toBool();
     showDevices = q.value("sidebar/devices", showDevices).toBool();
@@ -150,6 +151,7 @@ void Settings::save() const
     q.setValue("look/omarchyColors", useOmarchyColors);
     q.setValue("sidebar/right", sidebarRight);
     q.setValue("sidebar/visible", sidebarVisible);
+    q.setValue("sidebar/autoHide", sidebarAutoHide);
     q.setValue("sidebar/places", showPlaces);
     q.setValue("sidebar/bookmarks", showBookmarks);
     q.setValue("sidebar/devices", showDevices);

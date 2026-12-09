@@ -26,6 +26,7 @@ class Pane : public QFrame {
     Q_OBJECT
 public:
     explicit Pane(QWidget *parent = nullptr);
+    ~Pane() override;
     void setPath(const QString &path, bool record = true, const QStringList &select = {});
     QString path() const { return m_path; }
     bool canBack() const { return !m_back.isEmpty(); }

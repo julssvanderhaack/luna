@@ -181,7 +181,7 @@ MainWindow::MainWindow(const QStringList &paths)
     m_sideBtn = toolButton("sidebar", i18n("Barra lateral (F9)"));
     m_sideBtn->setCheckable(true);
     connect(m_sideBtn, &QToolButton::clicked, this, [this](bool on) {
-        if (narrow()) {   // narrow window: show/hide just for now
+        if (sidebarStepsAside()) {   // narrow window: show/hide just for now
             m_sidebarForced = on;
             layoutSidebar();
             return;
@@ -523,11 +523,15 @@ void MainWindow::syncHeader()
 
 bool MainWindow::narrow() const { return width() < 720; }
 
+bool MainWindow::sidebarStepsAside() const { return narrow() && Settings::get().sidebarAutoHide; }
+
 void MainWindow::layoutSidebar()
 {
     const Settings &s = Settings::get();
-    // In a narrow window the sidebar steps aside unless asked for (F9).
-    const bool show = narrow() ? m_sidebarForced : s.sidebarVisible;
+    // With "ocultar en ventanas estrechas" on, a narrow window (half a
+    // laptop screen) hides the sidebar unless asked for (F9); otherwise it
+    // follows "Mostrar la barra lateral" at any width.
+    const bool show = sidebarStepsAside() ? m_sidebarForced : s.sidebarVisible;
     const bool wasVisible = m_sidebar->isVisible();
     m_sidebar->setVisible(show);
     m_sidebar->setMaximumWidth(300);
@@ -678,10 +682,9 @@ void MainWindow::resizeEvent(QResizeEvent *e)
 {
     QMainWindow::resizeEvent(e);
     if (!m_menuBtn || !m_sidebar) return;   // still being constructed
-    static int lastClass = -1;
     const int cls = width() < 560 ? 0 : narrow() ? 1 : 2;
-    if (cls == lastClass) return;
-    lastClass = cls;
+    if (cls == m_widthClass) return;   // per window: a static here confused a second window
+    m_widthClass = cls;
     if (cls == 2) m_sidebarForced = false;
     layoutSidebar();
     applyHeaderStyle();
@@ -874,7 +877,7 @@ void MainWindow::addShortcuts()
         }
     });
     sc(QKeySequence("F9"), [this] {
-        if (narrow()) {
+        if (sidebarStepsAside()) {
             m_sidebarForced = !m_sidebar->isVisible();
             layoutSidebar();
             return;

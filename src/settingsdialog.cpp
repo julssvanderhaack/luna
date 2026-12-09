@@ -349,6 +349,8 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
     });
     f->addRow(i18n("Posición:"), side);
     f->addRow("", check(i18n("Mostrar la barra lateral (F9)"), s.sidebarVisible));
+    f->addRow("", check(i18n("Ocultarla cuando la ventana es estrecha (menos de 720 px, como media pantalla)"), s.sidebarAutoHide));
+    f->addRow(note(i18n("Aunque se oculte, F9 o el botón de abajo a la izquierda la muestran mientras la ventana siga estrecha.")));
     f->addRow(i18n("Tamaño del texto:"), pointSize(s.sidebarFontPt, i18n("Automático (algo menor)")));
     static const int iconSizes[] = {12, 14, 16, 18, 20, 24, 32};
     auto *sideIcons = new QComboBox;

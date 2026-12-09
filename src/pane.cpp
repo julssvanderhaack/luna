@@ -176,6 +176,21 @@ private:
 };
 } // namespace
 
+// A QProcess still running when it is destroyed waits for its child and
+// then emits finished(): git status would then report to a window that is
+// half torn down (closing Luna inside a repository crashed). Cut them loose
+// first, while the pane is still whole.
+Pane::~Pane()
+{
+    for (QProcess *p : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) {
+        p->disconnect();
+        if (p->state() != QProcess::NotRunning) {
+            p->kill();
+            p->waitForFinished(1000);
+        }
+    }
+}
+
 Pane::Pane(QWidget *parent) : QFrame(parent)
 {
     setProperty("role", "pane");

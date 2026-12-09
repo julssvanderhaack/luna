@@ -68,6 +68,7 @@ private:
     void rebuildHeader();
     void headerMenu(const QPoint &globalPos);
     bool narrow() const;
+    bool sidebarStepsAside() const;   // narrow window and Ajustes says to hide the sidebar then
     QToolButton *toolButton(const QString &glyph, const QString &tip);
 
     QTabBar *m_tabBar;
@@ -84,6 +85,7 @@ private:
     QHBoxLayout *m_header = nullptr;
     QStringList m_headerLayout;      // layout the header was last built from
     bool m_sidebarForced = false;   // shown with F9 although the window is narrow
+    int m_widthClass = -1;          // 0 very narrow, 1 narrow, 2 wide (resizeEvent)
     QList<QAction *> m_viewActions;
     PathBar *m_pathbar;
     QLabel *m_status;

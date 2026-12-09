@@ -37,6 +37,7 @@ public:
     int sidebarSpacing = 1;        // 0 compacto, 1 normal, 2 amplio
     bool sidebarRight = true;
     bool sidebarVisible = true;
+    bool sidebarAutoHide = false;  // hide it while the window is narrow (< 720 px), F9 brings it back
     bool showPlaces = true, showBookmarks = true, showDevices = true;
     // Comportamiento
     bool singleClick = false;
