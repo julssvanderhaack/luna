@@ -164,6 +164,10 @@ QLineEdit, QPlainTextEdit, QSpinBox, QComboBox {
   selection-background-color: %SEL%; selection-color: %FG%;
 }
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-color: %ACC%; }
+/* classic drop-down: maxVisibleItems rows and a scroll bar. Fusion would lay
+   every item over the combo at once, taller than the screen and unscrollable
+   under Wayland (the 20+ icon themes in Ajustes). */
+QComboBox { combobox-popup: 0; }
 QComboBox::drop-down { border: none; width: 18px; }
 QComboBox QAbstractItemView { background: %BGL%; border: 1px solid %MUTED%; selection-background-color: %SEL%; }
 QPushButton, QToolButton { background: transparent; border: 1px solid transparent; border-radius: %RS%px; padding: 4px 8px; }
