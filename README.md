@@ -201,6 +201,11 @@ campos de texto) salen de `qt6-translations`.
 
 Los ajustes se guardan en `~/.config/luna/luna.conf`.
 
+## Especificación
+
+[docs/ESPECIFICACION.md](docs/ESPECIFICACION.md) recoge los requisitos y el comportamiento de
+esta versión, como plantilla para una futura reescritura.
+
 ## Licencia
 
 [GPL-3.0](LICENSE).
