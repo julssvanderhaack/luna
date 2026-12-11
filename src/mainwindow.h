@@ -73,6 +73,7 @@ private:
     QToolButton *toolButton(const QString &glyph, const QString &tip);
 
     QTabBar *m_tabBar;
+    QFrame *m_tabRow;                // the tab bar and the line under it
     QStackedWidget *m_pages;
     Sidebar *m_sidebar = nullptr;
     QSplitter *m_main;

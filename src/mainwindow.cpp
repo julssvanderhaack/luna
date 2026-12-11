@@ -36,7 +36,9 @@
 #include <QStatusBar>
 #include <QTabBar>
 #include <QToolButton>
+#include <QPainter>
 #include <QPointer>
+#include <QSplitterHandle>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -105,6 +107,38 @@ void TabPage::setSplit(bool on)
     }
 }
 
+namespace {
+// The sidebar/content and pages/terminal splitters: the handle is a 1 px line,
+// as in Cid, with a few pixels of grip. Next to the sidebar the line sits
+// against the folder view, so the grip reads as part of the sidebar.
+class RuleHandle : public QSplitterHandle {
+public:
+    using QSplitterHandle::QSplitterHandle;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), Theme::get().bgDark);
+        const bool across = orientation() == Qt::Horizontal;
+        int at = (across ? width() : height()) / 2;
+        const int i = splitter()->indexOf(this);
+        if (qobject_cast<Sidebar *>(splitter()->widget(i))) at = 0;
+        else if (i > 0 && qobject_cast<Sidebar *>(splitter()->widget(i - 1))) at = (across ? width() : height()) - 1;
+        if (across) p.fillRect(at, 0, 1, height(), Theme::get().muted);
+        else p.fillRect(0, at, width(), 1, Theme::get().muted);
+    }
+};
+
+class RuleSplitter : public QSplitter {
+public:
+    explicit RuleSplitter(Qt::Orientation o) : QSplitter(o) { setHandleWidth(5); }
+
+protected:
+    QSplitterHandle *createHandle() override { return new RuleHandle(orientation(), this); }
+};
+} // namespace
+
 // --------------------------------------------------------------- MainWindow
 // processes parented to the window (git menu, remote mounts) go first
 MainWindow::~MainWindow() { stopChildProcesses(this); }
@@ -116,8 +150,10 @@ MainWindow::MainWindow(const QStringList &paths)
     resize(1100, 700);
     auto *central = new QWidget;
     auto *v = new QVBoxLayout(central);
-    v->setContentsMargins(6, 4, 6, 0);
-    v->setSpacing(2);
+    // edge to edge, as in Cid: each band carries its own padding and a
+    // 1 px line marks where it meets the next one
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
 
     // header
     auto *header = new QHBoxLayout;
@@ -246,22 +282,33 @@ MainWindow::MainWindow(const QStringList &paths)
     labelsOnly(m_viewBtn->menu());
     for (QToolButton *b : {m_back, m_forward, m_up, m_search, menuBtn}) b->installEventFilter(this);
     m_header = header;
-    v->addLayout(header);
+    auto *headerBar = new QFrame;
+    headerBar->setObjectName("headerBar");
+    header->setContentsMargins(6, 4, 6, 4);
+    headerBar->setLayout(header);
+    v->addWidget(headerBar);
     rebuildHeader();
 
     m_tabBar = new QTabBar;
     m_tabBar->setMovable(true);
     m_tabBar->setExpanding(false);
     m_tabBar->setDocumentMode(true);
+    m_tabBar->setDrawBase(false);   // the tab row draws the line
     m_tabBar->setElideMode(Qt::ElideMiddle);
-    m_tabBar->hide();
-    v->addWidget(m_tabBar);
+    m_tabRow = new QFrame;   // shown only with two tabs or more
+    m_tabRow->setObjectName("tabRow");
+    auto *tabs = new QHBoxLayout(m_tabRow);
+    tabs->setContentsMargins(6, 4, 6, 4);
+    tabs->addWidget(m_tabBar);
+    m_tabRow->hide();
+    v->addWidget(m_tabRow);
 
-    m_main = new QSplitter(Qt::Horizontal);
+    m_main = new RuleSplitter(Qt::Horizontal);
     m_main->setChildrenCollapsible(false);
     m_pages = new QStackedWidget;
     m_sidebar = new Sidebar;
-    m_center = new QSplitter(Qt::Vertical);
+    m_sidebar->setContentsMargins(6, 2, 4, 0);   // the window has no outer margin now
+    m_center = new RuleSplitter(Qt::Vertical);
     m_center->setChildrenCollapsible(false);
     m_center->addWidget(m_pages);
 #ifdef LUNA_TERMINAL
@@ -276,7 +323,8 @@ MainWindow::MainWindow(const QStringList &paths)
     m_main->addWidget(m_sidebar);
     v->addWidget(m_main, 1);
 
-    m_jobs = new QWidget;
+    m_jobs = new QFrame;
+    m_jobs->setObjectName("jobsBar");
     m_jobsLayout = new QVBoxLayout(m_jobs);
     m_jobsLayout->setContentsMargins(4, 2, 4, 2);
     m_jobs->hide();
@@ -407,7 +455,7 @@ int MainWindow::newTab(const QString &path, bool activate)
     });
     m_tabBar->setTabButton(i, QTabBar::RightSide, close);
     close->setVisible(i == m_tabBar->currentIndex());
-    m_tabBar->setVisible(m_tabBar->count() > 1);
+    m_tabRow->setVisible(m_tabBar->count() > 1);
     if (activate) {
         m_tabBar->setCurrentIndex(i);
         tp->active()->focusView();
@@ -425,7 +473,7 @@ void MainWindow::closeTab(int index)
     m_tabBar->removeTab(index);
     m_pages->removeWidget(w);
     w->deleteLater();
-    m_tabBar->setVisible(m_tabBar->count() > 1);
+    m_tabRow->setVisible(m_tabBar->count() > 1);
     syncHeader();
 }
 

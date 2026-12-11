@@ -222,7 +222,9 @@ QWidget#pathBar QStackedWidget, QWidget#pathBar QStackedWidget > QWidget { backg
 QFrame#toolGroup { background: %BG%; border: 1px solid %MUTED%; border-radius: %R%px; }
 QFrame#toolGroup QToolButton { border-radius: 0; border: none; }
 QSplitter#panes::handle { background: transparent; }
-QStatusBar { color: %DIM%; }
+QStatusBar { color: %DIM%; border-top: 1px solid %MUTED%; }
+QFrame#headerBar, QFrame#tabRow { border: none; border-bottom: 1px solid %MUTED%; }
+QFrame#jobsBar { border: none; border-top: 1px solid %MUTED%; }
 QStatusBar QLabel { color: %DIM%; }
 QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid %MUTED%; border-radius: 2px; background: %BG%; }
 QCheckBox::indicator:checked { background: %ACC%; border-color: %ACC%; }
