@@ -83,6 +83,10 @@ inventados) y el tema Cobalt2 de Omarchy.*
   variantes de color, claras y oscuras (Yaru, Yaru-blue, Yaru-purple-dark…).
   Se eligen en *Ajustes → Apariencia → Tema de iconos GTK* aunque el sistema no
   los tenga, y solo cambian los iconos de Luna, no los del escritorio.
+- **Aspecto como Files de Omarchy (opcional):** iconos de líneas, tarjetas con
+  miniatura o las primeras líneas de cada archivo, y la tipografía de Omarchy,
+  en *Ajustes → Apariencia* (estilo de iconos, tipografía, separación entre
+  módulos).
 - **Idiomas:** español e inglés (EE. UU.). Sigue el idioma del sistema y se puede
   cambiar en *Ajustes → Apariencia → Idioma*. Ver [Traducir Luna](#traducir-luna).
 
@@ -100,8 +104,8 @@ sudo pacman -S --needed qt6-base qt6-svg exiv2 poppler-qt6 libarchive libvterm f
 # buscar dentro de archivos, imágenes, servidores de la red, Ctrl + P,
 # portadas de documentos de Office, cifrar y git
 sudo pacman -S --needed ffmpegthumbnailer gvfs gvfs-smb 7zip ripgrep imagemagick avahi zoxide libreoffice-fresh gnupg git
-unzip luna-1.4.0-linux-x86_64.zip
-cd luna-1.4.0-linux-x86_64
+unzip luna-1.5.0-linux-x86_64.zip
+cd luna-1.5.0-linux-x86_64
 ./install.sh            # en ~/.local (sin sudo)
 # sudo ./install.sh --system   # para todos los usuarios, en /usr/local
 ```
@@ -214,3 +218,7 @@ Los iconos Yaru de `data/icons` son del proyecto [Yaru](https://github.com/ubunt
 (equipo de Yaru y comunidad de Ubuntu), con licencia
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); ver
 [data/icons/README.md](data/icons/README.md).
+
+Muchos de los dibujos del estilo de iconos «Líneas, como Files de Omarchy» son de
+[Folio](https://github.com/omacom/folio), © 2026 David Heinemeier Hansson, con
+licencia MIT (aviso completo en `src/lineicons.cpp`).
