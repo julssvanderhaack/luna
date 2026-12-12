@@ -28,6 +28,7 @@
 #include <QStyledItemDelegate>
 #include <QTextStream>
 #include <QTimer>
+#include <QTreeWidgetItemIterator>
 #include <QUrl>
 
 namespace {
@@ -100,7 +101,7 @@ Sidebar::Sidebar(QWidget *parent) : QTreeWidget(parent)
     setDragDropMode(QAbstractItemView::DragDrop);
     setAcceptDrops(true);
     setDropIndicatorShown(true);
-    setMinimumWidth(170);
+    setMinimumWidth(120);
     setFrameShape(QFrame::NoFrame);
     setFocusPolicy(Qt::NoFocus);
     // background: set in reload(), which also runs when the Omarchy theme changes
@@ -204,6 +205,30 @@ void Sidebar::applySizes()
     scheduleDelayedItemsLayout();   // rows change height with the sizes
 }
 
+// The width at which the widest line shows whole and no wider, so the
+// files get the rest (two panes of three icon columns on a laptop).
+int Sidebar::fitWidth()
+{
+    QStyleOptionViewItem opt;
+    initViewItemOption(&opt);
+    QFont header = font();
+    header.setBold(true);
+    header.setPointSizeF(header.pointSizeF() * 0.85);
+    const QFontMetrics hm(header);
+    int w = 0;
+    for (QTreeWidgetItemIterator it(this); *it; ++it) {
+        const QModelIndex i = indexFromItem(*it);
+        if (i.data(KindRole).toInt() == Header) {
+            w = std::max(w, 10 + hm.horizontalAdvance(i.data().toString().toUpper()));
+            continue;
+        }
+        int iw = itemDelegate()->sizeHint(opt, i).width();
+        if (i.data(MountedRole).toBool()) iw += std::min(18, Settings::get().sidebarIconSize + 2) + 14;   // the eject button
+        w = std::max(w, iw);
+    }
+    return w + 8;
+}
+
 void Sidebar::reload()
 {
     const Settings &s = Settings::get();
@@ -268,7 +293,7 @@ void Sidebar::reload()
         it->setData(0, MountedRole, true);
         it->setToolTip(0, mt.uri);
     }
-    auto *conn = item(m_network, i18n("Conectar a un servidor…"), QString(), Icons::get().sidebar("add"), Place);
+    auto *conn = item(m_network, i18n("Conectar a un servidor"), QString(), Icons::get().sidebar("add"), Place);
     conn->setData(0, UriRole, QString("connect:"));
     fillDiscovered();
     expandAll();

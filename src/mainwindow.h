@@ -88,6 +88,7 @@ private:
     QStringList m_headerLayout;      // layout the header was last built from
     bool m_headerBuilt = false;
     bool m_sidebarForced = false;   // shown with F9 although the window is narrow
+    bool m_sidebarDragged = false;  // its width set by hand: no longer fitted to the text
     int m_widthClass = -1;          // 0 very narrow, 1 narrow, 2 wide (resizeEvent)
     QList<QAction *> m_viewActions;
     PathBar *m_pathbar;

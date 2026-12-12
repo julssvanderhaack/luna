@@ -321,6 +321,7 @@ MainWindow::MainWindow(const QStringList &paths)
 #endif
     m_main->addWidget(m_center);
     m_main->addWidget(m_sidebar);
+    connect(m_main, &QSplitter::splitterMoved, this, [this] { m_sidebarDragged = true; });
     v->addWidget(m_main, 1);
 
     m_jobs = new QFrame;
@@ -604,8 +605,11 @@ void MainWindow::layoutSidebar()
     if (moved) m_main->insertWidget(want, m_sidebar);
     m_main->setStretchFactor(m_main->indexOf(m_center), 1);
     m_main->setStretchFactor(m_main->indexOf(m_sidebar), 0);
-    if (show && (!wasVisible || moved)) {
-        const int sw = narrow() ? std::min(200, width() / 2) : 220;
+    // As wide as its widest line and no wider; again when the font or the
+    // icons change it, until the divider is dragged by hand.
+    const int fit = std::clamp(m_sidebar->fitWidth(), m_sidebar->minimumWidth(), 300);
+    if (show && (!wasVisible || moved || (!m_sidebarDragged && m_sidebar->width() != fit))) {
+        const int sw = narrow() ? std::min(fit, width() / 2) : fit;
         m_main->setSizes(s.sidebarRight ? QList<int>{width() - sw, sw} : QList<int>{sw, width() - sw});
     }
     if (m_sideBtn) m_sideBtn->setChecked(show);

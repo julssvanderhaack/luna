@@ -9,6 +9,7 @@ public:
     ~Sidebar() override;
     void reload();
     void applySizes();   // text, icon size and spacing from the settings
+    int fitWidth();      // just wide enough for the widest line
     void setCurrentPath(const QString &path);
     void addBookmark(const QString &path, const QString &label = {});
     static QString bookmarksFile();

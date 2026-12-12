@@ -3583,6 +3583,11 @@ Delete them permanently?</translation>
       <translation>Network</translation>
     </message>
     <message>
+      <location filename="../src/sidebar.cpp" line="296" />
+      <source>Conectar a un servidor</source>
+      <translation>Connect to Server</translation>
+    </message>
+    <message>
       <location filename="../src/sidebar.cpp" line="293" />
       <source>Luna Android en %1 (SFTP)</source>
       <translation>Luna Android on %1 (SFTP)</translation>
