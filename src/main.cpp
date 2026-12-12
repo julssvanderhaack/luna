@@ -14,6 +14,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QStandardPaths>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QPainter>
@@ -56,6 +57,31 @@ public:
         p->restore();
     }
 };
+
+// The desktop portal answers after start-up and Qt then refills the fonts it
+// gives each widget class ("Adwaita Sans" for the views, menus, labels…),
+// undoing Omarchy's font. Put it back once things settle.
+class FontKeeper : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (e->type() == QEvent::ThemeChange && o->isWidgetType() && static_cast<QWidget *>(o)->isWindow() && Settings::get().uiFont == 1
+            && !m_pending) {
+            m_pending = true;
+            QTimer::singleShot(0, this, [this] {
+                m_pending = false;
+                const QFont before = QApplication::font("QAbstractItemView");
+                Theme::get().applyToApp();
+                if (QApplication::font("QAbstractItemView") != before) emit Settings::get().updated();   // views set their font themselves
+            });
+        }
+        return false;
+    }
+
+private:
+    bool m_pending = false;
+};
 }
 
 int main(int argc, char **argv)
@@ -89,13 +115,16 @@ int main(int argc, char **argv)
 
     app.setStyle(new LunaStyle(QStyleFactory::create("Fusion")));
     th.applyToApp();
+    app.installEventFilter(new FontKeeper(&app));
 
     // Follow Omarchy's theme live. omarchy-theme-set replaces current/theme
     // and then rewrites current/theme.name; inotify tells us, nothing polls.
     const QString themeState = QDir::homePath() + "/.local/state/omarchy/current";
     auto *themeWatch = new QFileSystemWatcher(&app);
-    auto watchTheme = [themeWatch, themeState] {
-        for (const QString &p : {themeState, themeState + "/theme.name"})
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    const QString fontsConf = config + "/fontconfig/fonts.conf", shellToml = config + "/omarchy/shell.toml";
+    auto watchTheme = [themeWatch, themeState, fontsConf, shellToml] {
+        for (const QString &p : {themeState, themeState + "/theme.name", fontsConf, shellToml})
             if (QFileInfo::exists(p) && !themeWatch->files().contains(p) && !themeWatch->directories().contains(p)) themeWatch->addPath(p);
     };
     watchTheme();
@@ -106,10 +135,13 @@ int main(int argc, char **argv)
     QObject::connect(themeWatch, &QFileSystemWatcher::fileChanged, themeSettle, qOverload<>(&QTimer::start));
     // The same folder changes when Omarchy rotates the wallpaper: reload only
     // for a different theme (name or colours), not for a new background.
-    auto themeStamp = [themeState] {
+    auto themeStamp = [themeState, fontsConf, shellToml] {
         QFile name(themeState + "/theme.name");
-        const QByteArray n = name.open(QIODevice::ReadOnly) ? name.readAll() : QByteArray();
-        return n + QByteArray::number(QFileInfo(themeState + "/theme/colors.toml").lastModified().toMSecsSinceEpoch());
+        QByteArray n = name.open(QIODevice::ReadOnly) ? name.readAll() : QByteArray();
+        // Omarchy's font too (omarchy-font-set), for the "like Files" font
+        for (const QString &p : {themeState + "/theme/colors.toml", fontsConf, shellToml})
+            n += ' ' + QByteArray::number(QFileInfo(p).lastModified().toMSecsSinceEpoch());
+        return n;
     };
     QObject::connect(themeSettle, &QTimer::timeout, &app, [watchTheme, themeStamp, last = themeStamp()]() mutable {
         watchTheme();   // theme.name may have been replaced

@@ -22,4 +22,12 @@ struct Theme {
     // org.gnome.desktop.interface <key>, unquoted; read with one gsettings call
     // per theme load (empty without gsettings).
     static QString desktopSetting(const QString &key);
+    // Omarchy's font, the one Files (Folio) uses: the family fontconfig gives
+    // "monospace" in ~/.config/fontconfig/fonts.conf (omarchy-font-set writes
+    // it) and [font] base-size from ~/.config/omarchy/shell.toml.
+    struct Font {
+        QString family;
+        double pt = 0;
+    };
+    static Font omarchyFont();
 };

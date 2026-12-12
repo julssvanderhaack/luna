@@ -1,5 +1,6 @@
 #include "icons.h"
 #include "fsmodel.h"
+#include "lineicons.h"
 #include "settings.h"
 #include "theme.h"
 #include <QCoreApplication>
@@ -13,6 +14,7 @@
 #include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QSvgRenderer>
 #include <sys/stat.h>
 
 namespace {
@@ -92,6 +94,65 @@ private:
     QString m_text;
     QColor m_color;
     int m_gen = -1;
+    PixmapCache m_cache;
+};
+
+// A line icon like Files (Folio). The colour is a theme role read when
+// painted, so icons built once follow a new theme. With `fallback` (toolbar
+// and menu icons) it decides at paint time: lines in the "Files" icon style,
+// else the Nerd Font glyph; switching style then needs no rebuilt buttons.
+class LineEngine : public QIconEngine {
+public:
+    enum Role { Fg, Dim, Accent };
+    LineEngine(QString name, Role role, char32_t fallback = 0) : m_name(std::move(name)), m_role(role), m_fallback(fallback) {}
+    void paint(QPainter *p, const QRect &r, QIcon::Mode mode, QIcon::State) override
+    {
+        const Theme &t = Theme::get();
+        QColor c = m_role == Accent ? t.accent : m_role == Dim ? t.fgDim : t.fg;
+        if (mode == QIcon::Disabled) c.setAlpha(110);
+        if (!lines()) {   // a toolbar icon while another style is chosen
+            QFont f(t.nerd);
+            f.setPixelSize(std::max(6, int(r.height() * 0.82)));
+            p->save();
+            p->setRenderHint(QPainter::TextAntialiasing);
+            p->setFont(f);
+            p->setPen(c);
+            p->drawText(r, Qt::AlignCenter, QString::fromUcs4(&m_fallback, 1));
+            p->restore();
+            return;
+        }
+        const int side = std::min(r.width(), r.height());
+        QSvgRenderer svg(LineIcons::svg(m_name, c.name(QColor::HexRgb), side, Settings::get().cornerRadius > 0));
+        if (c.alpha() < 255) p->setOpacity(p->opacity() * c.alphaF());
+        svg.render(p, QRectF(r.x() + (r.width() - side) / 2.0, r.y() + (r.height() - side) / 2.0, side, side));
+        p->setOpacity(1);
+    }
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override { return scaledPixmap(size, mode, state, 1.0); }
+    QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state, qreal scale) override
+    {
+        const int now = Theme::get().generation * 64 + std::min(Settings::get().cornerRadius, 1) * 2 + int(lines());
+        if (now != m_state) {   // other colours, corners or style: paint again
+            m_state = now;
+            m_cache.clear();
+        }
+        return m_cache.get(size, scale, mode, [&] {
+            QPixmap px(size * scale);
+            px.setDevicePixelRatio(scale);
+            px.fill(Qt::transparent);
+            QPainter p(&px);
+            p.setRenderHint(QPainter::Antialiasing);
+            paint(&p, QRect(QPoint(), size), mode, state);
+            return px;
+        });
+    }
+    QIconEngine *clone() const override { return new LineEngine(m_name, m_role, m_fallback); }
+
+private:
+    bool lines() const { return !m_fallback || Settings::get().iconStyle == 2; }
+    QString m_name;
+    Role m_role;
+    char32_t m_fallback;
+    int m_state = -1;
     PixmapCache m_cache;
 };
 
@@ -314,7 +375,10 @@ QIcon Icons::place(const QString &kind)
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return *it;
     QIcon icon;
-    if (Settings::get().iconStyle == 1 || kind == "bookmark-add") {
+    if (Settings::get().iconStyle == 2) {
+        const QString line = LineIcons::path(kind, false).isEmpty() ? QStringLiteral("folder") : kind;
+        icon = QIcon(new LineEngine(line, kind == "bookmark-add" ? LineEngine::Dim : LineEngine::Accent));
+    } else if (Settings::get().iconStyle == 1 || kind == "bookmark-add") {
         static const QHash<QString, GlyphStyle> g = {
             {"home", {0xF015, 1}}, {"desktop", {0xF108, 1}}, {"documents", {0xF15C, 1}},
             {"downloads", {0xF019, 1}}, {"music", {0xF001, 1}}, {"pictures", {0xF03E, 1}},
@@ -364,7 +428,10 @@ QIcon Icons::forMime(const QString &mime)
     auto it = m_cache.find(mime);
     if (it != m_cache.end()) return *it;
     QIcon icon;
-    if (Settings::get().iconStyle == 1) {
+    if (Settings::get().iconStyle == 2) {   // like Files: folders in the accent, files in the dimmer text colour
+        const QString kind = LineIcons::kindForMime(mime);
+        icon = QIcon(new LineEngine(kind, kind == "folder" ? LineEngine::Accent : LineEngine::Dim));
+    } else if (Settings::get().iconStyle == 1) {
         static const QHash<QString, GlyphStyle> exact = {
             {"inode/directory", {0xF07B, 1}}, {"application/pdf", {0xF1C1, 5}},
             {"application/zip", {0xF1C6, 4}}, {"application/x-tar", {0xF1C6, 4}},
@@ -424,7 +491,7 @@ QIcon Icons::forEntry(const FileEntry &e, const QString &path)
     if (e.isDir) icon = forFolder(path);
     else {
         QString mime = e.mime;
-        if (Settings::get().iconStyle == 1 && (e.mode & S_IXUSR) && mime.startsWith("text/")) mime = "application/x-shellscript";
+        if (Settings::get().iconStyle >= 1 && (e.mode & S_IXUSR) && mime.startsWith("text/")) mime = "application/x-shellscript";
         icon = forMime(mime);
     }
     return e.unreadable ? unreadable(icon) : icon;
@@ -455,7 +522,8 @@ QIcon Icons::ui(const QString &name)
         {"play", 0xF04B}, {"disk", 0xF0A0}, {"image", 0xF03E}, {"phone", 0xF10B}, {"git", 0xF1D3}, {"archive", 0xF187},
         {"history", 0xF1DA}, {"plus", 0xF067}, {"check", 0xF00C}, {"unlock", 0xF09C}, {"branch", 0xF126}, {"pause", 0xF04C},
     };
-    QIcon icon = glyph(g.value(name, 0xF128), QColor());   // follows the theme when painted
+    // Follows the theme and the icon style when painted.
+    QIcon icon(new LineEngine(name, LineEngine::Fg, g.value(name, 0xF128)));
     m_cache.insert(key, icon);
     return icon;
 }
@@ -522,6 +590,11 @@ QIcon Icons::sidebar(const QString &kind)
     auto m = map.value(kind, map.value("folder"));
     const QColor c = Theme::get().fg;
     QIcon icon;
+    if (Settings::get().iconStyle == 2) {
+        icon = QIcon(new LineEngine(LineIcons::path(kind, false).isEmpty() ? QStringLiteral("folder") : kind, LineEngine::Fg));
+        m_cache.insert(key, icon);
+        return icon;
+    }
     for (const QString &n : m.first)
         if (QIcon::hasThemeIcon(n)) {
             icon = QIcon(new TintEngine(QIcon::fromTheme(n), c));

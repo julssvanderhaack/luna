@@ -782,6 +782,10 @@ void MainWindow::applySettings()
         Theme::get().load();
         Theme::get().applyToApp();
     }
+    static int lastFont = s.uiFont;   // Tipografía: the font, then everything that measured it
+    const bool fontChanged = lastFont != s.uiFont;
+    if (fontChanged && !accentChanged) Theme::get().applyToApp();
+    lastFont = s.uiFont;
     static int lastRadius = -1;   // Redondez de las esquinas: just the style sheet
     if (!accentChanged && lastRadius >= 0 && lastRadius != s.cornerRadius) qApp->setStyleSheet(Theme::get().styleSheet());
     lastRadius = s.cornerRadius;
@@ -805,7 +809,7 @@ void MainWindow::applySettings()
     // something it shows changed.
     static QList<int> lastSidebar;
     const QList<int> sidebar = {s.showPlaces, s.showBookmarks, s.showDevices};
-    if (iconsChanged || themeChanged || sidebar != lastSidebar) m_sidebar->reload();
+    if (iconsChanged || themeChanged || fontChanged || sidebar != lastSidebar) m_sidebar->reload();
     lastSidebar = sidebar;
     m_sidebar->applySizes();
     layoutSidebar();

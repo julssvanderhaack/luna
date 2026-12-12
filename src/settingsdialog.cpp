@@ -301,13 +301,25 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
     });
     connect(restart, &QPushButton::clicked, this, [this] { restartLuna(); });
     auto *style = new QComboBox;
-    style->addItems({i18n("Iconos del tema GTK"), i18n("Glifos de Omarchy (Nerd Font, colores del tema)")});
+    style->addItems({i18n("Iconos del tema GTK"), i18n("Glifos de Omarchy (Nerd Font, colores del tema)"), i18n("Líneas, como Files de Omarchy")});
     style->setCurrentIndex(s.iconStyle);
     connect(style, &QComboBox::currentIndexChanged, this, [](int i) {
         Settings::get().iconStyle = i;
         Settings::get().changed();
     });
     f->addRow(i18n("Estilo de iconos:"), style);
+    auto *font = new QComboBox;
+    QString system = Theme::desktopSetting("font-name");
+    if (system.isEmpty()) system = i18n("la de Qt");
+    const Theme::Font omarchy = Theme::omarchyFont();
+    font->addItems({i18n("Del sistema (%1)").arg(system),
+                    i18n("La de Omarchy, como Files (%1)").arg(omarchy.pt > 0 ? omarchy.family + ' ' + QString::number(omarchy.pt) : omarchy.family)});
+    font->setCurrentIndex(std::clamp(s.uiFont, 0, 1));
+    connect(font, &QComboBox::currentIndexChanged, this, [](int i) {
+        Settings::get().uiFont = i;
+        Settings::get().changed();
+    });
+    f->addRow(i18n("Tipografía:"), font);
     auto *theme = new QComboBox;
     theme->addItem(i18n("Seguir al sistema (%1)").arg(Icons::get().gtkTheme()), QString());
     for (const QString &t : Icons::installedThemes())

@@ -89,6 +89,7 @@ void Settings::load()
     sizeIEC = q.value("view/sizeIEC", sizeIEC).toBool();
     showItemCounts = q.value("view/showItemCounts", showItemCounts).toBool();
     iconStyle = q.value("look/iconStyle", iconStyle).toInt();
+    uiFont = q.value("look/uiFont", uiFont).toInt();
     iconTheme = q.value("look/iconTheme", iconTheme).toString();
     useOmarchyColors = q.value("look/omarchyColors", useOmarchyColors).toBool();
     sidebarRight = q.value("sidebar/right", sidebarRight).toBool();
@@ -161,6 +162,7 @@ void Settings::save() const
     q.setValue("view/sizeIEC", sizeIEC);
     q.setValue("view/showItemCounts", showItemCounts);
     q.setValue("look/iconStyle", iconStyle);
+    q.setValue("look/uiFont", uiFont);
     q.setValue("look/iconTheme", iconTheme);
     q.setValue("look/omarchyColors", useOmarchyColors);
     q.setValue("sidebar/right", sidebarRight);

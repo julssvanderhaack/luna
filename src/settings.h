@@ -26,7 +26,8 @@ public:
     bool sizeIEC = false;          // KiB vs kB
     bool showItemCounts = true;    // folder size column shows number of items
     // Apariencia
-    int iconStyle = 0;             // 0 iconos GTK, 1 glifos Omarchy
+    int iconStyle = 0;             // 0 iconos GTK, 1 glifos Omarchy, 2 líneas como Files (Folio)
+    int uiFont = 0;                // 0 la del sistema, 1 la de Omarchy, como Files (fonts.conf monospace + shell.toml)
     QString iconTheme;             // empty = follow GTK (gsettings)
     bool useOmarchyColors = true;
     QString accentColor;           // empty = the Omarchy theme's accent

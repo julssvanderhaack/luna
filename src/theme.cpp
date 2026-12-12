@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <QDir>
 #include <QFile>
+#include <QFontInfo>
+#include <QStandardPaths>
 #include <QFontDatabase>
 #include <QHash>
 #include <QPalette>
@@ -115,8 +117,48 @@ void Theme::load()
         }
 }
 
+Theme::Font Theme::omarchyFont()
+{
+    Font out;
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    // <match><test …><string>monospace</string></test>
+    //        <edit name="family" …><string>JetBrainsMono Nerd Font</string>
+    QFile conf(config + "/fontconfig/fonts.conf");
+    if (conf.open(QIODevice::ReadOnly)) {
+        const QString xml = QString::fromUtf8(conf.readAll());
+        static const QRegularExpression re(R"(<string>\s*monospace\s*</string>.*?<edit[^>]*name="family"[^>]*>\s*<string>([^<]+)</string>)",
+                                           QRegularExpression::DotMatchesEverythingOption);
+        if (const auto m = re.match(xml); m.hasMatch()) out.family = m.captured(1).trimmed();
+    }
+    if (out.family.isEmpty()) out.family = QFontInfo(QFont("monospace")).family();
+    QFile shell(config + "/omarchy/shell.toml");
+    if (shell.open(QIODevice::ReadOnly)) {
+        bool inFont = false;
+        QTextStream in(&shell);
+        while (!in.atEnd()) {
+            const QString line = in.readLine().trimmed();
+            if (line.startsWith('[')) inFont = line == "[font]";
+            else if (inFont && line.startsWith("base-size")) out.pt = line.section('=', 1).trimmed().toDouble();
+        }
+    }
+    return out;
+}
+
 void Theme::applyToApp() const
 {
+    static const QFont initial = QApplication::font();   // Qt's, or the gtk3 plugin's
+    // The platform theme also gives some widget classes a font of their own
+    // (item views, menus, labels…: "Adwaita Sans" from the desktop portal);
+    // those win over the application font, so Omarchy's must reach them too.
+    static const char *const classes[] = {"QAbstractItemView", "QListView", "QHeaderView", "QMenu", "QMenuBar", "QLabel", "QTipLabel",
+                                          "QStatusBar", "QPushButton", "QCheckBox", "QRadioButton", "QToolButton", "QComboMenuItem",
+                                          "QComboLineEdit", "QMessageBox", "QDockWidgetTitle"};
+    static const QHash<QByteArray, QFont> classInitial = [] {
+        QHash<QByteArray, QFont> h;
+        for (const char *c : classes) h.insert(c, QApplication::font(c));
+        return h;
+    }();
+    QFont font = initial;
     if (ownDesktopSettings) {
         // "Adwaita Sans 11": the family, then the size in points, as GTK has it.
         const QString name = desktopSetting("font-name");
@@ -124,12 +166,26 @@ void Theme::applyToApp() const
         bool ok = false;
         const double pt = cut > 0 ? name.mid(cut + 1).toDouble(&ok) : 0;
         if (ok && pt > 0) {
-            QFont f(name.left(cut));
-            f.setPointSizeF(pt);
-            QApplication::setFont(f);
+            font = QFont(name.left(cut));
+            font.setPointSizeF(pt);
         }
         if (desktopSetting("cursor-blink") == "false") QApplication::setCursorFlashTime(0);
         else if (const int ms = desktopSetting("cursor-blink-time").toInt(); ms > 0) QApplication::setCursorFlashTime(ms);
+    }
+    const bool omarchy = Settings::get().uiFont == 1;   // like Files
+    if (omarchy) {
+        const Font o = omarchyFont();
+        if (!o.family.isEmpty()) font.setFamily(o.family);
+        if (o.pt > 0) font.setPointSizeF(o.pt);
+    }
+    if (QApplication::font() != font) QApplication::setFont(font);
+    for (const char *c : classes) {
+        QFont cf = classInitial.value(c);
+        if (omarchy) {
+            cf.setFamily(font.family());
+            cf.setPointSizeF(font.pointSizeF());
+        }
+        if (QApplication::font(c) != cf) QApplication::setFont(cf, c);
     }
     QPalette pal;
     pal.setColor(QPalette::Window, bgDark);
