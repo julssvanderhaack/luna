@@ -36,7 +36,13 @@ class FsModel : public QAbstractItemModel {
     Q_OBJECT
 public:
     enum Column { Name, Size, Type, Modified, Permissions, Owner, ColumnCount };
-    enum Role { PathRole = Qt::UserRole + 1, IsDirRole, MimeRole, SortRole, MtimeRole, HiddenRole, SizeRole };
+    enum Role {
+        PathRole = Qt::UserRole + 1, IsDirRole, MimeRole, SortRole, MtimeRole, HiddenRole, SizeRole,
+        ThumbRole,        // QPixmap: the file's thumbnail, null if it has none (yet)
+        PeekRole,         // QStringList: a text file's first lines, for its tile
+        UnreadableRole,   // bool: you may not read it
+        ExecutableRole,   // bool: a file with the owner's x bit
+    };
 
     explicit FsModel(QObject *parent = nullptr);
     ~FsModel() override;

@@ -90,6 +90,7 @@ void Settings::load()
     showItemCounts = q.value("view/showItemCounts", showItemCounts).toBool();
     iconStyle = q.value("look/iconStyle", iconStyle).toInt();
     uiFont = q.value("look/uiFont", uiFont).toInt();
+    moduleGap = std::clamp(q.value("look/moduleGap", moduleGap).toInt(), 0, 1);
     iconTheme = q.value("look/iconTheme", iconTheme).toString();
     useOmarchyColors = q.value("look/omarchyColors", useOmarchyColors).toBool();
     sidebarRight = q.value("sidebar/right", sidebarRight).toBool();
@@ -163,6 +164,7 @@ void Settings::save() const
     q.setValue("view/showItemCounts", showItemCounts);
     q.setValue("look/iconStyle", iconStyle);
     q.setValue("look/uiFont", uiFont);
+    q.setValue("look/moduleGap", moduleGap);
     q.setValue("look/iconTheme", iconTheme);
     q.setValue("look/omarchyColors", useOmarchyColors);
     q.setValue("sidebar/right", sidebarRight);

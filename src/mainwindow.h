@@ -24,6 +24,7 @@ public:
     Pane *first() const { return m_a; }
     bool isSplit() const { return m_b != nullptr; }
     void setSplit(bool on);
+    void applyGap();   // margins and handle for Ajustes → Separación entre módulos
     void setActive(Pane *p);
 
 signals:
@@ -59,6 +60,7 @@ private:
     void showTerminal(bool show);
     void jump();   // Ctrl+P
     void layoutSidebar();
+    void applyModuleGap();
     void applySettings();
     void trackJob(Job *job);
     void addShortcuts();
@@ -79,6 +81,7 @@ private:
     QSplitter *m_main;
     QSplitter *m_center = nullptr;   // the pages above, the terminal below
     class Terminal *m_term = nullptr;   // created the first time it is shown
+    class QFrame *m_termBox = nullptr;  // holds it: its card when the modules are apart
     QToolButton *m_termBtn = nullptr;
     int m_themeGen = -1;   // Theme::generation this window was last painted with
     QToolButton *m_back = nullptr, *m_forward = nullptr, *m_up = nullptr, *m_split = nullptr, *m_sideBtn = nullptr, *m_viewBtn = nullptr,

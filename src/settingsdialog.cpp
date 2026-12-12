@@ -379,6 +379,14 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
         Settings::get().changed();
     });
     f->addRow(i18n("Redondez de las esquinas:"), radiusRow);
+    auto *gap = new QComboBox;
+    gap->addItems({i18n("Juntos, con una línea fina"), i18n("Separados, como en Sonata")});
+    gap->setCurrentIndex(std::clamp(s.moduleGap, 0, 1));
+    connect(gap, &QComboBox::currentIndexChanged, this, [](int i) {
+        Settings::get().moduleGap = i;
+        Settings::get().changed();
+    });
+    f->addRow(i18n("Separación entre módulos:"), gap);
     f->addRow("", note(i18n("«Seguir al sistema» usa el tema que pone Omarchy al cambiar de tema (gsettings). "
                                          "Los demás colores de la ventana salen del tema activo de Omarchy.")));
 

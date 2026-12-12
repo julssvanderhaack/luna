@@ -96,6 +96,7 @@ protected:
 
 private:
     void repolishFrame();   // after "active"/"split" changed
+    void applyFrameMargins();
     QAbstractItemView *view() const;
     QModelIndex sourceIndex(const QModelIndex &proxyIndex) const;
     QStringList pathsFor(const QModelIndexList &proxyRows) const;
@@ -152,6 +153,8 @@ private:
     class QTimer *m_clickTimer = nullptr;
     QString m_clickPath;
     qint64 m_freeBytes = -1;
+    QString m_mediaKey, m_mediaInfo;   // status bar: the selected picture's/video's resolution or song's bit rate
+    bool m_mediaPending = false;
     QList<int> m_sortKey;   // sort/filter settings last applied to the proxy
     QPointer<Pane> m_other;
 };

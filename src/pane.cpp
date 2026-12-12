@@ -2,6 +2,7 @@
 #include "procs.h"
 #include "admin.h"
 #include "archives.h"
+#include "properties.h"
 #include "remote.h"
 #include "crypto.h"
 #include "gitmenu.h"
@@ -13,6 +14,7 @@
 #include "places.h"
 #include "preview.h"
 #include "theme.h"
+#include "tiles.h"
 #include "undo.h"
 #include <utility>
 #include <QActionGroup>
@@ -71,6 +73,28 @@ public:
     using QStyledItemDelegate::QStyledItemDelegate;
     int iconSize = 64;
     QSize grid;
+    // The "Files" icon style: Tiles draws the art in a box of this size, the
+    // name takes two lines and a dimmer line under it says how many items a
+    // folder holds, or a file's size and date.
+    bool tiles = false;
+    QSize art;
+    static constexpr int kArtTop = 10, kArtGap = 9, kDetailGap = 2;
+    static QFont detailFont(QFont f)
+    {
+        f.setPointSizeF(std::max(6.0, f.pointSizeF() * 0.88));
+        return f;
+    }
+    // "22 elementos" for a folder (nothing until they are counted),
+    // "2,0 MB · 14/09/26" for a file.
+    static QString detail(const QModelIndex &i)
+    {
+        const QString size = i.sibling(i.row(), FsModel::Size).data(Qt::DisplayRole).toString();
+        if (i.data(FsModel::IsDirRole).toBool()) return i.data(FsModel::SizeRole).toLongLong() == 0 ? i18n("Vacía") : size;
+        // The date in numbers, DD/MM/YY: always eight characters, so it fits under a tile.
+        const qint64 secs = i.data(FsModel::MtimeRole).toLongLong();
+        if (secs <= 0) return size;
+        return size + QString::fromUtf8(" · ") + QDateTime::fromSecsSinceEpoch(secs).toString("dd/MM/yy");
+    }
     struct Wrapped {
         QStringList lines;
         int width = 0;   // widest line
@@ -79,15 +103,16 @@ public:
     // size on each relayout: remember the result per name.
     const Wrapped &wrapped(const QString &name, const QFont &font, int tw) const
     {
-        if (tw != m_cacheWidth || font != m_cacheFont || m_cache.size() > 50000) {
+        if (tw != m_cacheWidth || font != m_cacheFont || tiles != m_cacheTiles || m_cache.size() > 50000) {
             m_cache.clear();
             m_cacheWidth = tw;
             m_cacheFont = font;
+            m_cacheTiles = tiles;
         }
         auto it = m_cache.find(name);
         if (it == m_cache.end()) {
             Wrapped w;
-            w.lines = wrapLines(name, font, tw);
+            w.lines = tiles ? wrapLines(name, font, tw, 2, Qt::ElideRight) : wrapLines(name, font, tw);
             QFontMetrics fm(font);
             for (const QString &l : w.lines) w.width = std::max(w.width, fm.horizontalAdvance(l));
             it = m_cache.insert(name, w);
@@ -96,7 +121,7 @@ public:
     }
     // The item is only as big as what is drawn, so the gaps between icons
     // count as empty space (background menu, rubber-band selection).
-    static QStringList wrapLines(const QString &name, const QFont &font, int tw)
+    static QStringList wrapLines(const QString &name, const QFont &font, int tw, int maxLines = 3, Qt::TextElideMode elide = Qt::ElideMiddle)
     {
         QFontMetrics fm(font);
         QStringList lines;
@@ -105,12 +130,12 @@ public:
         to.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         layout.setTextOption(to);
         layout.beginLayout();
-        while (lines.size() < 3) {
+        while (lines.size() < maxLines) {
             QTextLine l = layout.createLine();
             if (!l.isValid()) break;
             l.setLineWidth(tw);
-            if (lines.size() == 2) {
-                lines << fm.elidedText(name.mid(l.textStart()), Qt::ElideMiddle, tw);
+            if (lines.size() == maxLines - 1) {
+                lines << fm.elidedText(name.mid(l.textStart()), elide, tw);
                 break;
             }
             lines << name.mid(l.textStart(), l.textLength()).trimmed();
@@ -121,12 +146,53 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &o, const QModelIndex &i) const override
     {
         const Wrapped &wr = wrapped(i.data(Qt::DisplayRole).toString(), o.font, grid.width() - 14);
+        if (tiles) {
+            const QFontMetrics dfm(detailFont(o.font));
+            // room for a short detail line whatever it says: it arrives later (folders are counted in the background)
+            const int w = std::max({art.width(), wr.width, std::min(dfm.averageCharWidth() * 19, grid.width() - 14)});
+            return QSize(std::min(w + 14, grid.width() - 6),
+                         2 + kArtTop + art.height() + kArtGap + int(wr.lines.size()) * QFontMetrics(o.font).height() + kDetailGap + dfm.height() + 4);
+        }
         const int w = std::max(iconSize, wr.width);
         return QSize(std::min(w + 14, grid.width() - 6), iconSize + 14 + int(wr.lines.size()) * QFontMetrics(o.font).height());
     }
-    QRect textRect(const QRect &r) const { return QRect(r.left() + 4, r.top() + iconSize + 10, r.width() - 8, r.height() - iconSize - 12); }
+    QRect textRect(const QRect &r) const
+    {
+        if (tiles) {
+            const int top = 2 + kArtTop + art.height() + kArtGap;
+            return QRect(r.left() + 4, r.top() + top, r.width() - 8, r.height() - top - 2);
+        }
+        return QRect(r.left() + 4, r.top() + iconSize + 10, r.width() - 8, r.height() - iconSize - 12);
+    }
+    void paintTile(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const
+    {
+        const Theme &th = Theme::get();
+        const QRect r = o.rect.adjusted(2, 2, -2, -2);
+        const bool sel = o.state & QStyle::State_Selected, hover = o.state & QStyle::State_MouseOver;
+        Tiles::paint(p, QRect(r.left() + (r.width() - art.width()) / 2, r.top() + kArtTop, art.width(), art.height()), i, sel, hover);
+        p->save();
+        const QFontMetrics fm(o.font);
+        const int tw = r.width() - 8;
+        const QStringList lines = wrapped(i.data(Qt::DisplayRole).toString(), o.font, std::max(tw, grid.width() - 14)).lines;
+        const QVariant fgv = i.data(Qt::ForegroundRole);   // hidden, broken link, git state
+        p->setPen(sel ? th.accent : fgv.isValid() ? fgv.value<QColor>() : th.fg);
+        p->setFont(o.font);
+        int y = r.top() + kArtTop + art.height() + kArtGap;
+        for (const QString &l : lines) {
+            p->drawText(QRect(r.left() + 4, y, tw, fm.height()), Qt::AlignHCenter | Qt::AlignVCenter, l);
+            y += fm.height();
+        }
+        const QFont df = detailFont(o.font);
+        const QFontMetrics dfm(df);
+        p->setFont(df);
+        p->setPen(th.fgDim);
+        p->drawText(QRect(r.left() + 4, y + kDetailGap, tw, dfm.height()), Qt::AlignHCenter | Qt::AlignVCenter,
+                    dfm.elidedText(detail(i), Qt::ElideRight, tw));
+        p->restore();
+    }
     void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const override
     {
+        if (tiles) return paintTile(p, o, i);
         const Theme &th = Theme::get();
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
@@ -173,6 +239,7 @@ public:
 private:
     mutable QHash<QString, Wrapped> m_cache;
     mutable int m_cacheWidth = -1;
+    mutable bool m_cacheTiles = false;
     mutable QFont m_cacheFont;
 };
 } // namespace
@@ -659,6 +726,7 @@ void Pane::applySettings()
 {
     const Settings &s = Settings::get();
     updateTitle();   // its path is drawn in the theme's dim colour
+    applyFrameMargins();
     // Re-sorting a big folder is the expensive part: only when it matters
     // (zooming, for instance, also lands here).
     const QList<int> sortKey = {s.sortColumn, s.sortDescending, s.foldersFirst, s.showHidden};
@@ -710,11 +778,22 @@ void Pane::applyIconSizes()
     }
     const int is = Settings::iconSizeFor(s.iconZoom);
     m_icons->setIconSize(QSize(is, is));
-    const int gw = std::max(is + 60, 128), gh = is + QFontMetrics(vf).height() * 3 + 22;
+    // The "Files" icon style draws tiles: a wider art box, two lines of name
+    // and a line of details, with more air between them.
+    const bool tiles = s.iconStyle == 2;
+    const QSize art = Tiles::artSize(is);
+    int gw = std::max(is + 60, 128), gh = is + QFontMetrics(vf).height() * 3 + 22;
+    if (tiles) {
+        gw = std::max(qRound(art.width() * 1.4) + 8, 136);
+        gh = IconDelegate::kArtTop + art.height() + IconDelegate::kArtGap + QFontMetrics(vf).height() * 2 + IconDelegate::kDetailGap
+             + QFontMetrics(IconDelegate::detailFont(vf)).height() + 26;
+    }
     m_icons->setGridSize(QSize(gw, gh));
     if (auto *d = dynamic_cast<IconDelegate *>(m_icons->itemDelegate())) {
         d->iconSize = is;
         d->grid = QSize(gw, gh);
+        d->tiles = tiles;
+        d->art = art;
     }
     const int ls = Settings::listIconSizeFor(s.listZoom);
     for (QAbstractItemView *v : {static_cast<QAbstractItemView *>(m_compact), static_cast<QAbstractItemView *>(m_list),
@@ -952,14 +1031,22 @@ void Pane::updateTitle()
                               .arg(shownName.toHtmlEscaped(), Theme::get().fgDim.name(), shownPath.toHtmlEscaped()));
 }
 
+// The views would cover the frame's border: its width plus 2 px of air,
+// which also keeps their square corners inside the rounded frame. A lone
+// pane only has a frame as a card (Ajustes → Separación entre módulos).
+void Pane::applyFrameMargins()
+{
+    const int m = property("split").toBool() ? 4 : Settings::get().moduleGap == 1 ? 3 : 0;
+    layout()->setContentsMargins(m, m, m, m);
+}
+
 void Pane::setSplitMode(bool split)
 {
     m_title->setVisible(split);
     setProperty("split", split);
     // the views would cover the tile's border: 2 px of border + 2 of air,
     // which also keeps their square corners inside the rounded frame
-    const int m = split ? 4 : 0;
-    layout()->setContentsMargins(m, m, m, m);
+    applyFrameMargins();
     repolishFrame();
 }
 
@@ -1789,7 +1876,36 @@ void Pane::updateStatus()
         if (sel.size() == 1 && one) s = i18n("«%1» seleccionado").arg(one->name);
         else s = i18n("%1 de %2 seleccionados").arg(sel.size()).arg(total);
         if (bytes > 0) s += " (" + FsModel::formatSize(bytes) + ")";
-        if (sel.size() == 1 && one && one->mtime > 0) {
+        // A picture or a video says its resolution, a song its bit rate,
+        // where other files say when they changed. Read in the background
+        // (FFmpeg opens the file); the status is written again when it is known.
+        QString media;
+        if (sel.size() == 1 && one && !one->isDir && !one->unreadable && one->size > 0
+            && (one->mime.startsWith("image/") || one->mime.startsWith("video/") || one->mime.startsWith("audio/"))) {
+            const QString path = m_model->filePath(sourceIndex(sel.first()));
+            if (!Remote::isRemotePath(path) && !Admin::is(path)) {
+                const QString key = path + '|' + QString::number(one->mtime);
+                if (key != m_mediaKey) {
+                    m_mediaKey = key;
+                    m_mediaInfo.clear();
+                    m_mediaPending = true;
+                    QPointer<Pane> self(this);
+                    QThreadPool::globalInstance()->start([self, path, key, mime = one->mime] {
+                        const QString info = mediaBrief(path, mime);
+                        QMetaObject::invokeMethod(qApp, [self, key, info] {
+                            if (!self || self->m_mediaKey != key) return;   // another file by now
+                            self->m_mediaPending = false;
+                            self->m_mediaInfo = info;
+                            self->updateStatus();
+                        }, Qt::QueuedConnection);
+                    });
+                }
+                media = m_mediaPending ? QStringLiteral("\x01") : m_mediaInfo;   // pending: say nothing yet, not the date and then this
+            }
+        }
+        if (!media.isEmpty()) {
+            if (media != QLatin1String("\x01")) s += QString::fromUtf8("  ·  ") + media;
+        } else if (sel.size() == 1 && one && one->mtime > 0) {
             // Always with the time, unlike the Modified column ("4 sept")
             const QDateTime dt = QDateTime::fromSecsSinceEpoch(one->mtime);
             const qint64 days = dt.date().daysTo(QDate::currentDate());

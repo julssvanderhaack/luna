@@ -45,6 +45,7 @@ add_library(lunacore STATIC
   src/fsmodel.h src/fsmodel.cpp
   src/icons.h src/icons.cpp
   src/lineicons.h src/lineicons.cpp
+  src/tiles.h src/tiles.cpp
   src/thumbs.h src/thumbs.cpp
   src/apps.h src/apps.cpp
   src/fileops.h src/fileops.cpp

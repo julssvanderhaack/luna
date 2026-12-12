@@ -423,6 +423,7 @@ void install(MainWindow *w, const QStringList &paths, QElapsedTimer startup)
         const QString dir = qEnvironmentVariable("LUNA_SHOTS");
         const QString photo = paths.value(1);
         auto shot = [dir](QWidget *x, const QString &n) { x->grab().save(dir + "/" + n + ".png"); };
+        if (qEnvironmentVariableIsSet("LUNA_SHOT_SELECT")) QTimer::singleShot(1200, w, [=] { w->pane()->selectAll(); });   // the selected look
         QTimer::singleShot(1500, w, [=] { shot(w, "1-iconos"); w->pane()->setViewMode(ViewMode::Details); });
         QTimer::singleShot(2300, w, [=] { shot(w, "2-detallada"); w->pane()->setViewMode(ViewMode::Tree); });
         QTimer::singleShot(3000, w, [=] { shot(w, "3-arbol"); w->pane()->setViewMode(ViewMode::Columns); });

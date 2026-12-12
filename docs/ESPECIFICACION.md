@@ -274,6 +274,7 @@ se aplica al instante y se escribe en disco un momento después, en
 | | Tema de iconos (sistema o uno instalado o incluido) | seguir al sistema |
 | | Colores de Omarchy y color de acento | sí, el del tema |
 | | Redondez de las esquinas (0–16 px) | 6 |
+| | Separación entre módulos: juntos con una línea fina, o separados en tarjetas como en Sonata | Juntos |
 | | Tamaño del texto de las vistas | el del sistema |
 | Barra superior | Estilo, tamaño de iconos, orden y grupos (editor con Subir, Bajar, Separar, Restablecer) | solo iconos, mediano |
 | Barra lateral | Posición, mostrar (F9), ocultar si estrecha | derecha, sí, no |

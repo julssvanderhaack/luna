@@ -301,6 +301,21 @@ QFrame#rule { background: %MUTED%; max-height: 1px; min-height: 1px; border: non
     hovA.setAlpha(18);
     QColor alt = bgLight;
     alt.setAlpha(60);
+    // Ajustes → Apariencia → Separación entre módulos: each band of the window
+    // a rounded card on the darker window, a gap between them, as in Sonata.
+    // (The window sets the margins, see MainWindow::applyModuleGap.)
+    if (Settings::get().moduleGap == 1)
+        s += R"(
+QFrame#headerBar, QFrame#tabRow, QFrame#jobsBar, QFrame#termBox, QTreeView#sidebar {
+  background: %BG%; border: 1px solid %MUTED%; border-radius: %R%px;
+}
+QFrame#tabRow QTabBar { background: transparent; }
+QFrame#toolGroup, QWidget#pathBar { background: %BGD%; }
+QFrame[role="pane"] { background: %BG%; border: 1px solid %MUTED%; border-radius: %R%px; }
+QFrame[role="pane"][split="true"] { border: 2px solid %MUTED%; }
+QFrame[role="pane"][split="true"][active="true"] { border-color: %ACC%; }
+QStatusBar { border-top: none; }
+)";
     s.replace("%BGD%", n(bgDark)).replace("%BGL%", n(bgLight)).replace("%BG%", n(bg));
     s.replace("%FG%", n(fg)).replace("%DIM%", n(fgDim)).replace("%MUTED%", n(muted));
     s.replace("%SELA%", n(selA)).replace("%SELI%", n(selI)).replace("%SEL%", n(selection));

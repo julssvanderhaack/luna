@@ -378,6 +378,28 @@ QList<QPair<QString, QList<QPair<QString, QString>>>> mediaDetails(const QString
     return mediaSections(path, image);
 }
 
+QString mediaBrief(const QString &path, const QString &mime)
+{
+    const QString times = QString::fromUtf8(" × ");
+    if (mime.startsWith("image/")) {
+        QImageReader r(path);
+        QSize sz = r.size();   // from the header, nothing is decoded
+        if (!sz.isValid()) return {};
+        if (r.transformation() & QImageIOHandler::TransformationRotate90) sz.transpose();   // a photo taken upright
+        return QString::number(sz.width()) + times + QString::number(sz.height());
+    }
+    const bool video = mime.startsWith("video/");
+    if (!video && !mime.startsWith("audio/")) return {};
+    // the first video's resolution, or the first audio's bit rate
+    const QString section = video ? i18n("Vídeo") : i18n("Audio"), label = video ? i18n("Resolución") : i18n("Tasa de bits");
+    for (const auto &sec : mediaSections(path, false)) {
+        if (sec.first != section && sec.first != (video ? i18n("Vídeo %1") : i18n("Audio %1")).arg(1)) continue;
+        for (const auto &row : sec.second)
+            if (row.first == label) return row.second;
+    }
+    return {};
+}
+
 QList<QPair<QString, QString>> mediaSummary(const QString &path)
 {
     static const QStringList keep = {i18n("Título"), i18n("Artista"), i18n("Álbum"), i18n("Duración"),

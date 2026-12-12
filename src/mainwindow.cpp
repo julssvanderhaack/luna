@@ -64,6 +64,7 @@ TabPage::TabPage(const QString &path, QWidget *parent) : QWidget(parent)
     m_split->addWidget(m_a);
     m_active = m_a;
     m_a->setPath(path);
+    applyGap();
 }
 
 Pane *TabPage::other() const { return m_active == m_a ? m_b : m_a; }
@@ -85,7 +86,6 @@ void TabPage::setSplit(bool on)
         m_split->addWidget(m_b);
         m_b->setViewMode(m_a->viewMode());
         m_b->setPath(m_a->path());
-        layout()->setContentsMargins(6, 6, 6, 6);   // tiles, with room around them
         m_a->setSplitMode(true);
         m_b->setSplitMode(true);
         m_a->setOtherPane(m_b);
@@ -100,11 +100,21 @@ void TabPage::setSplit(bool on)
         drop->deleteLater();
         m_a = keep;
         m_b = nullptr;
-        layout()->setContentsMargins(0, 0, 0, 0);
         m_a->setSplitMode(false);
         m_a->setOtherPane(nullptr);
         setActive(m_a);
     }
+    applyGap();
+}
+
+// Split panes are tiles with room around them; with the modules apart
+// (Ajustes → Apariencia) the window already gives that room.
+void TabPage::applyGap()
+{
+    const bool cards = Settings::get().moduleGap == 1;
+    const int m = isSplit() && !cards ? 6 : 0;
+    layout()->setContentsMargins(m, m, m, m);
+    m_split->setHandleWidth(cards ? 6 : 8);
 }
 
 namespace {
@@ -120,6 +130,7 @@ protected:
     {
         QPainter p(this);
         p.fillRect(rect(), Theme::get().bgDark);
+        if (Settings::get().moduleGap == 1) return;   // cards: the handle is the gap between them
         const bool across = orientation() == Qt::Horizontal;
         int at = (across ? width() : height()) / 2;
         const int i = splitter()->indexOf(this);
@@ -307,14 +318,14 @@ MainWindow::MainWindow(const QStringList &paths)
     m_main->setChildrenCollapsible(false);
     m_pages = new QStackedWidget;
     m_sidebar = new Sidebar;
-    m_sidebar->setContentsMargins(6, 2, 4, 0);   // the window has no outer margin now
+    m_sidebar->setObjectName("sidebar");
     m_center = new RuleSplitter(Qt::Vertical);
     m_center->setChildrenCollapsible(false);
     m_center->addWidget(m_pages);
 #ifdef LUNA_TERMINAL
     connect(m_center, &QSplitter::splitterMoved, this, [this] {
         if (m_term && m_term->isVisible()) {
-            Settings::get().terminalHeight = m_term->height();
+            Settings::get().terminalHeight = m_termBox->height();
             Settings::get().changed();
         }
     });
@@ -407,6 +418,7 @@ MainWindow::MainWindow(const QStringList &paths)
     for (const QString &p : start) newTab(p, false);
     m_tabBar->setCurrentIndex(0);
     if (paths.isEmpty() && s.restoreSession && s.startSplit) page()->setSplit(true);
+    applyModuleGap();
     layoutSidebar();
     applyHeaderStyle();
     syncHeader();
@@ -540,18 +552,23 @@ void MainWindow::showTerminal(bool show)
 #ifdef LUNA_TERMINAL
     if (show && !m_term) {
         m_term = new Terminal(pane()->path());
-        m_center->addWidget(m_term);
+        m_termBox = new QFrame;   // the card around it when the modules are apart
+        m_termBox->setObjectName("termBox");
+        (new QVBoxLayout(m_termBox))->addWidget(m_term);
+        m_center->addWidget(m_termBox);
+        applyModuleGap();
         m_center->setStretchFactor(0, 1);
         m_center->setStretchFactor(1, 0);
         connect(m_term, &Terminal::finished, this, [this] {   // "exit": close the panel, a new shell next time
-            m_term->deleteLater();
+            m_termBox->deleteLater();   // and the terminal in it
+            m_termBox = nullptr;
             m_term = nullptr;
             m_termBtn->setChecked(false);
             pane()->focusView();
         });
     }
     if (m_term) {
-        m_term->setVisible(show);
+        m_termBox->setVisible(show);
         if (show) {
             const int h = std::clamp(Settings::get().terminalHeight, 80, std::max(80, m_center->height() - 120));
             m_center->setSizes({m_center->height() - h, h});
@@ -588,6 +605,26 @@ void MainWindow::syncHeader()
 bool MainWindow::narrow() const { return width() < 720; }
 
 bool MainWindow::sidebarStepsAside() const { return narrow() && Settings::get().sidebarAutoHide; }
+
+// Ajustes → Apariencia → Separación entre módulos. Together: bands edge to
+// edge with a 1 px line where they meet. Apart: every band a rounded card
+// (drawn by the style sheet) with 6 px around and between them, as in Sonata.
+void MainWindow::applyModuleGap()
+{
+    const bool cards = Settings::get().moduleGap == 1;
+    const int g = cards ? 6 : 0;
+    centralWidget()->layout()->setContentsMargins(g, g, g, cards ? 2 : 0);   // the status bar follows below
+    centralWidget()->layout()->setSpacing(g);
+    for (QSplitter *sp : {m_main, m_center}) sp->setHandleWidth(cards ? 6 : 5);
+    // inside its card's border and rounded corners / against the window's edge
+    if (cards) m_sidebar->setContentsMargins(4, 4, 4, 4);
+    else m_sidebar->setContentsMargins(6, 2, 4, 0);
+    if (m_termBox) {
+        const int m = cards ? 3 : 0;
+        m_termBox->layout()->setContentsMargins(m, m, m, m);
+    }
+    for (TabPage *tp : findChildren<TabPage *>()) tp->applyGap();
+}
 
 void MainWindow::layoutSidebar()
 {
@@ -790,9 +827,11 @@ void MainWindow::applySettings()
     const bool fontChanged = lastFont != s.uiFont;
     if (fontChanged && !accentChanged) Theme::get().applyToApp();
     lastFont = s.uiFont;
-    static int lastRadius = -1;   // Redondez de las esquinas: just the style sheet
-    if (!accentChanged && lastRadius >= 0 && lastRadius != s.cornerRadius) qApp->setStyleSheet(Theme::get().styleSheet());
-    lastRadius = s.cornerRadius;
+    // Redondez de las esquinas, Separación entre módulos: just the style
+    // sheet, whenever the one in use is not what the settings ask for (the
+    // first change after start-up included).
+    if (const QString css = Theme::get().styleSheet(); css != qApp->styleSheet()) qApp->setStyleSheet(css);
+    applyModuleGap();
     const bool iconsChanged = lastStyle != s.iconStyle || lastTheme != s.iconTheme || accentChanged;
     if (iconsChanged) Icons::get().reload();
     // A new Omarchy theme (main.cpp watches it) already reloaded colours and

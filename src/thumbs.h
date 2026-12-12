@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QPixmap>
 #include <QSet>
+#include <QStringList>
 #include <QTimer>
 
 class Thumbs : public QObject {
@@ -17,6 +18,14 @@ public:
     // Cached pixmap, or a null one while it is being generated.
     QPixmap thumbnail(const QString &path, qint64 mtime, const QString &mime);
     void clearMemory() { m_mem.clear(); }
+    // Text you can read a few lines of: text/*, and the code and
+    // configuration formats that are text under another name.
+    static bool readsAsText(const QString &mime);
+    // The first lines of a text file, for its tile in the icon view. Empty
+    // while they are read (ready() follows) and for a file that isn't text
+    // after all.
+    QStringList peek(const QString &path, qint64 mtime);
+    static QStringList peekLines(const QByteArray &head);   // what peek() makes of a file's first bytes
     static void shutdown();
 
 signals:
@@ -27,6 +36,8 @@ private:
     void deliver(const QString &path, qint64 mtime, const QImage &img, bool final);
     QCache<QString, QPixmap> m_mem;
     QSet<QString> m_pending, m_failed;
+    QCache<QString, QStringList> m_peeks;
+    QSet<QString> m_peekPending;
     QHash<QString, QPixmap> m_preview;   // EXIF previews until the real one arrives
     QTimer m_trim;   // after a batch: give the decoders' freed memory back
 };

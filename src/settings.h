@@ -31,6 +31,7 @@ public:
     QString iconTheme;             // empty = follow GTK (gsettings)
     bool useOmarchyColors = true;
     QString accentColor;           // empty = the Omarchy theme's accent
+    int moduleGap = 0;             // 0 juntos, con una línea fina entre ellos; 1 separados, tarjetas como en Sonata
     int cornerRadius = 6;          // px, 0 (square) … 16, like SkyTermX and Cid
     double viewFontPt = 0;         // file views; 0 = system size
     // Barra lateral

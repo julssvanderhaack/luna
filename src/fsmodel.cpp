@@ -646,8 +646,10 @@ void FsModel::deliverCounts(const QString &path, quint64 gen, QHash<QString, qin
         if (first < 0) first = int(i);
         last = int(i);
     }
-    if (first >= 0)
-        emit dataChanged(createIndex(first, Size, n->kids[first].get()), createIndex(last, Size, n->kids[last].get()), {Qt::DisplayRole, SortRole});
+    if (first < 0) return;
+    emit dataChanged(createIndex(first, Size, n->kids[first].get()), createIndex(last, Size, n->kids[last].get()), {Qt::DisplayRole, SortRole});
+    // the icon view's tiles say the count under the folder's name
+    emit dataChanged(createIndex(first, Name, n->kids[first].get()), createIndex(last, Name, n->kids[last].get()), {SizeRole});
 }
 
 void FsModel::deliverMimes(const QString &path, quint64 gen, QHash<QString, QString> mimes)
@@ -739,7 +741,7 @@ void FsModel::onDirChanged(const QString &path)
 void FsModel::thumbReady(const QString &path)
 {
     QModelIndex ix = indexForPath(path);
-    if (ix.isValid()) emit dataChanged(ix, ix, {Qt::DecorationRole});
+    if (ix.isValid()) emit dataChanged(ix, ix, {Qt::DecorationRole, ThumbRole, PeekRole});
 }
 
 // ------------------------------------------------------------------ search
@@ -1062,6 +1064,15 @@ void FsModel::fetchMore(const QModelIndex &parent)
     load(n);
 }
 
+// The thumbnail of a file that has one; a null pixmap while it is made.
+// Not for files you may not read: an old cached thumbnail would hide the X.
+static QPixmap thumbOf(const FileEntry &e, const QString &path)
+{
+    if (e.isDir || e.unreadable || !Settings::get().thumbnails || !Thumbs::canThumb(e.mime, e.size) || Remote::isRemotePath(path) || Admin::is(path))
+        return {};
+    return Thumbs::get().thumbnail(path, e.mtime, e.mime);
+}
+
 QVariant FsModel::data(const QModelIndex &idx, int role) const
 {
     if (!idx.isValid()) return {};
@@ -1098,10 +1109,7 @@ QVariant FsModel::data(const QModelIndex &idx, int role) const
         if (idx.column() == Name) {
             const QString path = pathOf(n);
             // Not for files you may not read: an old cached thumbnail would hide the X.
-            if (!e.isDir && !e.unreadable && Settings::get().thumbnails && Thumbs::canThumb(e.mime, e.size) && !Remote::isRemotePath(path) && !Admin::is(path)) {
-                QPixmap px = Thumbs::get().thumbnail(path, e.mtime, e.mime);
-                if (!px.isNull()) return QIcon(px);
-            }
+            if (const QPixmap px = thumbOf(e, path); !px.isNull()) return QIcon(px);
             return Icons::get().forEntry(e, path);
         }
         break;
@@ -1123,6 +1131,15 @@ QVariant FsModel::data(const QModelIndex &idx, int role) const
         if (e.isLink && idx.column() == Name) return m_italicFont;
         break;
     case PathRole: return pathOf(n);
+    case ThumbRole: return thumbOf(e, pathOf(n));
+    case PeekRole: {
+        if (e.isDir || e.unreadable || e.size <= 0 || !Settings::get().thumbnails || !Thumbs::readsAsText(e.mime)) return {};
+        const QString path = pathOf(n);
+        if (Remote::isRemotePath(path) || Admin::is(path)) return {};
+        return Thumbs::get().peek(path, e.mtime);
+    }
+    case UnreadableRole: return e.unreadable;
+    case ExecutableRole: return !e.isDir && (e.mode & S_IXUSR);
     case IsDirRole: return e.isDir;
     case MimeRole: return e.mime;
     case MtimeRole: return e.mtime;

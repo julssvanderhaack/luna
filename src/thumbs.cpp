@@ -203,6 +203,7 @@ Thumbs &Thumbs::get()
 Thumbs::Thumbs()
 {
     m_mem.setMaxCost(96 * 1024);   // ~96 MB of pixmaps
+    m_peeks.setMaxCost(4000);      // files, a few short lines each
     // Decoding photos on several threads leaves megabytes freed but still
     // held by glibc's per-thread arenas; hand them back once the batch is over.
     m_trim.setSingleShot(true);
@@ -221,6 +222,55 @@ bool Thumbs::canThumb(const QString &mime, qint64 size)
     if (mime.startsWith("video/")) return s.thumbVideos;
     if (mime == "audio/mpeg" || mime == "audio/flac" || mime == "audio/mp4" || mime == "audio/x-m4a") return s.thumbVideos;
     return false;
+}
+
+bool Thumbs::readsAsText(const QString &mime)
+{
+    if (mime.startsWith("text/")) return true;
+    static const QSet<QString> also = {"application/json", "application/xml", "application/x-yaml", "application/yaml", "application/toml",
+                                       "application/javascript", "application/x-shellscript", "application/x-desktop", "application/sql",
+                                       "application/x-php", "application/x-perl", "application/x-ruby", "application/x-mswinurl",
+                                       "application/x-zerosize", "application/x-subrip", "application/x-pem-key", "application/pgp-keys"};
+    return also.contains(mime);
+}
+
+QStringList Thumbs::peekLines(const QByteArray &head)
+{
+    if (head.contains('\0')) return {};   // binary under a text's name
+    QStringList lines;
+    for (const QString &raw : QString::fromUtf8(head).split('\n')) {
+        QString l = raw;
+        l.replace('\t', "    ");
+        while (!l.isEmpty() && l.back().isSpace()) l.chop(1);
+        if (lines.isEmpty() && l.isEmpty()) continue;   // a page starts at its first line
+        lines << l.left(64);
+        if (lines.size() == 16) break;
+    }
+    while (!lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
+    return lines;
+}
+
+QStringList Thumbs::peek(const QString &path, qint64 mtime)
+{
+    const QString key = path + '|' + QString::number(mtime);
+    if (QStringList *l = m_peeks.object(key)) return *l;
+    if (m_peekPending.contains(key)) return {};
+    m_peekPending.insert(key);
+    QPointer<Thumbs> self(this);
+    pool().start([self, path, key] {
+        QStringList lines;
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly)) lines = peekLines(f.read(2048));
+        auto *app = QCoreApplication::instance();
+        if (!app) return;
+        QMetaObject::invokeMethod(app, [self, path, key, lines] {
+            if (!self) return;
+            self->m_peekPending.remove(key);
+            self->m_peeks.insert(key, new QStringList(lines));
+            if (!lines.isEmpty()) emit self->ready(path);
+        }, Qt::QueuedConnection);
+    });
+    return {};
 }
 
 QPixmap Thumbs::thumbnail(const QString &path, qint64 mtime, const QString &mime)
