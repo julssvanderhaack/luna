@@ -2,6 +2,7 @@
 #include "i18n.h"
 #include "fileops.h"
 #include "admin.h"
+#include "tags.h"
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -18,12 +19,13 @@ constexpr int kRecentMax = 200;
 QString settingsKeyRecent() { return QStringLiteral("recent/files"); }   // "msecs|path", newest first
 }
 
-bool Places::isVirtual(const QString &path) { return path == recent || path == starred; }
+bool Places::isVirtual(const QString &path) { return path == recent || path == starred || Tags::fromPlace(path) >= 0; }
 
 QString Places::displayName(const QString &path)
 {
     if (path == recent) return i18n("Recientes");
     if (path == starred) return i18n("Destacados");
+    if (const int c = Tags::fromPlace(path); c >= 0) return Tags::name(c);
     if (path == FileOps::trashFiles()) return i18n("Papelera");
     if (path == QDir::homePath()) return i18n("Carpeta personal");
     if (Admin::is(path)) {
@@ -38,6 +40,7 @@ QStringList Places::contents(const QString &path)
 {
     if (path == recent) return Recent::files();
     if (path == starred) return Starred::get().paths();
+    if (const int c = Tags::fromPlace(path); c >= 0) return Tags::get().paths(c);
     return {};
 }
 

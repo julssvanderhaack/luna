@@ -6,6 +6,7 @@
 #include "icons.h"
 #include "remote.h"
 #include "places.h"
+#include "tags.h"
 #include "settings.h"
 #include "theme.h"
 #include <QApplication>
@@ -93,6 +94,12 @@ Sidebar::~Sidebar() { stopChildProcesses(this); }
 Sidebar::Sidebar(QWidget *parent) : QTreeWidget(parent)
 {
     connect(&Discovery::get(), &Discovery::changed, this, &Sidebar::fillDiscovered);
+    connect(&Tags::get(), &Tags::changed, this, [this] {   // only when a colour comes or goes
+        QList<int> shown;
+        if (m_tags)
+            for (int k = 0; k < m_tags->childCount(); ++k) shown << Tags::fromPlace(m_tags->child(k)->data(0, PathRole).toString());
+        if (shown != Tags::get().used()) reload();
+    });
     setHeaderHidden(true);
     setRootIsDecorated(false);
     setIndentation(0);
@@ -236,7 +243,7 @@ void Sidebar::reload()
     clear();
     m_found.clear();   // deleted by clear()
     ++m_gen;
-    m_places = m_bookmarks = m_devices = nullptr;
+    m_places = m_tags = m_bookmarks = m_devices = nullptr;
     auto item = [&](QTreeWidgetItem *parent, const QString &name, const QString &path, const QIcon &icon, int kind) {
         auto *it = new QTreeWidgetItem(parent, {name});
         it->setIcon(0, icon);
@@ -281,6 +288,11 @@ void Sidebar::reload()
             auto *it = item(m_bookmarks, label, b.path, Icons::get().sidebar(Icons::kindForPath(b.path)), BookmarkItem);
             if (!QFileInfo(b.path).exists()) it->setForeground(0, Theme::get().fgDim);
         }
+    }
+    // the colours something carries; a click lists those items
+    if (const QList<int> used = Tags::get().used(); s.showPlaces && !used.isEmpty()) {
+        m_tags = section(i18n("Etiquetas"));
+        for (int c : used) item(m_tags, Tags::name(c), Tags::place(c), Tags::icon(c), Place);
     }
     if (s.showDevices) {
         m_devices = section(i18n("Dispositivos"));
@@ -534,7 +546,7 @@ void Sidebar::dropEvent(QDropEvent *e)
     }
     QList<QUrl> urls = e->mimeData()->urls();
     const int kind = target ? target->data(0, KindRole).toInt() : Header;
-    const bool ontoBookmarks = target == m_bookmarks || (kind == Header && target != m_devices && target != m_places) || !target;
+    const bool ontoBookmarks = target == m_bookmarks || (kind == Header && target != m_devices && target != m_places && target != m_tags) || !target;
     if (ontoBookmarks) {
         for (const QUrl &u : urls)
             if (u.isLocalFile() && QFileInfo(u.toLocalFile()).isDir()) addBookmark(u.toLocalFile());

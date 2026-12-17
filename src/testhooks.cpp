@@ -2,6 +2,10 @@
 #include "crypto.h"
 #include "fsmodel.h"
 #include "gitmenu.h"
+#include "chooser.h"
+#include "compare.h"
+#include "dupes.h"
+#include "renamedialog.h"
 #include <QMenu>
 #include <QToolButton>
 #include <QRadioButton>
@@ -413,6 +417,40 @@ void install(MainWindow *w, const QStringList &paths, QElapsedTimer startup)
             });
         };
         QTimer::singleShot(500, w, [run] { (*run)(0); });
+    }
+    // The 1.6 dialogs: LUNA_DIALOGSHOTS=<dir> luna <folder> [other folder]
+    // saves rename, duplicates, compare (with the other folder) and the file
+    // chooser, then quits. Nothing is renamed, moved or copied.
+    if (qEnvironmentVariableIsSet("LUNA_DIALOGSHOTS")) {
+        const QString dir = qEnvironmentVariable("LUNA_DIALOGSHOTS");
+        const QString folder = paths.value(0, QDir::homePath()), other = QCoreApplication::arguments().value(2);
+        QTimer::singleShot(1200, w, [=] {
+            QStringList files;
+            for (const QFileInfo &fi : QDir(folder).entryInfoList(QDir::Files, QDir::Name)) files << fi.absoluteFilePath();
+            auto *r = new RenameDialog(files.mid(0, 8), w);
+            r->show();
+            auto *d = new DupesDialog(folder, w);
+            d->show();
+            QDialog *c = nullptr;
+            if (!other.isEmpty()) {
+                c = new CompareDialog(folder, QFileInfo(other).absoluteFilePath(), w);
+                c->show();
+            }
+            Chooser::registerTypes();
+            QVariantMap opt;
+            opt.insert("current_name", "Informe.pdf");
+            opt.insert("current_folder", QFile::encodeName(folder));
+            opt.insert("filters", QVariant::fromValue(QList<Chooser::Filter>{{"PDF", {{0, "*.pdf"}}}, {QStringLiteral("Todos"), {{0, "*"}}}}));
+            auto *ch = new ChooserDialog(ChooserDialog::Save, "Guardar como", opt);
+            ch->show();
+            QTimer::singleShot(2500, w, [=] {
+                r->grab().save(dir + "/rename.png");
+                d->grab().save(dir + "/dupes.png");
+                if (c) c->grab().save(dir + "/compare.png");
+                ch->grab().save(dir + "/chooser.png");
+                qApp->quit();
+            });
+        });
     }
     // Scripted screenshots for development: LUNA_SHOTS=<dir> luna <folder> [photo]
     if (qEnvironmentVariableIsSet("LUNA_SHOT_SIZE")) {

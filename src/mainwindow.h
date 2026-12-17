@@ -61,6 +61,9 @@ private:
     void jump();   // Ctrl+P
     void layoutSidebar();
     void applyModuleGap();
+public:
+    static void expireTrash();   // Ajustes → Comportamiento → vaciar la papelera sola
+private:
     void applySettings();
     void trackJob(Job *job);
     void addShortcuts();

@@ -25,6 +25,7 @@ public:
     int dateFormat = 0;            // 0 relativo, 1 local corto, 2 ISO
     bool sizeIEC = false;          // KiB vs kB
     bool showItemCounts = true;    // folder size column shows number of items
+    int groupBy = 0;               // icon view: 0 sin agrupar, 1 por tipo, 2 por fecha de modificación
     // Apariencia
     int iconStyle = 0;             // 0 iconos GTK, 1 glifos Omarchy, 2 líneas como Files (Folio)
     int uiFont = 0;                // 0 la del sistema, 1 la de Omarchy, como Files (fonts.conf monospace + shell.toml)
@@ -55,11 +56,13 @@ public:
     bool typeToSearch = true;      // typing filters (false: jumps to name)
     bool searchRecursiveDefault = false;
     int executableText = 0;        // 0 preguntar, 1 abrir, 2 ejecutar
+    int trashDays = 0;             // empty from the trash what has been there longer (0 = never)
     // Miniaturas
     bool thumbnails = true;
     int thumbMaxMB = 50;
     bool thumbVideos = true;
     bool thumbPdf = true;
+    bool thumbBooks = true;        // EPUB covers, comics' first pages, type faces
     bool previewAudio = true;     // Space on a song plays 30 s from its middle
     // Barra superior
     int toolbarStyle = 0;          // 0 solo iconos, 1 iconos y texto, 2 iconos juntos

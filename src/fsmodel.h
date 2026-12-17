@@ -8,6 +8,7 @@
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QSet>
+#include <QRegularExpression>
 #include <QSortFilterProxyModel>
 #include <QPointer>
 #include <QTimer>
@@ -42,6 +43,8 @@ public:
         PeekRole,         // QStringList: a text file's first lines, for its tile
         UnreadableRole,   // bool: you may not read it
         ExecutableRole,   // bool: a file with the owner's x bit
+        TagRole,          // int: its colour label (Tags), -1 none
+        GroupRole,        // QString: its group's heading in a grouped icon view (SortProxy only)
     };
 
     explicit FsModel(QObject *parent = nullptr);
@@ -172,6 +175,17 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QString quickFilter() const { return m_filter; }
     void reapply();
+    // Groups for the icon view (Settings::groupBy): 0 none, 1 by kind, 2 by
+    // modification date. Groups keep their order whichever way it sorts.
+    void setGrouping(int mode);
+    int grouping() const { return m_groupMode; }
+    int groupRank(const FileEntry &e) const;
+    QString groupLabel(const FileEntry &e) const;
+    // The file chooser's filter: files must match one of these name globs
+    // (case-insensitive) or MIME types (globs like image/*). Folders always
+    // show; with filesHidden only folders show. Empty lists: every file.
+    void setChooserFilter(const QStringList &globs, const QStringList &mimes, bool filesHidden = false);
+    bool chooserAccepts(const FileEntry &e) const;
 
 protected:
     bool filterAcceptsRow(int row, const QModelIndex &parent) const override;
@@ -181,4 +195,11 @@ private:
     QString m_filter;
     int m_date = 0, m_size = 0;
     QHash<QString, char> m_git;
+    int m_groupMode = 0;
+    // Local midnights (seconds) that date groups are measured from, set by setGrouping()
+    qint64 m_todayStart = 0, m_monthStart = 0;
+    QList<qint64> m_yearStarts;   // this year's start, then each year before, back to 1970
+    void computeDayStarts();
+    QList<QRegularExpression> m_chooserGlobs, m_chooserMimes;
+    bool m_chooserOn = false, m_chooserNoFiles = false;
 };

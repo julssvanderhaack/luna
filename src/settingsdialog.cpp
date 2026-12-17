@@ -1,4 +1,5 @@
 #include "settingsdialog.h"
+#include "chooser.h"
 #include "clip.h"
 #include "i18n.h"
 #include "icons.h"
@@ -10,11 +11,13 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDir>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPixmap>
 #include <QProcess>
 #include <QPushButton>
@@ -274,6 +277,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
     });
     f->addRow(i18n("Unidades de tamaño:"), units);
     f->addRow("", check(i18n("Mostrar cuántos elementos tiene cada carpeta"), s.showItemCounts));
+    f->addRow(i18n("Agrupar la vista de iconos:"), combo({i18n("Sin agrupar"), i18n("Por tipo"), i18n("Por fecha de modificación")}, s.groupBy));
 
     // ---- Apariencia
     f = page(i18n("Apariencia"));
@@ -440,16 +444,51 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
     f->addRow("", check(i18n("Al buscar, incluir subcarpetas por defecto"), s.searchRecursiveDefault));
     f->addRow("", check(i18n("Preguntar antes de mover a la papelera"), s.confirmTrash));
     f->addRow("", check(i18n("Preguntar antes de eliminar definitivamente"), s.confirmDelete));
+    auto *expiry = new QComboBox;
+    const QList<int> dayChoices = {0, 7, 30, 60, 90};
+    for (int d : dayChoices) expiry->addItem(d == 0 ? i18n("Nunca") : i18n("Lo que lleve más de %1 días").arg(d), d);
+    expiry->setCurrentIndex(std::max(0, expiry->findData(s.trashDays)));
+    if (expiry->currentData().toInt() != s.trashDays) {   // a value set by hand in luna.conf
+        expiry->addItem(i18n("Lo que lleve más de %1 días").arg(s.trashDays), s.trashDays);
+        expiry->setCurrentIndex(expiry->count() - 1);
+    }
+    connect(expiry, &QComboBox::currentIndexChanged, this, [expiry](int) {
+        Settings::get().trashDays = expiry->currentData().toInt();
+        Settings::get().changed();
+    });
+    f->addRow(i18n("Vaciar la papelera sola:"), expiry);
     f->addRow("", check(i18n("Recordar las pestañas al cerrar"), s.restoreSession));
     if (AudioClip::available())
         f->addRow("", check(i18n("En la vista previa de una canción, escuchar 30 segundos de la mitad"), s.previewAudio));
     f->addRow(i18n("Programas y scripts:"), combo({i18n("Preguntar qué hacer"), i18n("Abrirlos como texto"), i18n("Ejecutarlos")}, s.executableText));
+    f->addRow("", note(i18n("Acciones propias: los programas ejecutables de ~/.config/luna/acciones salen en el menú "
+                            "contextual (Acciones) y reciben los archivos seleccionados. El ejemplo de esa carpeta "
+                            "explica cómo limitarlas a ciertos tipos.")));
+    auto *chooser = new QCheckBox(i18n("Usar Luna para abrir y guardar archivos en las demás apps"));
+    chooser->setChecked(Chooser::isEnabled());
+    connect(chooser, &QCheckBox::toggled, this, [this, chooser](bool on) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const QString err = Chooser::setEnabled(on);
+        QApplication::restoreOverrideCursor();
+        if (!err.isEmpty()) {
+            QMessageBox::warning(this, i18n("Selector de archivos"), err);
+            const QSignalBlocker block(chooser);
+            chooser->setChecked(Chooser::isEnabled());
+        }
+    });
+    f->addRow("", chooser);
+    f->addRow("", note(i18n("Los diálogos «Abrir» y «Guardar» de las apps que usan el portal del escritorio (Firefox, Chromium, "
+                            "las de GTK y Qt…) pasan a ser Luna. La primera vez pide la contraseña para copiar un archivo en "
+                            "/usr/share/xdg-desktop-portal; cambia la línea del selector en %1 y reinicia el portal. "
+                            "Al quitarlo vuelve el selector de antes.")
+                           .arg(QDir::toNativeSeparators(Chooser::portalsConf()).replace(QDir::homePath(), "~"))));
 
     // ---- Miniaturas
     f = page(i18n("Miniaturas"));
     f->addRow("", check(i18n("Mostrar miniaturas"), s.thumbnails));
     f->addRow("", check(i18n("De vídeos y carátulas de música (ffmpegthumbnailer)"), s.thumbVideos));
     f->addRow("", check(i18n("De documentos PDF"), s.thumbPdf));
+    f->addRow("", check(i18n("De libros (EPUB), cómics (CBZ, CBR) y tipos de letra"), s.thumbBooks));
     auto *mb = new QSpinBox;
     mb->setRange(1, 2000);
     mb->setSuffix(" MB");

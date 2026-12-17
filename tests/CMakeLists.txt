@@ -34,3 +34,4 @@ target_compile_definitions(tst_i18n PRIVATE LUNA_TS="${PROJECT_SOURCE_DIR}/i18n/
 if(LUNA_WITH_TERMINAL AND VTERM_FOUND)
   luna_test(tst_terminal)
 endif()
+luna_test(tst_extras ${PROJECT_SOURCE_DIR}/data/luna.qrc)

@@ -390,14 +390,50 @@ QString mediaBrief(const QString &path, const QString &mime)
     }
     const bool video = mime.startsWith("video/");
     if (!video && !mime.startsWith("audio/")) return {};
-    // the first video's resolution, or the first audio's bit rate
+    // the first video's resolution, or the first audio's bit rate; then how long it lasts
     const QString section = video ? i18n("Vídeo") : i18n("Audio"), label = video ? i18n("Resolución") : i18n("Tasa de bits");
+    QString main, length;
     for (const auto &sec : mediaSections(path, false)) {
-        if (sec.first != section && sec.first != (video ? i18n("Vídeo %1") : i18n("Audio %1")).arg(1)) continue;
+        if (sec.first == i18n("General"))
+            for (const auto &row : sec.second)
+                if (row.first == i18n("Duración")) length = row.second;
+        if (!main.isEmpty() || (sec.first != section && sec.first != (video ? i18n("Vídeo %1") : i18n("Audio %1")).arg(1))) continue;
         for (const auto &row : sec.second)
-            if (row.first == label) return row.second;
+            if (row.first == label) main = row.second;
     }
-    return {};
+    if (main.isEmpty()) return length;
+    return length.isEmpty() ? main : main + QString::fromUtf8(" · ") + length;
+}
+
+QString photoRange(const QStringList &paths)
+{
+    QDate first, last;
+    for (const QString &p : paths) {
+        QDate d;
+        try {   // when it was taken; the file's date if the camera didn't say
+            auto image = Exiv2::ImageFactory::open(QFile::encodeName(p).toStdString());
+            if (image) {
+                image->readMetadata();
+                Exiv2::ExifData &ex = image->exifData();
+                for (const char *key : {"Exif.Photo.DateTimeOriginal", "Exif.Image.DateTime"}) {
+                    auto it = ex.findKey(Exiv2::ExifKey(key));
+                    if (it == ex.end()) continue;
+                    d = QDateTime::fromString(QString::fromStdString(it->toString()), "yyyy:MM:dd HH:mm:ss").date();
+                    if (d.isValid()) break;
+                }
+            }
+        } catch (const std::exception &) {
+        }
+        if (!d.isValid()) d = QFileInfo(p).lastModified().date();
+        if (!d.isValid()) continue;
+        if (!first.isValid() || d < first) first = d;
+        if (!last.isValid() || d > last) last = d;
+    }
+    if (!first.isValid()) return {};
+    const QLocale loc = I18n::locale();
+    const QString fmt = i18n("d MMM yyyy");
+    if (first == last) return i18n("todas del %1").arg(loc.toString(first, fmt));
+    return i18n("del %1 al %2").arg(loc.toString(first, fmt), loc.toString(last, fmt));
 }
 
 QList<QPair<QString, QString>> mediaSummary(const QString &path)

@@ -2,6 +2,7 @@
 #include "settings.h"
 #include <QApplication>
 #include <algorithm>
+#include <cmath>
 #include <QDir>
 #include <QFile>
 #include <QFontInfo>
@@ -62,6 +63,50 @@ QString Theme::desktopSetting(const QString &key)
     return desktopCache().value(key);
 }
 
+// WCAG relative luminance and contrast, as Files (Folio) uses them.
+static double luminance(const QColor &c)
+{
+    auto lin = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+    return .2126 * lin(c.redF()) + .7152 * lin(c.greenF()) + .0722 * lin(c.blueF());
+}
+
+static QColor mix(const QColor &a, const QColor &b, double t)
+{
+    return QColor::fromRgbF(a.redF() * (1 - t) + b.redF() * t, a.greenF() * (1 - t) + b.greenF() * t,
+                            a.blueF() * (1 - t) + b.blueF() * t);
+}
+
+static double contrast(const QColor &a, const QColor &b)
+{
+    const double x = luminance(a), y = luminance(b);
+    return (std::max(x, y) + .05) / (std::min(x, y) + .05);
+}
+
+// The ink when it already reads at `need` on the ground, else the least mix
+// toward black or white that does (Folio's ensureRatio).
+static QColor ensureContrast(const QColor &ink, const QColor &ground, double need)
+{
+    if (contrast(ink, ground) >= need) return ink;
+    const QColor toward = luminance(ground) > .179 ? QColor(Qt::black) : QColor(Qt::white);
+    double low = 0, high = 1;
+    QColor best = toward;
+    for (int i = 0; i < 18; ++i) {
+        const double mid = (low + high) / 2;
+        const QColor c = mix(ink, toward, mid);
+        if (contrast(c, ground) >= need) {
+            best = c;
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    // rounding to eight bits may fall just short: step on until it reads
+    QColor out = best.toRgb();
+    for (int i = 0; i < 255 && contrast(out, ground) < need; ++i)
+        out = mix(out, toward, 1.0 / 255).toRgb();
+    return out;
+}
+
 void Theme::load()
 {
     ++generation;
@@ -107,6 +152,13 @@ void Theme::load()
     }
     if (const QColor own(Settings::get().accentColor); own.isValid()) accent = own;   // the user's choice wins
     dark = bg.lightness() < 128;
+    {
+        // Folio: the theme's lighter_background (a touch of the text when it
+        // has none, or one that nearly matches the pane), lifted to 1.4:1.
+        const QColor given(c.value("lighter_background"));
+        const QColor lifted = given.isValid() && qAbs(luminance(given) - luminance(bg)) > 0.004 ? given : mix(bg, fg, 0.08);
+        folderFill = ensureContrast(lifted, bg, 1.4);
+    }
 
     mono = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
     const QStringList fams = QFontDatabase::families();

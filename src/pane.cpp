@@ -15,6 +15,12 @@
 #include "preview.h"
 #include "theme.h"
 #include "tiles.h"
+#include "tags.h"
+#include "dupes.h"
+#include "compare.h"
+#include "actions.h"
+#include "renamedialog.h"
+#include "groupview.h"
 #include "undo.h"
 #include <utility>
 #include <QActionGroup>
@@ -219,6 +225,8 @@ public:
             s.scale(iconSize, iconSize, Qt::KeepAspectRatio);
             QRectF target(ir.left() + (iconSize - s.width()) / 2, ir.bottom() - s.height(), s.width(), s.height());
             p->drawPixmap(target.toRect(), px);
+            if (const int tag = i.data(FsModel::TagRole).toInt(); tag >= 0)
+                Tiles::paintTagDot(p, target.topRight() + QPointF(-2, 2), std::clamp(iconSize * 0.18, 8.0, 16.0), tag);
         }
         QVariant fgv = i.data(Qt::ForegroundRole);
         p->setPen(fgv.isValid() ? fgv.value<QColor>() : th.fg);
@@ -241,6 +249,29 @@ private:
     mutable int m_cacheWidth = -1;
     mutable bool m_cacheTiles = false;
     mutable QFont m_cacheFont;
+};
+} // namespace
+
+namespace {
+// List, compact and column views: the colour label's dot just after the name.
+class TagDotDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const override
+    {
+        QStyledItemDelegate::paint(p, o, i);
+        const int tag = i.column() == 0 ? i.data(FsModel::TagRole).toInt() : -1;
+        if (tag < 0) return;
+        QStyleOptionViewItem opt = o;
+        initStyleOption(&opt, i);
+        const QWidget *w = opt.widget;
+        const QStyle *style = w ? w->style() : QApplication::style();
+        const QRect text = style->subElementRect(QStyle::SE_ItemViewItemText, &opt, w);
+        const int tw = std::min(opt.fontMetrics.horizontalAdvance(opt.text), text.width());
+        const qreal d = std::clamp(text.height() * 0.42, 6.0, 10.0);
+        const qreal x = std::min<qreal>(text.left() + tw + 6 + d / 2, o.rect.right() - d / 2 - 2);
+        Tiles::paintTagDot(p, QPointF(x, text.center().y() + 0.5), d, tag);
+    }
 };
 } // namespace
 
@@ -295,7 +326,7 @@ Pane::Pane(QWidget *parent) : QFrame(parent)
     m_selection = new QItemSelectionModel(m_proxy, this);
 
     m_stack = new QStackedWidget;
-    m_icons = new QListView;
+    m_icons = new GroupedIconView;
     m_icons->setViewMode(QListView::IconMode);
     m_icons->setMovement(QListView::Static);
     m_icons->setResizeMode(QListView::Adjust);
@@ -332,6 +363,9 @@ Pane::Pane(QWidget *parent) : QFrame(parent)
     m_details = makeTree(false);
     m_tree = makeTree(true);
     m_columns = new QColumnView;
+    for (QTreeView *t : {m_list, m_details, m_tree}) t->setItemDelegateForColumn(0, new TagDotDelegate(t));
+    m_compact->setItemDelegate(new TagDotDelegate(m_compact));
+    m_columns->setItemDelegate(new TagDotDelegate(m_columns));
     m_columns->setResizeGripsVisible(true);
     for (QAbstractItemView *w : {static_cast<QAbstractItemView *>(m_icons), static_cast<QAbstractItemView *>(m_compact),
                                  static_cast<QAbstractItemView *>(m_list), static_cast<QAbstractItemView *>(m_details),
@@ -495,7 +529,12 @@ Pane::Pane(QWidget *parent) : QFrame(parent)
     });
     connect(m_model, &QAbstractItemModel::rowsRemoved, this, &Pane::updateOverlay);
     connect(m_selection, &QItemSelectionModel::selectionChanged, this, &Pane::updateStatus);
+    connect(m_selection, &QItemSelectionModel::selectionChanged, this, &Pane::selectionChanged);
     connect(m_proxy, &QAbstractItemModel::layoutChanged, this, &Pane::updateStatus);
+    connect(&Tags::get(), &Tags::changed, this, [this] {
+        if (Tags::fromPlace(m_path) >= 0) refresh();
+        else view()->viewport()->update();   // the dots
+    });
     connect(&Starred::get(), &Starred::changed, this, [this] {
         if (m_path == Places::starred) refresh();
     });
@@ -727,6 +766,7 @@ void Pane::applySettings()
     const Settings &s = Settings::get();
     updateTitle();   // its path is drawn in the theme's dim colour
     applyFrameMargins();
+    applyGrouping();
     // Re-sorting a big folder is the expensive part: only when it matters
     // (zooming, for instance, also lands here).
     const QList<int> sortKey = {s.sortColumn, s.sortDescending, s.foldersFirst, s.showHidden};
@@ -784,7 +824,7 @@ void Pane::applyIconSizes()
     const QSize art = Tiles::artSize(is);
     int gw = std::max(is + 60, 128), gh = is + QFontMetrics(vf).height() * 3 + 22;
     if (tiles) {
-        gw = std::max(qRound(art.width() * 1.4) + 8, 136);
+        gw = std::max(qRound(art.width() * 1.4) + 8, 152);   // room for "3,9 MB · 12/12/26"
         gh = IconDelegate::kArtTop + art.height() + IconDelegate::kArtGap + QFontMetrics(vf).height() * 2 + IconDelegate::kDetailGap
              + QFontMetrics(IconDelegate::detailFont(vf)).height() + 26;
     }
@@ -803,6 +843,15 @@ void Pane::applyIconSizes()
     m_compact->setGridSize(QSize(260, ls + 8));
 }
 
+// Groups (Ajustes → Vista, or "Agrupar por") are for the icon view only:
+// the lists keep their columns' order.
+void Pane::applyGrouping()
+{
+    const int g = m_mode == ViewMode::Icons ? Settings::get().groupBy : 0;
+    m_proxy->setGrouping(g);
+    static_cast<GroupedIconView *>(m_icons)->setGrouped(g != 0);
+}
+
 void Pane::setViewMode(ViewMode m)
 {
     m_mode = m;
@@ -816,6 +865,7 @@ void Pane::setViewMode(ViewMode m)
     case ViewMode::Columns: w = m_columns; break;
     }
     const bool hadFocus = view() && view()->hasFocus();
+    applyGrouping();
     m_stack->setCurrentWidget(w);
     if (hadFocus) w->setFocus();
     QModelIndex cur = m_selection->currentIndex();
@@ -1082,8 +1132,18 @@ void Pane::activateIndex(const QModelIndex &ix, bool newTab)
     openFiles(files);
 }
 
+void Pane::setChooserFilter(const QStringList &globs, const QStringList &mimes, bool filesHidden)
+{
+    m_proxy->setChooserFilter(globs, mimes, filesHidden);
+    updateStatus();
+}
+
 void Pane::openFiles(const QStringList &paths)
 {
+    if (m_chooser) {
+        emit filesChosen(paths);
+        return;
+    }
     if (isAdmin()) {
         openAdminCopies(paths);
         return;
@@ -1471,29 +1531,15 @@ void Pane::renameSelected()
         view()->edit(rows[0]);
         return;
     }
-    // Batch rename: a pattern with # for the counter
-    bool ok;
-    QString pattern = QInputDialog::getText(this, QString::fromUtf8("Renombrar %1 elementos").arg(rows.size()),
-                                            i18n("Nuevo nombre (# = número, se conserva la extensión):"), QLineEdit::Normal,
-                                            i18n("Archivo #"), &ok);
-    if (!ok || pattern.trimmed().isEmpty()) return;
-    QStringList paths = selectedPaths();
-    std::sort(paths.begin(), paths.end(), [](const QString &a, const QString &b) { return QString::localeAwareCompare(a, b) < 0; });
-    const int width = QString::number(paths.size()).size();
-    int i = 1;
-    QStringList errors;
-    Undo::Pairs renamed;
-    for (const QString &p : paths) {
-        QFileInfo fi(p);
-        QString name = pattern;
-        name.replace('#', QString("%1").arg(i++, width, 10, QChar('0')));
-        if (!fi.isDir() && !fi.suffix().isEmpty()) name += "." + fi.suffix();
-        const QString to = fi.absolutePath() + '/' + name;
-        if (!QFile::rename(p, to)) errors << fi.fileName();
-        else renamed.append({p, to});
-    }
+    // Batch rename: find/replace, a template with a counter, added text or case
+    RenameDialog d(selectedPaths(), this);
+    if (d.exec() != QDialog::Accepted) return;
+    const Undo::Pairs renamed = d.renamed();
     Undo::get().record(Undo::Rename, renamed);
-    if (!errors.isEmpty()) QMessageBox::warning(this, i18n("Renombrar"), i18n("No se pudieron renombrar:\n") + errors.join('\n'));
+    if (!d.errors().isEmpty()) QMessageBox::warning(this, i18n("Renombrar"), i18n("No se pudieron renombrar:\n") + d.errors().join('\n'));
+    QStringList now;
+    for (const auto &r : renamed) now << r.second;
+    m_pendingSelect = now;   // keep them selected under their new names
     m_model->refresh();
 }
 
@@ -1879,8 +1925,38 @@ void Pane::updateStatus()
         // A picture or a video says its resolution, a song its bit rate,
         // where other files say when they changed. Read in the background
         // (FFmpeg opens the file); the status is written again when it is known.
+        // Several photos: from when to when they were taken.
         QString media;
-        if (sel.size() == 1 && one && !one->isDir && !one->unreadable && one->size > 0
+        QStringList photos;
+        if (sel.size() > 1 && sel.size() <= 2000 && !Remote::isRemotePath(m_path) && !isAdmin()) {
+            for (const QModelIndex &ix : sel) {
+                const FileEntry *e = m_model->entry(sourceIndex(ix));
+                if (!e || e->isDir || !e->mime.startsWith("image/")) {
+                    photos.clear();
+                    break;
+                }
+                photos << m_model->filePath(sourceIndex(ix));
+            }
+        }
+        if (!photos.isEmpty()) {
+            const QString key = "photos|" + photos.join('|');
+            if (key != m_mediaKey) {
+                m_mediaKey = key;
+                m_mediaInfo.clear();
+                m_mediaPending = true;
+                QPointer<Pane> self(this);
+                QThreadPool::globalInstance()->start([self, photos, key] {
+                    const QString info = photoRange(photos);
+                    QMetaObject::invokeMethod(qApp, [self, key, info] {
+                        if (!self || self->m_mediaKey != key) return;
+                        self->m_mediaPending = false;
+                        self->m_mediaInfo = info;
+                        self->updateStatus();
+                    }, Qt::QueuedConnection);
+                });
+            }
+            if (!m_mediaPending && !m_mediaInfo.isEmpty()) s += QString::fromUtf8("  ·  ") + i18n("fotos ") + m_mediaInfo;
+        } else if (sel.size() == 1 && one && !one->isDir && !one->unreadable && one->size > 0
             && (one->mime.startsWith("image/") || one->mime.startsWith("video/") || one->mime.startsWith("audio/"))) {
             const QString path = m_model->filePath(sourceIndex(sel.first()));
             if (!Remote::isRemotePath(path) && !Admin::is(path)) {
@@ -1931,6 +2007,7 @@ void Pane::updateOverlay()
                : m_proxy->hasLimits() ? i18n("Nada coincide con los filtros")
                : m_path == Places::recent  ? i18n("No has abierto archivos últimamente")
                : m_path == Places::starred ? i18n("Nada destacado todavía: clic derecho → Destacar")
+               : Tags::fromPlace(m_path) >= 0 ? i18n("Nada lleva esta etiqueta: clic derecho → Etiqueta")
                : isTrash() ? i18n("La papelera está vacía")
                            : i18n("Carpeta vacía");
     m_overlay->setText(text);
@@ -1996,6 +2073,70 @@ void Pane::adminMenu(QMenu &m, const QStringList &sel)
     m.addAction(ic.ui("cancel"), i18n("Eliminar definitivamente"), QKeySequence("Shift+Del"), this, &Pane::deleteSelection);
 }
 
+void Pane::compareWithOther()
+{
+    if (!m_other) return;
+    auto *d = new CompareDialog(m_path, m_other->path(), this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    QPointer<Pane> other = m_other;
+    connect(d, &QDialog::finished, this, [this, other] {
+        m_model->refresh();
+        if (other) other->refresh();
+    });
+    d->show();
+}
+
+void Pane::findDuplicates(const QString &folder)
+{
+    auto *d = new DupesDialog(folder, this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    connect(d, &DupesDialog::reveal, this, [this](const QString &p) { setPath(QFileInfo(p).absolutePath(), true, {p}); });
+    connect(d, &QDialog::finished, this, [this] { m_model->refresh(); });
+    d->show();
+}
+
+// Acciones: the user's scripts (Actions) that are for everything selected.
+QMenu *Pane::actionsMenu(const QStringList &paths, QWidget *parent)
+{
+    auto *menu = new QMenu(i18n("Acciones"), parent);
+    menu->setIcon(Icons::get().ui("terminal"));
+    QMimeDatabase db;
+    QStringList mimes;
+    for (const QString &p : paths) mimes << (QFileInfo(p).isDir() ? QStringLiteral("inode/directory") : db.mimeTypeForFile(p).name());
+    const QString cwd = isVirtual() ? QFileInfo(paths.value(0)).absolutePath() : Admin::localPart(m_path);
+    for (const Actions::Action &a : Actions::all()) {
+        if (!Actions::matches(a, mimes)) continue;
+        menu->addAction(a.name, this, [this, a, paths, cwd] {
+            Actions::run(a, paths, cwd, [self = QPointer<Pane>(this)](const QString &msg) {
+                if (self) emit self->status(msg);
+            });
+        });
+    }
+    if (menu->isEmpty()) menu->addAction(i18n("Ninguna para esto"))->setEnabled(false);
+    menu->addSeparator();
+    menu->addAction(i18n("Abrir la carpeta de acciones"), this, [this] { setPath(Actions::folder()); });
+    return menu;
+}
+
+// Etiqueta: a colour for the selection (checked when all of it has it).
+QMenu *Pane::tagMenu(const QStringList &paths, QWidget *parent)
+{
+    auto *menu = new QMenu(i18n("Etiqueta"), parent);
+    int common = paths.isEmpty() ? -1 : Tags::get().of(paths[0]);
+    for (const QString &p : paths)
+        if (Tags::get().of(p) != common) common = -2;
+    menu->setIcon(Tags::icon(common >= 0 ? common : 4));
+    for (int c = 0; c < Tags::kCount; ++c) {
+        QAction *a = menu->addAction(Tags::icon(c), Tags::name(c), this, [paths, c] { Tags::get().set(paths, c); });
+        a->setCheckable(true);
+        a->setChecked(common == c);
+    }
+    menu->addSeparator();
+    menu->addAction(i18n("Quitar etiqueta"), this, [paths] { Tags::get().set(paths, -1); })
+        ->setEnabled(std::any_of(paths.begin(), paths.end(), [](const QString &p) { return Tags::get().of(p) >= 0; }));
+    return menu;
+}
+
 void Pane::contextMenu(const QPoint &pos, bool onItem)
 {
     QMenu m(this);
@@ -2034,6 +2175,8 @@ void Pane::contextMenu(const QPoint &pos, bool onItem)
             if (haveSonata()) m.addAction(ic.ui("play"), i18n("Reproducir en Sonata"), this, [sel] { playInSonata(sel); });
             if (haveDiskPanel() && sel.size() == 1 && !isVirtual())
                 m.addAction(ic.ui("disk"), i18n("Ver qué ocupa espacio"), this, [sel] { showDiskUsage(sel[0]); });
+            if (sel.size() == 1 && !Remote::isRemotePath(sel[0]))
+                m.addAction(ic.ui("copy"), i18n("Buscar duplicados…"), this, [this, sel] { findDuplicates(sel[0]); });
             if (sel.size() == 1 && !isTrash() && !Remote::isRemotePath(sel[0]))
                 m.addAction(ic.ui("lock"), i18n("Abrir como administrador"), this, [this, sel] { openAsAdmin(sel[0]); });
         } else if (!anyDir) {
@@ -2045,6 +2188,7 @@ void Pane::contextMenu(const QPoint &pos, bool onItem)
             if (hyprland) m.addMenu(workspaceMenu(sel, &m));
             if (QMenu *img = imageMenu(sel, &m)) m.addMenu(img);
         }
+        if (!isAdmin()) m.addMenu(actionsMenu(sel, &m));
         m.addSeparator();
         m.addAction(ic.ui("cut"), i18n("Cortar"), QKeySequence::Cut, this, &Pane::cutSelection);
         m.addAction(ic.ui("copy"), i18n("Copiar"), QKeySequence::Copy, this, &Pane::copySelection);
@@ -2066,6 +2210,7 @@ void Pane::contextMenu(const QPoint &pos, bool onItem)
         for (const QString &x : sel) allStarred &= Starred::get().contains(x);
         if (allStarred) m.addAction(ic.ui("star"), i18n("Quitar de destacados"), this, [sel] { Starred::get().remove(sel); });
         else m.addAction(ic.ui("star"), i18n("Destacar"), this, [sel] { Starred::get().add(sel); });
+        m.addMenu(tagMenu(sel, &m));
         m.addSeparator();
         m.addMenu(transferMenu(true, &m));
         m.addMenu(transferMenu(false, &m));
@@ -2121,6 +2266,10 @@ void Pane::contextMenu(const QPoint &pos, bool onItem)
             if (haveSonata()) m.addAction(ic.ui("play"), i18n("Reproducir la carpeta en Sonata"), this, [this] { playInSonata({m_path}); });
             if (haveDiskPanel()) m.addAction(ic.ui("disk"), i18n("Ver qué ocupa espacio"), this, [this] { showDiskUsage(m_path); });
             if (!isTrash() && !Remote::isRemotePath(m_path))
+                m.addAction(ic.ui("copy"), i18n("Buscar duplicados…"), this, [this] { findDuplicates(m_path); });
+            if (m_other && m_other->path() != m_path && !m_other->isVirtual() && !m_other->isAdmin() && !m_other->isTrash() && !isTrash())
+                m.addAction(ic.ui("split"), i18n("Comparar con el otro panel…"), this, &Pane::compareWithOther);
+            if (!isTrash() && !Remote::isRemotePath(m_path))
                 m.addAction(ic.ui("lock"), i18n("Abrir como administrador"), this, [this] { openAsAdmin(); });
             if (!m_gitRoot.isEmpty()) GitMenu::add(&m, this, m_gitRoot, m_path, {}, [this](const QString &s) { emit status(s); });
             else
@@ -2166,6 +2315,18 @@ void Pane::contextMenu(const QPoint &pos, bool onItem)
         });
         ff->setCheckable(true);
         ff->setChecked(Settings::get().foldersFirst);
+        if (m_mode == ViewMode::Icons) {
+            auto *groupMenu = m.addMenu(ic.ui("icons"), i18n("Agrupar por"));
+            const char *groups[] = {I18N_NOOP("Sin agrupar"), I18N_NOOP("Tipo"), I18N_NOOP("Fecha de modificación")};
+            for (int i = 0; i < 3; ++i) {
+                QAction *a = groupMenu->addAction(i18n(groups[i]), this, [i] {
+                    Settings::get().groupBy = i;
+                    Settings::get().changed();
+                });
+                a->setCheckable(true);
+                a->setChecked(Settings::get().groupBy == i);
+            }
+        }
         QAction *hid = m.addAction(ic.ui("hidden"), i18n("Mostrar archivos ocultos"), QKeySequence("Ctrl+H"), this, [] {
             Settings::get().showHidden = !Settings::get().showHidden;
             Settings::get().changed();

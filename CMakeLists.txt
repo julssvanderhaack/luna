@@ -30,7 +30,7 @@ if(LUNA_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Svg)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Svg DBus)
 find_package(PkgConfig REQUIRED)
 # Audio/video metadata comes from FFmpeg (libavformat), which every desktop has
 # anyway; image metadata from exiv2 and Qt.
@@ -46,6 +46,13 @@ add_library(lunacore STATIC
   src/icons.h src/icons.cpp
   src/lineicons.h src/lineicons.cpp
   src/tiles.h src/tiles.cpp
+  src/tags.h src/tags.cpp
+  src/groupview.h src/groupview.cpp
+  src/renamedialog.h src/renamedialog.cpp
+  src/dupes.h src/dupes.cpp
+  src/compare.h src/compare.cpp
+  src/actions.h src/actions.cpp
+  src/chooser.h src/chooser.cpp
   src/thumbs.h src/thumbs.cpp
   src/apps.h src/apps.cpp
   src/fileops.h src/fileops.cpp
@@ -74,7 +81,7 @@ add_library(lunacore STATIC
 target_include_directories(lunacore PUBLIC src)
 # lets ./build/luna and the tests find data/icons before it is installed
 target_compile_definitions(lunacore PRIVATE LUNA_SOURCE_ICONS="${PROJECT_SOURCE_DIR}/data/icons")
-target_link_libraries(lunacore PUBLIC Qt6::Widgets Qt6::Svg PkgConfig::MEDIA PkgConfig::LIBARCHIVE PkgConfig::GIO)
+target_link_libraries(lunacore PUBLIC Qt6::Widgets Qt6::Svg Qt6::DBus PkgConfig::MEDIA PkgConfig::LIBARCHIVE PkgConfig::GIO)
 
 # Docked terminal (F4): optional, only with libvterm (Arch: libvterm).
 option(LUNA_WITH_TERMINAL "Docked terminal (needs libvterm)" ON)
@@ -117,6 +124,17 @@ endif()
 install(TARGETS luna RUNTIME DESTINATION bin)
 install(FILES data/luna.desktop DESTINATION share/applications)
 install(FILES data/luna.svg DESTINATION share/icons/hicolor/scalable/apps)
+# The desktop portal's file chooser (luna --chooser). xdg-desktop-portal reads
+# .portal files only from its own prefix (/usr/share): installed elsewhere,
+# Ajustes → Comportamiento puts it there when you switch the chooser on.
+# (the D-Bus service file is written at install time, so it names the prefix
+# given to `cmake --install --prefix`)
+install(CODE [[
+  set(svc "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luna.service")
+  message(STATUS "Installing: ${svc}")
+  file(WRITE "${svc}" "[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.luna\nExec=${CMAKE_INSTALL_PREFIX}/bin/luna --chooser\n")
+]])
+install(FILES data/luna.portal DESTINATION share/xdg-desktop-portal/portals)
 # Yaru icon themes (data/icons, CC BY-SA 4.0), picked in Ajustes → Apariencia;
 # only Luna sees them. Not in the shared icons folder, so the desktop's own
 # choice of themes stays as it was.

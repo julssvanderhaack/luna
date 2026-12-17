@@ -486,10 +486,11 @@ Job *FileOps::deleteForever(const QStringList &p) { return startJob(new Job(Job:
 Job *FileOps::emptyTrash() { return startJob(new Job(Job::EmptyTrash, {}, {})); }
 Job *FileOps::restore(const QStringList &p) { return startJob(new Job(Job::Restore, p, {})); }
 
-Job *FileOps::copyTo(const QStringList &s, const QStringList &t)
+Job *FileOps::copyTo(const QStringList &s, const QStringList &t, bool replace)
 {
     auto *j = new Job(Job::CopyTo, s, {});
     j->setTargets(t);
+    if (replace) j->setReplaceAll();
     return startJob(j);
 }
 
@@ -498,6 +499,30 @@ Job *FileOps::moveTo(const QStringList &s, const QStringList &t)
     auto *j = new Job(Job::MoveTo, s, {});
     j->setTargets(t);
     return startJob(j);
+}
+
+int FileOps::expireTrash(int days, const QDateTime &now)
+{
+    if (days <= 0) return 0;
+    const QDateTime limit = now.addDays(-days);
+    int gone = 0;
+    const QDir info(trashInfo());
+    for (const QFileInfo &fi : info.entryInfoList({"*.trashinfo"}, QDir::Files | QDir::Hidden)) {
+        QFile f(fi.absoluteFilePath());
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        QDateTime when;
+        for (const QByteArray &line : f.readAll().split('\n'))
+            if (line.startsWith("DeletionDate=")) when = QDateTime::fromString(QString::fromUtf8(line.mid(13)).trimmed(), Qt::ISODate);
+        f.close();
+        if (!when.isValid() || when > limit) continue;
+        const QString item = trashFiles() + '/' + fi.completeBaseName();
+        const QFileInfo target(item);
+        bool ok = true;
+        if (target.isDir() && !target.isSymLink()) ok = QDir(item).removeRecursively();
+        else if (target.exists() || target.isSymLink()) ok = QFile::remove(item);
+        if (ok && QFile::remove(fi.absoluteFilePath())) ++gone;
+    }
+    return gone;
 }
 
 QString FileOps::trashFiles() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Trash/files"; }

@@ -29,4 +29,6 @@ QPainterPath folderPath(const QRectF &r, qreal radius);
 QRectF pictureRect(const QRectF &art, const QSizeF &natural, bool crop);
 // Draws the art of the model's item `i` (FsModel roles) in `art`.
 void paint(QPainter *p, const QRect &art, const QModelIndex &i, bool selected, bool hover);
+// The colour label's dot (Tags), with a rim of the view's background, centred on `at`.
+void paintTagDot(QPainter *p, const QPointF &at, qreal diameter, int tag);
 }

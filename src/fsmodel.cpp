@@ -6,6 +6,8 @@
 #include "settings.h"
 #include "theme.h"
 #include "thumbs.h"
+#include "tags.h"
+#include "lineicons.h"
 #include "undo.h"
 #include <QCollator>
 #include <QCoreApplication>
@@ -1139,6 +1141,7 @@ QVariant FsModel::data(const QModelIndex &idx, int role) const
         return Thumbs::get().peek(path, e.mtime);
     }
     case UnreadableRole: return e.unreadable;
+    case TagRole: return Tags::get().of(pathOf(n));
     case ExecutableRole: return !e.isDir && (e.mode & S_IXUSR);
     case IsDirRole: return e.isDir;
     case MimeRole: return e.mime;
@@ -1274,6 +1277,33 @@ void SortProxy::setQuickFilter(const QString &f)
     invalidateFilter();
 }
 
+void SortProxy::setChooserFilter(const QStringList &globs, const QStringList &mimes, bool filesHidden)
+{
+    m_chooserGlobs.clear();
+    m_chooserMimes.clear();
+    for (const QString &g : globs)
+        m_chooserGlobs << QRegularExpression(QRegularExpression::wildcardToRegularExpression(g, QRegularExpression::NonPathWildcardConversion), QRegularExpression::CaseInsensitiveOption);
+    for (const QString &m : mimes)
+        m_chooserMimes << QRegularExpression(QRegularExpression::wildcardToRegularExpression(m, QRegularExpression::NonPathWildcardConversion), QRegularExpression::CaseInsensitiveOption);
+    m_chooserNoFiles = filesHidden;
+    m_chooserOn = filesHidden || !m_chooserGlobs.isEmpty() || !m_chooserMimes.isEmpty();
+    invalidateFilter();
+}
+
+bool SortProxy::chooserAccepts(const FileEntry &e) const
+{
+    if (!m_chooserOn || e.isDir) return true;
+    if (m_chooserNoFiles) return false;
+    for (const QRegularExpression &re : m_chooserGlobs)
+        if (re.match(e.name).hasMatch()) return true;
+    if (!m_chooserMimes.isEmpty()) {
+        const QString mime = e.mime.isEmpty() ? QMimeDatabase().mimeTypeForFile(e.name, QMimeDatabase::MatchExtension).name() : e.mime;
+        for (const QRegularExpression &re : m_chooserMimes)
+            if (re.match(mime).hasMatch()) return true;
+    }
+    return false;
+}
+
 void SortProxy::reapply()
 {
     invalidate();
@@ -1286,7 +1316,8 @@ bool SortProxy::filterAcceptsRow(int row, const QModelIndex &parent) const
     if (!e) return false;
     if (!Settings::get().showHidden && e->hidden) return false;
     if (!m_filter.isEmpty() && !parent.isValid() && !e->name.contains(m_filter, Qt::CaseInsensitive)) return false;
-    if (parent.isValid()) return true;   // the limits are for the listed folder, not inside expanded ones
+    if (parent.isValid()) return e->isDir || chooserAccepts(*e);   // the limits are for the listed folder, not inside expanded ones
+    if (!chooserAccepts(*e)) return false;
     if (m_date) {
         const QDateTime now = QDateTime::currentDateTime();
         const qint64 from = m_date == 1 ? now.date().startOfDay().toSecsSinceEpoch()
@@ -1313,6 +1344,11 @@ void SortProxy::setGitMarks(const QHash<QString, char> &marks)
 
 QVariant SortProxy::data(const QModelIndex &ix, int role) const
 {
+    if (role == FsModel::GroupRole) {
+        if (!m_groupMode) return {};
+        const FileEntry *e = static_cast<const FsModel *>(sourceModel())->entry(mapToSource(ix));
+        return e ? groupLabel(*e) : QString();
+    }
     if (role == Qt::ForegroundRole && ix.column() == 0 && !m_git.isEmpty() && !ix.parent().isValid()) {
         const auto *m = static_cast<const FsModel *>(sourceModel());
         if (const FileEntry *e = m->entry(mapToSource(ix))) {
@@ -1347,6 +1383,76 @@ const QCollatorSortKey &keyFor(std::unordered_map<QString, QCollatorSortKey> &ca
 }
 }
 
+void SortProxy::computeDayStarts()
+{
+    const QDate today = QDate::currentDate();
+    m_todayStart = today.startOfDay().toSecsSinceEpoch();
+    m_monthStart = QDate(today.year(), today.month(), 1).startOfDay().toSecsSinceEpoch();
+    m_yearStarts.clear();
+    for (int y = today.year(); y >= 1970; --y) m_yearStarts << QDate(y, 1, 1).startOfDay().toSecsSinceEpoch();
+}
+
+void SortProxy::setGrouping(int mode)
+{
+    const QDate before = QDateTime::fromSecsSinceEpoch(m_todayStart).date();
+    if (mode == m_groupMode && (mode != 2 || before == QDate::currentDate())) return;
+    m_groupMode = mode;
+    computeDayStarts();
+    invalidate();   // re-sort: the groups come first
+}
+
+namespace {
+// Kinds of file in the order their groups are listed (LineIcons::kindForMime names).
+const QStringList &kindOrder()
+{
+    static const QStringList k = {"folder", "pictures", "videos", "music", "documents", "spreadsheet", "presentation", "code",
+                                  "archive", "disc", "package", "executable", "font", "database", "file"};
+    return k;
+}
+}
+
+int SortProxy::groupRank(const FileEntry &e) const
+{
+    if (m_groupMode == 1) {
+        if (e.isDir) return 0;
+        const int i = kindOrder().indexOf(LineIcons::kindForMime(e.mime));
+        return i < 0 ? int(kindOrder().size()) : i;
+    }
+    if (m_groupMode == 2) {
+        if (e.mtime >= m_todayStart) return 0;                  // hoy (and anything dated in the future)
+        if (e.mtime >= m_todayStart - 86400) return 1;          // ayer
+        if (e.mtime >= m_todayStart - 6 * 86400) return 2;      // esta semana: the last seven days
+        if (e.mtime >= m_monthStart) return 3;
+        for (int i = 0; i < m_yearStarts.size(); ++i)           // este año, then one group per year
+            if (e.mtime >= m_yearStarts[i]) return 4 + i;
+        return 4 + int(m_yearStarts.size());
+    }
+    return 0;
+}
+
+QString SortProxy::groupLabel(const FileEntry &e) const
+{
+    const int r = groupRank(e);
+    if (m_groupMode == 1) {
+        static const char *names[] = {I18N_NOOP("Carpetas"), I18N_NOOP("Imágenes"), I18N_NOOP("Vídeos"), I18N_NOOP("Música"),
+                                      I18N_NOOP("Documentos"), I18N_NOOP("Hojas de cálculo"), I18N_NOOP("Presentaciones"), I18N_NOOP("Código"),
+                                      I18N_NOOP("Comprimidos"), I18N_NOOP("Imágenes de disco"), I18N_NOOP("Paquetes"), I18N_NOOP("Programas"),
+                                      I18N_NOOP("Tipos de letra"), I18N_NOOP("Bases de datos"), I18N_NOOP("Otros")};
+        return i18n(names[std::clamp(r, 0, 14)]);
+    }
+    if (m_groupMode == 2) {
+        switch (r) {
+        case 0: return i18n("Hoy");
+        case 1: return i18n("Ayer");
+        case 2: return i18n("Esta semana");
+        case 3: return i18n("Este mes");
+        case 4: return i18n("Este año");
+        default: return r - 4 < m_yearStarts.size() ? QString::number(QDate::currentDate().year() - (r - 4)) : i18n("Sin fecha");
+        }
+    }
+    return {};
+}
+
 bool SortProxy::lessThan(const QModelIndex &a, const QModelIndex &b) const
 {
     // Straight to the entries: no QVariant round trips, and names compare by
@@ -1354,6 +1460,10 @@ bool SortProxy::lessThan(const QModelIndex &a, const QModelIndex &b) const
     const auto *m = static_cast<const FsModel *>(sourceModel());
     const FileEntry *ea = m->entry(a), *eb = m->entry(b);
     const bool desc = sortOrder() == Qt::DescendingOrder;
+    if (m_groupMode) {   // the groups first, in their own order whichever way it sorts
+        const int ra = groupRank(*ea), rb = groupRank(*eb);
+        if (ra != rb) return desc ? ra > rb : ra < rb;
+    }
     if (Settings::get().foldersFirst && ea->isDir != eb->isDir) return desc ? !ea->isDir : ea->isDir;   // folders stay on top in both orders
     switch (a.column()) {
     case FsModel::Size:

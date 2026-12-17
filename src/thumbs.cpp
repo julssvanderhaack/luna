@@ -1,7 +1,12 @@
 #include "thumbs.h"
 #include "office.h"
+#include "archives.h"
 #include "settings.h"
 #include <QCoreApplication>
+#include <QFontDatabase>
+#include <QPainter>
+#include <QRegularExpression>
+#include <QXmlStreamReader>
 #include <QCryptographicHash>
 #include <QThread>
 #include <QDir>
@@ -144,8 +149,146 @@ QImage exifPreview(const QString &path)
     }
 }
 
+bool isComic(const QString &mime)
+{
+    return mime == "application/vnd.comicbook+zip" || mime == "application/vnd.comicbook-rar" || mime == "application/x-cbz"
+           || mime == "application/x-cbr" || mime == "application/x-cb7" || mime == "application/x-cbt";
+}
+
+bool isFont(const QString &mime)
+{
+    return mime == "font/ttf" || mime == "font/otf" || mime == "font/collection" || mime == "application/x-font-ttf"
+           || mime == "application/x-font-otf" || mime == "font/woff" || mime == "font/woff2";
+}
+
+bool isPictureName(const QString &name)
+{
+    static const QStringList ext = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif", ".jxl"};
+    return std::any_of(ext.begin(), ext.end(), [&](const QString &e) { return name.endsWith(e, Qt::CaseInsensitive); });
+}
+
+QImage scaledDown(const QImage &img)
+{
+    if (img.isNull()) return img;
+    return fit(img.width() > kSize || img.height() > kSize ? img.scaled(kSize, kSize, Qt::KeepAspectRatio, Qt::SmoothTransformation) : img);
+}
+
+// A comic's first page: the first picture inside it, in natural order.
+QImage comicCover(const QString &path)
+{
+    const Archive::Listing l = Archive::list(path, 5000);
+    QStringList pages;
+    for (const Archive::Entry &e : l.entries)
+        if (!e.isDir && !e.encrypted && isPictureName(e.path) && !e.path.contains("__MACOSX")) pages << e.path;
+    if (pages.isEmpty()) return {};
+    // natural order (page2 before page10) whatever the locale
+    auto natural = [](const QString &a, const QString &b) {
+        int i = 0, j = 0;
+        while (i < a.size() && j < b.size()) {
+            if (a[i].isDigit() && b[j].isDigit()) {
+                int ei = i, ej = j;
+                while (ei < a.size() && a[ei].isDigit()) ++ei;
+                while (ej < b.size() && b[ej].isDigit()) ++ej;
+                const QString na = a.mid(i, ei - i).remove(QRegularExpression("^0+")), nb = b.mid(j, ej - j).remove(QRegularExpression("^0+"));
+                if (na.size() != nb.size()) return na.size() < nb.size();
+                if (na != nb) return na < nb;
+                i = ei;
+                j = ej;
+                continue;
+            }
+            const int c = QString::compare(a.mid(i, 1), b.mid(j, 1), Qt::CaseInsensitive);
+            if (c) return c < 0;
+            ++i;
+            ++j;
+        }
+        return a.size() - i < b.size() - j;
+    };
+    std::sort(pages.begin(), pages.end(), natural);
+    return scaledDown(QImage::fromData(Archive::read(path, pages.first(), 40 << 20)));
+}
+
+// An EPUB's cover, as its package file names it (EPUB 3's cover-image or
+// EPUB 2's <meta name="cover">), else a picture called cover, else the first.
+QImage epubCover(const QString &path)
+{
+    QString opf;
+    {
+        QXmlStreamReader x(Archive::read(path, "META-INF/container.xml", 1 << 20));
+        while (!x.atEnd() && opf.isEmpty())
+            if (x.readNext() == QXmlStreamReader::StartElement && x.name() == QLatin1String("rootfile")) opf = x.attributes().value("full-path").toString();
+    }
+    QString href;
+    if (!opf.isEmpty()) {
+        QHash<QString, QString> byId;
+        QString coverId;
+        QXmlStreamReader x(Archive::read(path, opf, 4 << 20));
+        while (!x.atEnd()) {
+            if (x.readNext() != QXmlStreamReader::StartElement) continue;
+            const QXmlStreamAttributes a = x.attributes();
+            if (x.name() == QLatin1String("item")) {
+                byId.insert(a.value("id").toString(), a.value("href").toString());
+                if (a.value("properties").toString().split(' ').contains("cover-image")) href = a.value("href").toString();
+            } else if (x.name() == QLatin1String("meta") && a.value("name") == QLatin1String("cover")) {
+                coverId = a.value("content").toString();
+            }
+        }
+        if (href.isEmpty() && !coverId.isEmpty()) href = byId.value(coverId);
+        if (!href.isEmpty()) {
+            const QString base = opf.contains('/') ? opf.section('/', 0, -2) + '/' : QString();
+            href = QDir::cleanPath(base + QUrl::fromPercentEncoding(href.toUtf8()));
+        }
+    }
+    if (href.isEmpty() || !isPictureName(href)) {
+        QString first;
+        for (const Archive::Entry &e : Archive::list(path, 5000).entries) {
+            if (e.isDir || !isPictureName(e.path)) continue;
+            if (first.isEmpty()) first = e.path;
+            if (e.path.contains("cover", Qt::CaseInsensitive)) {
+                first = e.path;
+                break;
+            }
+        }
+        href = first;
+    }
+    return href.isEmpty() ? QImage() : scaledDown(QImage::fromData(Archive::read(path, href, 40 << 20)));
+}
+
+// A type face: "Aa" and its name, set in it, on a light card.
+QImage fontSample(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly) || f.size() > (64 << 20)) return {};
+    const int id = QFontDatabase::addApplicationFontFromData(f.readAll());
+    if (id < 0) return {};
+    const QStringList families = QFontDatabase::applicationFontFamilies(id);
+    QImage img;
+    if (!families.isEmpty()) {
+        img = QImage(kSize, kSize, QImage::Format_ARGB32_Premultiplied);
+        img.fill(QColor(0xf6, 0xf5, 0xf1));
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::TextAntialiasing);
+        p.setPen(QColor(0x22, 0x22, 0x22));
+        QFont big(families.first());
+        big.setPixelSize(kSize * 46 / 100);
+        p.setFont(big);
+        p.drawText(QRect(0, 0, kSize, kSize * 72 / 100), Qt::AlignCenter, QStringLiteral("Aa"));
+        QFont small(families.first());
+        small.setPixelSize(kSize / 11);
+        p.setFont(small);
+        p.setPen(QColor(0x55, 0x55, 0x55));
+        p.drawText(QRect(kSize / 16, kSize * 72 / 100, kSize - kSize / 8, kSize / 5), Qt::AlignCenter | Qt::TextWordWrap,
+                   QFontMetrics(small).elidedText(families.first(), Qt::ElideRight, (kSize - kSize / 8) * 2));
+    }
+    QFontDatabase::removeApplicationFont(id);
+    return img;
+}
+
 QImage generate(const QString &path, const QString &mime)
 {
+    if (mime == "application/epub+zip") return epubCover(path);
+    if (isComic(mime)) return comicCover(path);
+    if (isFont(mime)) return fontSample(path);
     if (mime.startsWith("image/")) {
         QImageReader r(path);
         r.setAutoTransform(true);
@@ -219,6 +362,7 @@ bool Thumbs::canThumb(const QString &mime, qint64 size)
     if (mime.startsWith("image/")) return size <= qint64(s.thumbMaxMB) * 1024 * 1024 && mime != "image/x-xcf";
     if (mime == "application/pdf") return s.thumbPdf && size <= qint64(s.thumbMaxMB) * 1024 * 1024;
     if (Office::isOffice(mime)) return s.thumbPdf && size <= qint64(s.thumbMaxMB) * 1024 * 1024;
+    if (mime == "application/epub+zip" || isComic(mime) || isFont(mime)) return s.thumbBooks;
     if (mime.startsWith("video/")) return s.thumbVideos;
     if (mime == "audio/mpeg" || mime == "audio/flac" || mime == "audio/mp4" || mime == "audio/x-m4a") return s.thumbVideos;
     return false;

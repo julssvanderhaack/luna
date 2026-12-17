@@ -7,6 +7,9 @@
 struct Theme {
     QColor bg, bgDark, bgLight, fg, fgDim, accent, selection, muted;
     QColor red, yellow, green, cyan, blue, magenta, orange;
+    // A folder tile's fill, as Files (Folio) computes it: the theme's
+    // lighter_background, raised until it stands off the pane (1.4:1).
+    QColor folderFill;
     QColor ansi[16];   // terminal palette (the theme's ghostty.conf, else colors.toml)
     bool dark = true;
     int generation = 0;   // bumped by load(): windows compare it to notice a new theme

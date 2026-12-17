@@ -2,6 +2,7 @@
 #include "i18n.h"
 #include "fileops.h"
 #include "places.h"
+#include "tags.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -45,7 +46,10 @@ Undo::Pairs swapped(const Undo::Pairs &p)
 // Moves and renames keep their stars.
 void remapStars(const Undo::Op &op)
 {
-    if (op.type == Undo::Move || op.type == Undo::Rename) Starred::get().remap(op.pairs);
+    if (op.type == Undo::Move || op.type == Undo::Rename) {
+        Starred::get().remap(op.pairs);
+        Tags::get().remap(op.pairs);
+    }
 }
 } // namespace
 

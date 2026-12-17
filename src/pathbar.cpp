@@ -2,6 +2,7 @@
 #include "admin.h"
 #include "i18n.h"
 #include "places.h"
+#include "tags.h"
 #include "fileops.h"
 #include "icons.h"
 #include "remote.h"
@@ -210,7 +211,9 @@ void PathBar::rebuild()
         for (const QString &part : rest.split('/', Qt::SkipEmptyParts)) crumbs << Crumb{part, acc += '/' + part, {}};
     };
     if (Places::isVirtual(m_path)) {
-        crumbs << Crumb{Places::displayName(m_path), m_path, Icons::get().place(m_path == Places::recent ? "recent" : "starred")};
+        const int tag = Tags::fromPlace(m_path);
+        crumbs << Crumb{Places::displayName(m_path), m_path,
+                        tag >= 0 ? Tags::icon(tag) : Icons::get().place(m_path == Places::recent ? "recent" : "starred")};
     } else if (Admin::is(m_path)) {
         crumbs << Crumb{i18n("Administrador"), Admin::toAdmin("/"), Icons::get().ui("lock")};
         tail(Admin::toAdmin("/").chopped(1), Admin::localPart(m_path));

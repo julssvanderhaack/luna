@@ -19,6 +19,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDateTime>
+#include <QThreadPool>
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QFrame>
@@ -48,6 +49,7 @@
 #include "fsmodel.h"
 #include "jump.h"
 #include "places.h"
+#include "tags.h"
 #include "undo.h"
 
 // ------------------------------------------------------------------ TabPage
@@ -397,6 +399,10 @@ MainWindow::MainWindow(const QStringList &paths)
             Starred::get().add(srcs);
             return;
         }
+        if (const int tag = Tags::fromPlace(dest); tag >= 0) {   // and on a colour, labels
+            if (!admin) Tags::get().set(srcs, tag);
+            return;
+        }
         if (dest == FileOps::trashFiles()) {
             FileOps::get().trash(srcs);
             return;
@@ -423,6 +429,17 @@ MainWindow::MainWindow(const QStringList &paths)
     applyHeaderStyle();
     syncHeader();
     pane()->focusView();
+    // Ajustes → Comportamiento: what has been in the trash too long goes, a
+    // little after start-up and then every few hours (once per app, not per window).
+    static QTimer *expiry = [] {
+        auto *t = new QTimer(qApp);
+        t->setInterval(6 * 3600 * 1000);
+        QObject::connect(t, &QTimer::timeout, qApp, [] { MainWindow::expireTrash(); });
+        t->start();
+        QTimer::singleShot(20000, qApp, [] { MainWindow::expireTrash(); });
+        return t;
+    }();
+    Q_UNUSED(expiry);
 }
 
 QToolButton *MainWindow::toolButton(const QString &glyph, const QString &tip)
@@ -823,6 +840,11 @@ void MainWindow::applySettings()
         Theme::get().load();
         Theme::get().applyToApp();
     }
+    static int lastTrashDays = s.trashDays;   // a shorter time: apply it now
+    if (s.trashDays != lastTrashDays) {
+        lastTrashDays = s.trashDays;
+        expireTrash();
+    }
     static int lastFont = s.uiFont;   // Tipografía: the font, then everything that measured it
     const bool fontChanged = lastFont != s.uiFont;
     if (fontChanged && !accentChanged) Theme::get().applyToApp();
@@ -858,6 +880,13 @@ void MainWindow::applySettings()
     layoutSidebar();
     applyHeaderStyle();
     syncHeader();
+}
+
+void MainWindow::expireTrash()
+{
+    const int days = Settings::get().trashDays;
+    if (days <= 0) return;
+    QThreadPool::globalInstance()->start([days] { FileOps::expireTrash(days, QDateTime::currentDateTime()); });
 }
 
 void MainWindow::trackJob(Job *job)

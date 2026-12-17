@@ -88,6 +88,8 @@ void Settings::load()
     dateFormat = q.value("view/dateFormat", dateFormat).toInt();
     sizeIEC = q.value("view/sizeIEC", sizeIEC).toBool();
     showItemCounts = q.value("view/showItemCounts", showItemCounts).toBool();
+    groupBy = std::clamp(q.value("view/groupBy", groupBy).toInt(), 0, 2);
+    trashDays = std::clamp(q.value("behavior/trashDays", trashDays).toInt(), 0, 3650);
     iconStyle = q.value("look/iconStyle", iconStyle).toInt();
     uiFont = q.value("look/uiFont", uiFont).toInt();
     moduleGap = std::clamp(q.value("look/moduleGap", moduleGap).toInt(), 0, 1);
@@ -115,6 +117,7 @@ void Settings::load()
     thumbMaxMB = q.value("thumbs/maxMB", thumbMaxMB).toInt();
     thumbVideos = q.value("thumbs/videos", thumbVideos).toBool();
     thumbPdf = q.value("thumbs/pdf", thumbPdf).toBool();
+    thumbBooks = q.value("thumbs/books", thumbBooks).toBool();
     previewAudio = q.value("behavior/previewAudio", previewAudio).toBool();
     terminal = q.value("terminal/command", terminal).toString();
     terminalHeight = q.value("terminal/height", terminalHeight).toInt();
@@ -162,6 +165,8 @@ void Settings::save() const
     q.setValue("view/dateFormat", dateFormat);
     q.setValue("view/sizeIEC", sizeIEC);
     q.setValue("view/showItemCounts", showItemCounts);
+    q.setValue("view/groupBy", groupBy);
+    q.setValue("behavior/trashDays", trashDays);
     q.setValue("look/iconStyle", iconStyle);
     q.setValue("look/uiFont", uiFont);
     q.setValue("look/moduleGap", moduleGap);
@@ -190,6 +195,7 @@ void Settings::save() const
     q.setValue("thumbs/maxMB", thumbMaxMB);
     q.setValue("thumbs/videos", thumbVideos);
     q.setValue("thumbs/pdf", thumbPdf);
+    q.setValue("thumbs/books", thumbBooks);
     q.setValue("behavior/previewAudio", previewAudio);
     q.setValue("terminal/command", terminal);
     q.setValue("terminal/height", terminalHeight);

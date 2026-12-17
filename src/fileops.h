@@ -1,6 +1,7 @@
 // Copy/move/delete jobs on worker threads, the freedesktop trash and a
 // clipboard format compatible with Nautilus.
 #pragma once
+#include <QDateTime>
 #include <QList>
 #include <QObject>
 #include <QPair>
@@ -19,6 +20,7 @@ public:
     QStringList createdPaths() const { return m_created; }
     QList<QPair<QString, QString>> pairs() const { return m_pairs; }   // source -> what it became
     void setTargets(const QStringList &t) { m_targets = t; }
+    void setReplaceAll() { m_sticky = Replace; }   // never ask: what is there is replaced
     bool touchesAdmin() const;   // some path is admin:// (root's folders)
     void start();
     void cancel() { m_cancel = true; }
@@ -61,7 +63,8 @@ public:
     Job *deleteForever(const QStringList &paths);
     Job *emptyTrash();
     Job *restore(const QStringList &trashedPaths);
-    Job *copyTo(const QStringList &srcs, const QStringList &targets);
+    // replace: overwrite what is at the targets without asking (syncing newer files)
+    Job *copyTo(const QStringList &srcs, const QStringList &targets, bool replace = false);
     Job *moveTo(const QStringList &srcs, const QStringList &targets);
     // Returns error messages; `done` gets original -> path in the trash.
     QStringList trash(const QStringList &paths, QList<QPair<QString, QString>> *done = nullptr);
@@ -71,6 +74,10 @@ public:
     static QString trashFiles();
     static QString trashInfo();
     static QString originalPath(const QString &trashed);
+    // Removes for good what has been in the trash more than `days` days (by
+    // the DeletionDate of its .trashinfo); returns how many items went.
+    // Blocks: call it off the GUI thread.
+    static int expireTrash(int days, const QDateTime &now);
     static QString uniqueName(const QString &dir, const QString &name);
     static void toClipboard(const QStringList &paths, bool cut);
     static QStringList fromClipboard(bool *cut);

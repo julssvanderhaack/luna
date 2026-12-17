@@ -1,3 +1,4 @@
+#include "chooser.h"
 #include "fsmodel.h"
 #include "i18n.h"
 #include "icons.h"
@@ -153,6 +154,18 @@ int main(int argc, char **argv)
         Icons::get().reload();
         emit Settings::get().updated();   // every window repaints (MainWindow::applySettings)
     });
+
+    // `luna --chooser`: the desktop portal's file chooser (D-Bus activated), no window of its own
+    for (int i = 1; i < argc; ++i)
+        if (qstrcmp(argv[i], "--chooser") == 0) {
+            app.installEventFilter(new SmoothScroll(&app));
+            const int rc = Chooser::runService();
+            FsModel::shutdown();
+            Thumbs::shutdown();
+            QThreadPool::globalInstance()->clear();
+            QThreadPool::globalInstance()->waitForDone(3000);
+            return rc;
+        }
 
     QStringList paths, remotes;
     for (int i = 1; i < argc; ++i) {

@@ -244,6 +244,26 @@ Estructura de arriba abajo, de borde a borde, con una línea de 1 px entre banda
 | TER-03 | Un clic en un archivo escribe su nombre (ajuste); arrastrar archivos escribe sus rutas entrecomilladas. |
 | TER-04 | Captura todas las teclas salvo F4. Paleta ANSI del tema de Omarchy. `exit` cierra el panel. |
 
+### Añadido después de la 1.4
+
+| ID | Requisito |
+|---|---|
+| REN-01 | **Renombrar en lote** (F2 con varios elementos): buscar y reemplazar (texto o expresión regular, con `\1`), plantilla (`{nombre}`, `{n}`, `{fecha}`; inicio y cifras; numerar por nombre o por fecha), añadir texto delante o detrás, o cambiar mayúsculas. «No tocar la extensión» respeta las dobles (`.tar.gz`). |
+| REN-02 | Vista previa de todos los nombres; los que no valen (vacíos, con `/`, repetidos en el lote u ocupados por un archivo de fuera) salen en rojo y bloquean el botón. Se renombra por nombres temporales, así que los intercambios (a↔b) funcionan; se puede deshacer. |
+| TAG-01 | **Etiquetas de color:** rojo, naranja, amarillo, verde, azul, morado y gris (colores del tema), guardadas por ruta en los ajustes de Luna. Un punto en mosaicos, iconos y listas. Mover o renombrar dentro de Luna conserva la etiqueta. |
+| TAG-02 | Sección **Etiquetas** en la barra lateral con los colores en uso; cada uno es un lugar virtual (`tag:///n`). Soltar archivos sobre una etiqueta la pone. |
+| GRP-01 | **Agrupar la vista de iconos** por tipo (carpetas, imágenes, vídeos, música, documentos…) o por fecha (Hoy, Ayer, Esta semana, Este mes, Este año, y un grupo por año). Encabezado con el número de elementos; los grupos mantienen su orden en cualquier sentido de orden. |
+| DUP-01 | **Buscar duplicados** en una carpeta, en segundo plano: por tamaño, luego BLAKE2b de los primeros 64 KB y luego del archivo entero. Tamaño mínimo y ocultos opcionales. Grupos ordenados por espacio desperdiciado. |
+| DUP-02 | Marca todas las copias menos la más antigua; nunca deja mandar a la papelera todas las copias de un grupo. Va a la papelera, con deshacer. |
+| CMP-01 | **Comparar con el otro panel** (vista dividida): recorrido recursivo; solo en un lado, más nuevo en uno (2 s de tolerancia), distinto (misma fecha y otro tamaño) o igual. Una carpeta que solo existe en un lado cuenta como un elemento. |
+| CMP-02 | Copiar lo marcado a un lado, al otro o sincronizar los dos: se reemplaza lo más viejo y nunca se borra nada. Al terminar se compara de nuevo. |
+| ACT-01 | **Acciones propias:** programas ejecutables de `~/.config/luna/acciones` en el submenú «Acciones». Cabecera opcional: `# Nombre:`, `# Tipos:` (globs MIME o `carpeta`) y `# Terminal: sí`. Reciben las rutas seleccionadas y se ejecutan en su carpeta; si fallan, su error sale en la barra de estado. |
+| CHO-01 | **Selector de archivos del sistema:** `luna --chooser` implementa `org.freedesktop.impl.portal.FileChooser` (OpenFile, SaveFile, SaveFiles; filtros, carpeta y nombre actuales, varios, carpetas) y `Request.Close`. Se activa por D-Bus y sale a los 2 minutos sin diálogos abiertos. |
+| CHO-02 | Ajustes → Comportamiento lo activa: instala `luna.portal` en `/usr/share/xdg-desktop-portal/portals` con pkexec si falta, escribe el servicio D-Bus del usuario, pone `luna` primero en la línea `FileChooser` de `~/.config/xdg-desktop-portal/<escritorio>-portals.conf` (sin tocar las demás) y reinicia el portal. Al quitarlo, se quita `luna` de esa línea. |
+| TRS-01 | **Papelera con caducidad:** «Vaciar la papelera sola» (nunca, 7, 30, 60 o 90 días) borra lo que lleva más tiempo según `DeletionDate`, a los 20 s de arrancar y cada 6 horas. |
+| STA-01 | **Barra de abajo:** resolución y duración de vídeos, tasa de bits y duración de canciones; con varias fotos seleccionadas, «todas del X» o «del X al Y» (EXIF, si no la fecha del archivo). |
+| THU-01 | **Miniaturas** de EPUB (portada que nombra el OPF), cómics CBZ/CBR/CB7 (primera página en orden natural) y tipos de letra (muestra «Aa»), con su propia casilla en Ajustes → Miniaturas. |
+
 ## 12. Integración con el escritorio
 
 | ID | Requisito |
@@ -402,6 +422,7 @@ Ideas para decidir, no requisitos (márcalas al empezar la v2):
    marcas sueltas.
 8. **Extensiones:** acciones del menú contextual definidas en ficheros (como
    los scripts de Nautilus) para no tocar el código por cada integración.
+   *Hecho en parte:* ACT-01.
 9. **Empaquetado:** PKGBUILD (u omarchy-pkgs) además del zip; un AppImage o
    Flatpak para otras distribuciones.
 10. **Pruebas de interfaz** en una sesión Wayland real (Hyprland sin cabeza)

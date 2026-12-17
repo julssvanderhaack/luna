@@ -34,8 +34,27 @@ inventados) y el tema Cobalt2 de Omarchy.*
 - **Barra lateral** con lugares, marcadores (los mismos que GTK y Nautilus),
   dispositivos extraíbles (montar y expulsar) y red.
 - **Archivos:** abrir con (respeta `mimeapps.list`), mover a / copiar a, copiar y
-  mover con progreso y gestión de conflictos, papelera estándar, renombrar en lote,
-  comprimir y extraer, enlaces, deshacer y rehacer.
+  mover con progreso y gestión de conflictos, papelera estándar, comprimir y
+  extraer, enlaces, deshacer y rehacer.
+- **Renombrar en lote** (F2 con varios): buscar y reemplazar (también con
+  expresiones regulares), plantilla con numeración y fecha (`Viaje {n}`,
+  `{fecha} {nombre}`), añadir texto o cambiar mayúsculas, con vista previa y
+  los conflictos en rojo antes de tocar nada. Se puede deshacer.
+- **Etiquetas de color** (clic derecho → *Etiqueta*): siete colores del tema;
+  cada uno usado aparece en la barra lateral (*Etiquetas*) y lista lo que lo lleva.
+- **Agrupar la vista de iconos** por tipo o por fecha (*Hoy*, *Ayer*, *Esta
+  semana*, *Este mes*, *Este año*, y por años), desde el clic derecho o *Ajustes*.
+- **Buscar duplicados** en una carpeta (por tamaño y contenido, BLAKE2b): marca
+  todas las copias menos la más antigua y las manda a la papelera.
+- **Comparar los dos paneles** de la vista dividida, con subcarpetas: lo que
+  falta en cada lado, lo más nuevo y lo distinto, y copiar o sincronizar los
+  dos (nunca borra).
+- **Acciones propias** en el menú contextual: los scripts ejecutables de
+  `~/.config/luna/acciones`, filtrados por tipo (`# Tipos: audio/*`).
+- **Selector de archivos del sistema:** con *Ajustes → Comportamiento*, los
+  diálogos «Abrir» y «Guardar» de las demás apps (portal del escritorio) son
+  Luna, como hace Files con folio-chooser.
+- **Papelera con caducidad:** vaciar sola lo que lleve más de 7, 30, 60 o 90 días.
 - **Cifrar** como Kleopatra (GnuPG): «Comprimir y cifrar…» con una contraseña
   (AES-256) o para las claves públicas de otras personas, firmando con la tuya;
   `archivo.gpg`, `carpeta.tar.gpg`. Doble clic o «Descifrar aquí» lo abre.
@@ -61,6 +80,10 @@ inventados) y el tema Cobalt2 de Omarchy.*
 - **Omarchy:** sigue el tema en vivo, abre archivos en otro escritorio (clic
   derecho → *Abrir en el escritorio*) y navega atrás/adelante deslizando dos
   dedos en horizontal, como el navegador.
+- **Barra de abajo:** resolución y duración de vídeos, tasa de bits y duración de
+  canciones, y entre qué fechas se hicieron las fotos seleccionadas (EXIF).
+- **Miniaturas** de fotos, vídeos, PDF, libros EPUB, cómics (CBZ, CBR) y tipos
+  de letra.
 - **Propiedades:** permisos (casillas, octal, bits especiales, recursivo) y
   metadatos de audio y vídeo (FFmpeg) y de fotos, con EXIF y GPS (exiv2).
 - **Conectar a un servidor:** SFTP/SSH, FTP, FTPS, SMB y NFS a través de GVFS. Los

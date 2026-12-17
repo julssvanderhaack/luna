@@ -45,6 +45,10 @@ public:
     QStringList selectedPaths() const;
     void applySettings();
     void focusView();
+    // File chooser (luna --chooser): opening a file hands it to filesChosen
+    // instead of an app; the filter hides files the asking app can't take.
+    void setChooserMode(bool on) { m_chooser = on; }
+    void setChooserFilter(const QStringList &globs, const QStringList &mimes, bool filesHidden = false);
 
     // actions (also used by the main window's shortcuts)
     void openSelection(bool newTab = false);
@@ -79,6 +83,8 @@ public:
     void encryptSelection();   // Kleopatra-style .gpg / .tar.gpg
     void decryptSelection();
     void createLink();
+    void findDuplicates(const QString &folder);   // "Buscar duplicados…"
+    void compareWithOther();                       // split view: "Comparar con el otro panel…"
 
 signals:
     void pathChanged(const QString &path);
@@ -90,6 +96,8 @@ signals:
     void propertiesRequested(const QStringList &paths);
     void historyChanged();
     void fileClicked(const QString &path);   // plain single click (not a double click)
+    void filesChosen(const QStringList &paths);   // chooser mode: opened
+    void selectionChanged();
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;
@@ -97,6 +105,7 @@ protected:
 private:
     void repolishFrame();   // after "active"/"split" changed
     void applyFrameMargins();
+    void applyGrouping();
     QAbstractItemView *view() const;
     QModelIndex sourceIndex(const QModelIndex &proxyIndex) const;
     QStringList pathsFor(const QModelIndexList &proxyRows) const;
@@ -108,6 +117,8 @@ private:
     QMenu *workspaceMenu(const QStringList &paths, QWidget *parent);   // "Abrir en el escritorio" (Hyprland)
     QMenu *imageMenu(const QStringList &paths, QWidget *parent);       // rotate/resize/convert (ImageMagick); null if not all images
     QMenu *transferMenu(bool move, QWidget *parent);
+    QMenu *tagMenu(const QStringList &paths, QWidget *parent);   // colour labels
+    QMenu *actionsMenu(const QStringList &paths, QWidget *parent);   // the user's scripts
     void handleDrop(const QList<QUrl> &urls, const QString &dest);
     void updateStatus();
     void updateTitle();
@@ -149,6 +160,7 @@ private:
     QPushButton *m_adminBtn = nullptr;   // under the overlay: "Abrir como administrador" / retry
     QStringList m_pendingSelect;
     bool m_pendingEdit = false;
+    bool m_chooser = false;
     bool m_skipActivate = false;   // tree: the double click already toggled the folder
     class QTimer *m_clickTimer = nullptr;
     QString m_clickPath;

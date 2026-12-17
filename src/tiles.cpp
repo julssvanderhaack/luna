@@ -2,6 +2,7 @@
 #include "fsmodel.h"
 #include "lineicons.h"
 #include "settings.h"
+#include "tags.h"
 #include "theme.h"
 #include <QModelIndex>
 #include <QPainter>
@@ -14,6 +15,14 @@ QColor alpha(QColor c, qreal a)
 {
     c.setAlphaF(a);
     return c;
+}
+
+// Qt.tint: `over` laid on `base` by its own alpha.
+QColor tint(const QColor &base, const QColor &over)
+{
+    const qreal a = over.alphaF();
+    return QColor::fromRgbF(base.redF() * (1 - a) + over.redF() * a, base.greenF() * (1 - a) + over.greenF() * a,
+                            base.blueF() * (1 - a) + over.blueF() * a);
 }
 
 // A line drawing as a pixmap; the same few are asked for on every repaint.
@@ -159,12 +168,14 @@ void Tiles::paint(QPainter *p, const QRect &art, const QModelIndex &i, bool sele
         const qreal w = std::min<qreal>(art.width(), art.height() / 0.74), h = w * 0.74;
         drawn = QRectF(art.center().x() + 0.5 - w / 2, art.y() + (art.height() - h) / 2, w, h).adjusted(1, 1, -1, -1);
         const QPainterPath path = folderPath(drawn, Settings::get().cornerRadius <= 0 ? 0 : std::min<qreal>(Settings::get().cornerRadius + 2, w * 0.06));
+        // Files' card: the theme's folder fill, tinted by the accent when
+        // selected and by a breath of the text under the pointer.
         if (selected) {
-            p->setPen(QPen(th.accent, 2));
-            p->setBrush(alpha(th.accent, 0.35));
+            p->setPen(QPen(th.accent, 1.5));
+            p->setBrush(tint(th.folderFill, alpha(th.accent, 0.3)));
         } else {
             p->setPen(Qt::NoPen);
-            p->setBrush(alpha(th.fg, hover ? 0.22 : 0.15));
+            p->setBrush(hover ? tint(th.folderFill, alpha(th.fg, 0.06)) : th.folderFill);
         }
         p->drawPath(path);
     } else if (const QPixmap px = i.data(FsModel::ThumbRole).value<QPixmap>(); !px.isNull()) {
@@ -246,5 +257,18 @@ void Tiles::paint(QPainter *p, const QRect &art, const QModelIndex &i, bool sele
         }
     }
     if (unreadable) paintUnreadable(p, drawn);
+    if (const int tag = i.data(FsModel::TagRole).toInt(); tag >= 0 && !drawn.isEmpty())
+        paintTagDot(p, drawn.topRight() + QPointF(-2, 2), std::clamp(drawn.height() * 0.16, 9.0, 16.0), tag);
+    p->restore();
+}
+
+void Tiles::paintTagDot(QPainter *p, const QPointF &at, qreal d, int tag)
+{
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing);
+    p->setOpacity(1);
+    p->setPen(QPen(Theme::get().bg, std::max(1.5, d * 0.16)));
+    p->setBrush(Tags::color(tag));
+    p->drawEllipse(QRectF(at.x() - d / 2, at.y() - d / 2, d, d));
     p->restore();
 }
