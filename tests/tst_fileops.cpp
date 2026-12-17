@@ -217,14 +217,14 @@ private slots:
     // leaves what was there untouched
     void failedReplaceKeepsTheOld()
     {
-        write(src + "/a.txt", "nuevo");
-        write(dst + "/a.txt", "viejo");
-        QCOMPARE(chmod(QFile::encodeName(src + "/a.txt").constData(), 0), 0);
-        const Result r = run(Job::Copy, {src + "/a.txt"}, dst, Job::Replace);
-        chmod(QFile::encodeName(src + "/a.txt").constData(), 0644);
-        QCOMPARE(r.errors.size(), 1);
-        QCOMPARE(read(dst + "/a.txt"), QByteArray("viejo"));
-        QCOMPARE(QDir(dst).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{"a.txt"});   // no leftovers
+        // /proc/self/mem opens, but reading its start fails with EIO, even
+        // for root (CI runs as root, which reads files with no permissions)
+        write(dst + "/mem", "viejo");
+        const Result r = run(Job::Copy, {"/proc/self/mem"}, dst, Job::Replace);
+        QCOMPARE(r.conflicts.size(), 1);
+        QVERIFY(!r.errors.isEmpty());
+        QCOMPARE(read(dst + "/mem"), QByteArray("viejo"));
+        QCOMPARE(QDir(dst).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{"mem"});   // no leftovers
     }
 
     void replaceFolderWithFileAndBack()
