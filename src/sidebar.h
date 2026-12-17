@@ -32,6 +32,9 @@ private:
     struct Bookmark { QString path, label; };
     QList<Bookmark> readBookmarks() const;
     void writeBookmarks(const QList<Bookmark> &b) const;
+    static bool hotplug(const QString &dev);
+    void eject(const QString &dev, bool backHome);
+    void failed(const QString &what, class QProcess *p);
     void loadDevices();
     void fillDiscovered();   // SFTP servers on the network (the phone), above "Conectar…"
     QTreeWidgetItem *section(const QString &title);

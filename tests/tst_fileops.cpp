@@ -10,6 +10,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -210,6 +211,102 @@ private slots:
         QVERIFY(r.errors.isEmpty());
         QVERIFY(!QFileInfo::exists(src + "/d"));
         QCOMPARE(read(m_tmp.path() + "/fuera/importante"), QByteArray("no tocar"));
+    }
+
+    // FALLO-01: replacing writes the new one aside first; a copy that fails
+    // leaves what was there untouched
+    void failedReplaceKeepsTheOld()
+    {
+        write(src + "/a.txt", "nuevo");
+        write(dst + "/a.txt", "viejo");
+        QCOMPARE(chmod(QFile::encodeName(src + "/a.txt").constData(), 0), 0);
+        const Result r = run(Job::Copy, {src + "/a.txt"}, dst, Job::Replace);
+        chmod(QFile::encodeName(src + "/a.txt").constData(), 0644);
+        QCOMPARE(r.errors.size(), 1);
+        QCOMPARE(read(dst + "/a.txt"), QByteArray("viejo"));
+        QCOMPARE(QDir(dst).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{"a.txt"});   // no leftovers
+    }
+
+    void replaceFolderWithFileAndBack()
+    {
+        write(src + "/x", "archivo");
+        QVERIFY(QDir().mkpath(dst + "/x/dentro"));
+        Result r = run(Job::Copy, {src + "/x"}, dst, Job::Replace);
+        QVERIFY2(r.errors.isEmpty(), qPrintable(r.errors.join('\n')));
+        QCOMPARE(read(dst + "/x"), QByteArray("archivo"));
+        QVERIFY(QDir().mkpath(src + "/y/sub"));
+        write(dst + "/y", "estorbo");
+        r = run(Job::Move, {src + "/y"}, dst, Job::Replace);
+        QVERIFY(r.errors.isEmpty());
+        QVERIFY(QFileInfo(dst + "/y/sub").isDir());
+        QVERIFY(!QFileInfo::exists(src + "/y"));
+    }
+
+    // FALLO-02: the same folder reached through a link is still the same folder
+    void sameFolderThroughALink()
+    {
+        write(src + "/a.txt", "único");
+        QCOMPARE(symlink(QFile::encodeName(src).constData(), QFile::encodeName(dst + "/enlace").constData()), 0);
+        const Result r = run(Job::Copy, {src + "/a.txt"}, dst + "/enlace", Job::Replace);
+        QVERIFY(r.errors.isEmpty());
+        QVERIFY(r.conflicts.isEmpty());
+        QCOMPARE(read(src + "/a.txt"), QByteArray("único"));
+        QCOMPARE(QDir(src).entryList(QDir::Files).size(), 2);   // a copy beside it
+        QVERIFY(FileOps::sameItem(src + "/a.txt", dst + "/enlace/a.txt"));
+        QVERIFY(FileOps::inside(dst + "/enlace/z", src));
+    }
+
+    // FALLO-03: replacing the folder that holds the source is refused
+    void neverReplaceWhatHoldsTheSource()
+    {
+        QVERIFY(QDir().mkpath(src + "/d"));
+        write(src + "/d/d", "dentro");
+        const Result r = run(Job::Move, {src + "/d/d"}, src, Job::Replace);
+        QCOMPARE(r.errors.size(), 1);
+        QCOMPARE(read(src + "/d/d"), QByteArray("dentro"));
+    }
+
+    // FALLO-04: a copy merged into a folder that was there records only what it added
+    void mergeRecordsOnlyWhatItAdded()
+    {
+        QVERIFY(QDir().mkpath(src + "/carpeta"));
+        write(src + "/carpeta/nuevo.txt", "n");
+        QVERIFY(QDir().mkpath(dst + "/carpeta"));
+        write(dst + "/carpeta/viejo.txt", "v");
+        const Result r = run(Job::Copy, {src + "/carpeta"}, dst);
+        QVERIFY(r.errors.isEmpty());
+        QCOMPARE(r.pairs.size(), 1);
+        QCOMPARE(r.pairs.first().second, dst + "/carpeta/nuevo.txt");
+        // a fresh folder is one item
+        const Result r2 = run(Job::Copy, {src + "/carpeta"}, m_tmp.path());
+        QCOMPARE(r2.pairs.size(), 1);
+        QCOMPARE(r2.pairs.first().second, m_tmp.path() + "/carpeta");
+        QDir(m_tmp.path() + "/carpeta").removeRecursively();
+    }
+
+    // FALLO-11: a broken link is something there too
+    void renameNeverOverwrites()
+    {
+        write(src + "/a", "a");
+        QCOMPARE(symlink("/no/existe", QFile::encodeName(src + "/roto").constData()), 0);
+        QVERIFY(!FileOps::renameNoReplace(src + "/a", src + "/roto"));
+        QCOMPARE(errno, EEXIST);
+        QVERIFY(QFileInfo(src + "/roto").isSymLink());
+        QVERIFY(FileOps::renameNoReplace(src + "/a", src + "/b"));
+        QCOMPARE(read(src + "/b"), QByteArray("a"));
+    }
+
+    // FALLO-35: the trash of another disk keeps paths relative to that disk
+    void otherDisksTrash()
+    {
+        const QString top = m_tmp.path() + "/disco";
+        QVERIFY(QDir().mkpath(top + "/.Trash-1000/info"));
+        QVERIFY(QDir().mkpath(top + "/.Trash-1000/files"));
+        write(top + "/.Trash-1000/info/foto.jpg.trashinfo", "[Trash Info]\nPath=fotos/foto.jpg\nDeletionDate=2026-01-01T00:00:00\n");
+        QCOMPARE(FileOps::infoFile(top + "/.Trash-1000/files/foto.jpg"), top + "/.Trash-1000/info/foto.jpg.trashinfo");
+        QCOMPARE(FileOps::originalPath(top + "/.Trash-1000/files/foto.jpg"), top + "/fotos/foto.jpg");
+        write(top + "/.Trash-1000/info/mal.trashinfo", "[Trash Info]\nPath=../../fuera\n");
+        QCOMPARE(FileOps::originalPath(top + "/.Trash-1000/files/mal"), QString());
     }
 
     void trashAndRestore()

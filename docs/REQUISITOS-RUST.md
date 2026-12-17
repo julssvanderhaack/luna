@@ -2503,6 +2503,12 @@ Portabilidad: `[C]` común · `[L]` Linux/freedesktop · `[O]` Omarchy/Hyprland 
 # H. Fallos de la versión actual que no hay que copiar
 
 Los que más importan, con lo que debe hacer la versión en Rust. **Cada uno necesita una prueba.**
+
+> **Estado en la versión C++:** la 1.5.1 corrige todos salvo tres, que solo están a medias:
+> FALLO-21 (quedan cuadros de diálogo con nombres que aún admiten HTML), FALLO-34 (falta
+> distinguir que lo que no está es el programa) y FALLO-37 (el menú de git y otras consultas
+> siguen bloqueando). La columna «Hoy» describe la 1.5.0. La versión en Rust debe cumplir la
+> columna «Debe» igualmente.
 El resto está en «Dudas y posibles fallos», al final de cada área. Salvo que se diga otra cosa, se
 han encontrado leyendo el código, sin reproducirlos.
 

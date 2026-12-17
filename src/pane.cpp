@@ -311,11 +311,7 @@ Pane::Pane(QWidget *parent) : QFrame(parent)
     tl->setProperty("role", "dim");
     tb->addWidget(tl, 1);
     auto *empty = new QPushButton(Icons::get().ui("trash"), i18n("Vaciar papelera"));
-    connect(empty, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, i18n("Vaciar papelera"), i18n("¿Eliminar definitivamente todo lo que hay en la papelera?"),
-                                  QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes)
-            FileOps::get().emptyTrash();
-    });
+    connect(empty, &QPushButton::clicked, this, [this] { FileOps::askEmptyTrash(this); });
     tb->addWidget(empty);
     m_trashBar->hide();
     v->addWidget(m_trashBar);
@@ -945,9 +941,13 @@ void Pane::refreshGit()
             delete m_gitWatch;
             m_gitWatch = nullptr;
         }
-        if (!root.isEmpty() && QFileInfo(root + "/.git").isDir()) {   // add, commit, checkout touch these
-            m_gitWatch = new QFileSystemWatcher({root + "/.git/index", root + "/.git/HEAD"}, this);
-            connect(m_gitWatch, &QFileSystemWatcher::fileChanged, this, [this] { m_gitTimer->start(); });
+        if (!root.isEmpty() && QFileInfo(root + "/.git").isDir()) {
+            // git swaps index and HEAD in by renaming: a watch on the files
+            // would die with the first change, the folder's does not
+            m_gitWatch = new QFileSystemWatcher({root + "/.git"}, this);
+            connect(m_gitWatch, &QFileSystemWatcher::directoryChanged, this, [this] {
+                if (m_gitTimer && !m_gitRunning) m_gitTimer->start();
+            });
         }
     }
     m_gitSummary.clear();
@@ -979,6 +979,7 @@ void Pane::runGit()
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert("LC_ALL", "C");   // the branch line is parsed
     env.insert("GIT_OPTIONAL_LOCKS", "0");   // never compete with a git command the user runs
+    env.insert("GIT_LITERAL_PATHSPECS", "1");
     p->setProcessEnvironment(env);
     const QString dir = m_path, root = m_gitRoot;
     connect(p, &QProcess::finished, this, [this, p, dir, root](int code) {
@@ -1653,7 +1654,7 @@ void Pane::deleteSelection()
         return;
     FileOps::get().deleteForever(p);
     if (isTrash())
-        for (const QString &x : p) QFile::remove(FileOps::trashInfo() + '/' + QFileInfo(x).fileName() + ".trashinfo");
+        for (const QString &x : p) QFile::remove(FileOps::infoFile(x));
 }
 
 void Pane::restoreSelection()
@@ -1739,10 +1740,23 @@ void Pane::compressSelection()
     QString fmt = QInputDialog::getItem(this, i18n("Comprimir"), i18n("Formato de «%1»:").arg(base), formats, 0, false, &ok);
     if (!ok) return;
     const QString out = m_path + '/' + FileOps::uniqueName(m_path, base + fmt);
+    // search results come from several folders: names relative to the folder they share
+    auto under = [](const QString &x, const QString &dir) {
+        const QString r = QDir(dir).relativeFilePath(x);
+        return r != "." && r != ".." && !r.startsWith("../");
+    };
+    QString common = QFileInfo(p[0]).absolutePath();
+    for (const QString &x : p)
+        while (!under(x, common)) {
+            const QString up = QFileInfo(common).absolutePath();
+            if (up == common) break;   // "/"
+            common = up;
+        }
     QStringList rel;
-    for (const QString &x : p) rel << QFileInfo(x).fileName();
+    for (const QString &x : p) rel << QDir(common).relativeFilePath(x);
     auto *proc = new QProcess(this);
-    proc->setWorkingDirectory(m_path);
+    proc->setWorkingDirectory(common);
+    watchMissingProgram(proc);
     connect(proc, &QProcess::finished, this, [this, proc, out](int code) {
         proc->deleteLater();
         emit status(code == 0 ? i18n("Creado «%1»").arg(QFileInfo(out).fileName()) : i18n("Error al comprimir"));
@@ -1754,6 +1768,17 @@ void Pane::compressSelection()
     emit status(i18n("Comprimiendo…"));
     if (fmt == ".7z") proc->start("7z", QStringList{"a", out, "--"} + rel);
     else proc->start("bsdtar", QStringList{"-a", "-cf", out, "--"} + rel);
+}
+
+// A program that is not installed never ends: say so instead of a "…" that stays.
+void Pane::watchMissingProgram(QProcess *proc, const QString &emptyDir)
+{
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, emptyDir](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart) return;
+        emit status(i18n("Falta el programa «%1»: instálalo para usar esto.").arg(proc->program()));
+        if (!emptyDir.isEmpty()) QDir().rmdir(emptyDir);
+        proc->deleteLater();
+    });
 }
 
 void Pane::extractSelection()
@@ -1771,6 +1796,7 @@ void Pane::extractSelection()
         const QString dir = m_path + '/' + FileOps::uniqueName(m_path, base);
         QDir().mkpath(dir);
         auto *proc = new QProcess(this);
+        watchMissingProgram(proc, dir);
         connect(proc, &QProcess::finished, this, [this, proc, dir](int code) {
             proc->deleteLater();
             emit status(code == 0 ? i18n("Extraído en «%1»").arg(QFileInfo(dir).fileName()) : i18n("Error al extraer"));
@@ -2240,7 +2266,7 @@ void Pane::contextMenu(const QPoint &pos, bool onItem)
         m.addAction(ic.ui("info"), i18n("Propiedades"), QKeySequence("Alt+Return"), this, [this, sel] { emit propertiesRequested(sel); });
     } else {
         if (isTrash()) {
-            m.addAction(ic.ui("trash"), i18n("Vaciar papelera"), this, [] { FileOps::get().emptyTrash(); });
+            m.addAction(ic.ui("trash"), i18n("Vaciar papelera"), this, [this] { FileOps::askEmptyTrash(this); });
             m.exec(pos);
             return;
         }

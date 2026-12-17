@@ -22,6 +22,8 @@ class QStackedWidget;
 class QToolButton;
 class QTreeView;
 
+class QProcess;
+
 class Pane : public QFrame {
     Q_OBJECT
 public:
@@ -72,6 +74,7 @@ public:
     void showPreview();   // Space: quick look at the current item
     void applyLimits();   // date/size filters from the filter bar
     void refreshGit();    // repository state of this folder (names coloured, branch in the status bar)
+    void watchMissingProgram(QProcess *proc, const QString &emptyDir = {});
     void runGit();
     void setSplitMode(bool split);
     void showFolderMenu(const QPoint &globalPos);

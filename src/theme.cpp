@@ -263,7 +263,7 @@ QString Theme::styleSheet() const
 {
     auto n = [](const QColor &c) { return c.name(QColor::HexArgb); };
     QColor hover = bgLight.lighter(dark ? 125 : 95);
-    QColor accentText = accent.lightness() > 140 ? bg : fg;
+    const QColor accentText = contrast(bg, accent) >= contrast(fg, accent) ? bg : fg;   // light themes too
     QString s = R"(
 QWidget { background: %BGD%; color: %FG%; }
 QToolTip { background: %BGL%; color: %FG%; border: 1px solid %MUTED%; padding: 4px; }

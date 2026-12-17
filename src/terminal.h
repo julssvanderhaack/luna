@@ -25,6 +25,7 @@ public:
     // program runs (clicks in the file view must not type into vim).
     void insertText(const QString &text, bool onlyAtPrompt);
     static QString shellQuote(const QString &s);   // 'quoted' only when needed
+    static QString cleanPaste(QString s);          // no control characters
 
 signals:
     void finished();   // the shell exited

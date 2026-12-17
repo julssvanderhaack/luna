@@ -72,8 +72,9 @@ void sendSecret(SecretPipe &s, const QString &secret)
 
 QString lastLines(const QByteArray &err)
 {
-    QStringList lines = QString::fromUtf8(err).split('\n', Qt::SkipEmptyParts);
-    for (QString &l : lines) l.remove(QRegularExpression("^gpg: "));
+    QStringList lines;
+    for (QString l : QString::fromUtf8(err).split('\n', Qt::SkipEmptyParts))
+        if (!l.startsWith("[GNUPG:]")) lines << l.remove(QRegularExpression("^gpg: "));   // --status-fd lines are for Luna
     return lines.mid(std::max<qsizetype>(0, lines.size() - 3)).join('\n');
 }
 
@@ -234,7 +235,7 @@ void decrypt(const QString &file, const QString &destDir, const QString &passphr
 {
     const QString base = stripCryptoExt(QFileInfo(file).fileName());
     const bool isTar = tarExt().match(base).hasMatch();
-    QStringList args{"--batch", "--yes"};
+    QStringList args{"--batch", "--yes", "--status-fd", "2"};
     if (!passphrase.isEmpty()) args << "--pinentry-mode" << "loopback" << "--passphrase-fd" << "3";
     auto *gpg = new QProcess(ctx);
     gpg->setProcessEnvironment(cEnv());
@@ -257,12 +258,15 @@ void decrypt(const QString &file, const QString &destDir, const QString &passphr
     SecretPipe secret;
     if (!passphrase.isEmpty()) secret = attachSecret(gpg);
     QObject::connect(gpg, &QProcess::finished, ctx, [gpg, untar, made, isTar, done](int code, QProcess::ExitStatus st) {
-        bool ok = st == QProcess::NormalExit && code == 0;
+        const QByteArray err = gpg->readAllStandardError();
+        // gpg also ends with 2 when only the signature could not be checked
+        // (a key you don't have): the file itself came out whole.
+        const bool decrypted = err.contains("[GNUPG:] DECRYPTION_OKAY") && !err.contains("[GNUPG:] DECRYPTION_FAILED");
+        bool ok = st == QProcess::NormalExit && (code == 0 || (code == 2 && decrypted));
         if (untar) {
             untar->waitForFinished(30000);
             ok = ok && untar->exitStatus() == QProcess::NormalExit && untar->exitCode() == 0;
         }
-        const QByteArray err = gpg->readAllStandardError();
         const QByteArray untarErr = untar ? untar->readAllStandardError() : QByteArray();
         gpg->deleteLater();
         if (untar) untar->deleteLater();

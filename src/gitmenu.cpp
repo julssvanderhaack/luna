@@ -19,6 +19,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QTextBrowser>
@@ -35,6 +36,7 @@ QProcessEnvironment gitEnv()
     env.insert("LC_ALL", "C");
     env.insert("GIT_TERMINAL_PROMPT", "0");   // fail instead of waiting for a terminal that isn't there
     env.insert("GIT_EDITOR", "true");
+    env.insert("GIT_LITERAL_PATHSPECS", "1");   // a name with * or [ is that file, not a pattern
     return env;
 }
 
@@ -245,11 +247,13 @@ void commitDialog(QWidget *parent, const QString &root, const Status &status)
     const QString message = msg->toPlainText().trimmed();
     const bool isAmend = amend->isChecked();
     QPointer<QWidget> w(parent);
-    auto commit = [w, root, files, message, isAmend, status] {
+    const bool merging = QFileInfo::exists(QDir(root).absoluteFilePath(gitNow(root, {"rev-parse", "--git-path", "MERGE_HEAD"}).trimmed()));
+    auto commit = [w, root, files, message, isAmend, merging, status] {
         if (!w) return;
         QStringList args{"commit", "-m", message};
         if (isAmend) args << "--amend";
-        if (!files.isEmpty()) args << "--" << files;   // only these, staged or not
+        // only these, staged or not; finishing a merge commits the whole index
+        if (!files.isEmpty() && !merging) args << "--" << files;
         act(w, root, args, i18n("Cambios confirmados"), status);
     };
     if (files.isEmpty()) commit();
@@ -287,7 +291,7 @@ void add(QMenu *menu, QWidget *parent, const QString &root, const QString &dir, 
 
     if (!rel.isEmpty()) {
         // what the clicked items are: X = index, Y = work tree (porcelain v1)
-        bool untracked = false, worktree = false, staged = false, conflict = false;
+        bool untracked = false, worktree = false, staged = false, conflict = false, added = false;
         const QList<QByteArray> parts = gitNow(root, QStringList{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--"} + rel).toUtf8().split('\0');
         for (int i = 0; i < parts.size(); ++i) {
             const QString e = QString::fromUtf8(parts[i]);
@@ -299,6 +303,7 @@ void add(QMenu *menu, QWidget *parent, const QString &root, const QString &dir, 
             else {
                 staged |= xy[0] != ' ';
                 worktree |= xy[1] != ' ';
+                added |= xy[0] == 'A';
             }
         }
         int code = 0;
@@ -319,8 +324,12 @@ void add(QMenu *menu, QWidget *parent, const QString &root, const QString &dir, 
                          [=] { act(parent, root, QStringList{"restore", "--staged", "--"} + rel, i18n("Quitado del índice: %1").arg(what), status); });
         if ((worktree || staged) && !conflict)
             g->addAction(ic.ui("restore"), i18n("Descartar cambios (restaurar)…"), parent, [=] {
-                if (QMessageBox::question(parent, i18n("Descartar cambios"),
-                                          i18n("¿Volver %1 a la última versión confirmada? Los cambios sin confirmar se pierden.").arg(what)) != QMessageBox::Yes)
+                // a file added but never committed has no last version: restoring deletes it
+                const QString ask = added ? i18n("%1 no está en ninguna versión confirmada: descartar sus cambios lo borra del disco. Para "
+                                                 "conservarlo y sacarlo de git, usa «Quitar del índice». ¿Borrarlo?")
+                                                .arg(what)
+                                          : i18n("¿Volver %1 a la última versión confirmada? Los cambios sin confirmar se pierden.").arg(what);
+                if (QMessageBox::warning(parent, i18n("Descartar cambios"), ask, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
                     return;
                 act(parent, root, QStringList{"restore", "--source=HEAD", "--staged", "--worktree", "--"} + rel, i18n("Restaurado: %1").arg(what), status);
             });
@@ -352,7 +361,12 @@ void add(QMenu *menu, QWidget *parent, const QString &root, const QString &dir, 
                 const QByteArray old = f.readAll();
                 f.seek(f.size());
                 if (!old.isEmpty() && !old.endsWith('\n')) f.write("\n");
-                for (const QString &x : rel) f.write(("/" + x + (QFileInfo(root + '/' + x).isDir() ? "/" : "") + "\n").toUtf8());
+                static const QRegularExpression special(QStringLiteral("([\\\\*?\\[\\]!# ])"));   // literal in a .gitignore
+                for (const QString &x : rel) {
+                    QString line = x;
+                    line.replace(special, QStringLiteral("\\\\1"));
+                    f.write(("/" + line + (QFileInfo(root + '/' + x).isDir() ? "/" : "") + "\n").toUtf8());
+                }
                 status(i18n("Añadido a .gitignore: %1").arg(what));
             });
         if (tracked && !worktree && !staged)

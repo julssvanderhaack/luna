@@ -23,8 +23,11 @@
 #include <QThreadPool>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QSet>
+#include <sys/stat.h>
 
 namespace {
+// Empty when the file could not be read: never a copy of anything.
 QByteArray hashOf(const QString &path, qint64 limit, const std::atomic<bool> &cancel)
 {
     QFile f(path);
@@ -34,6 +37,7 @@ QByteArray hashOf(const QString &path, qint64 limit, const std::atomic<bool> &ca
     QByteArray buf;
     while (left > 0 && !cancel) {
         buf = f.read(std::min<qint64>(left, 1 << 20));
+        if (f.error() != QFileDevice::NoError || (buf.isEmpty() && limit < 0)) return {};   // not read whole
         if (buf.isEmpty()) break;
         h.addData(buf);
         left -= buf.size();
@@ -65,13 +69,21 @@ QList<Dupes::Group> Dupes::find(const QString &root, bool hidden, qint64 minSize
         if (s.value().size() < 2) continue;
         // the start of each file, then the whole of those that still match
         QHash<QByteArray, QStringList> byHead;
-        for (const QString &p : s.value()) byHead[hashOf(p, 64 * 1024, cancel)] << p;
+        QSet<QPair<quint64, quint64>> inodes;   // hard links are one file: trashing one frees nothing
+        for (const QString &p : s.value()) {
+            struct stat st;
+            if (::stat(QFile::encodeName(p).constData(), &st) != 0) continue;
+            if (const QPair<quint64, quint64> id(st.st_dev, st.st_ino); inodes.contains(id)) continue;
+            else inodes.insert(id);
+            if (const QByteArray h = hashOf(p, 64 * 1024, cancel); !h.isEmpty()) byHead[h] << p;
+        }
         for (const QStringList &same : std::as_const(byHead)) {
             if (same.size() < 2) continue;
             QHash<QByteArray, QStringList> byAll;
             if (s.key() <= 64 * 1024) byAll.insert("head", same);   // the head was all of it
             else
-                for (const QString &p : same) byAll[hashOf(p, -1, cancel)] << p;
+                for (const QString &p : same)
+                    if (const QByteArray h = hashOf(p, -1, cancel); !h.isEmpty()) byAll[h] << p;
             for (QStringList copies : std::as_const(byAll)) {
                 if (copies.size() < 2) continue;
                 std::sort(copies.begin(), copies.end(), [](const QString &a, const QString &b) {

@@ -30,7 +30,6 @@ public:
     int iconStyle = 0;             // 0 iconos GTK, 1 glifos Omarchy, 2 líneas como Files (Folio)
     int uiFont = 0;                // 0 la del sistema, 1 la de Omarchy, como Files (fonts.conf monospace + shell.toml)
     QString iconTheme;             // empty = follow GTK (gsettings)
-    bool useOmarchyColors = true;
     QString accentColor;           // empty = the Omarchy theme's accent
     int moduleGap = 0;             // 0 juntos, con una línea fina entre ellos; 1 separados, tarjetas como en Sonata
     int cornerRadius = 6;          // px, 0 (square) … 16, like SkyTermX and Cid

@@ -1,4 +1,5 @@
 #include "fsmodel.h"
+#include "fileops.h"
 #include "admin.h"
 #include "i18n.h"
 #include "icons.h"
@@ -468,7 +469,8 @@ FsModel::FsModel(QObject *parent) : QAbstractItemModel(parent)
         m_dirty.clear();
         for (const QString &p : dirty)
             if (Node *n = m_byPath.value(p)) {
-                if (n->loaded && !n->loading) load(n);
+                if (n->loading) n->again = true;
+                else if (n->loaded) load(n);
             }
     });
     connect(&Thumbs::get(), &Thumbs::ready, this, &FsModel::thumbReady);
@@ -529,7 +531,7 @@ void FsModel::unindexNode(Node *n)
     for (auto &k : n->kids) unindexNode(k.get());
     const QString p = pathOf(n);
     if (m_byPath.value(p) == n) m_byPath.remove(p);
-    if (n->loaded && m_watched.remove(p)) m_watcher.removePath(p);
+    if (m_watched.remove(p)) m_watcher.removePath(p);
 }
 
 void FsModel::watch(Node *n)
@@ -570,6 +572,7 @@ void FsModel::refresh()
 void FsModel::load(Node *n)
 {
     n->loading = true;
+    watch(n);   // before listing: a change meanwhile is not lost
     if (n == m_root.get()) {
         m_loading = true;
         emit loadingChanged(true);
@@ -620,9 +623,12 @@ void FsModel::deliver(const QString &path, quint64 gen, std::vector<FileEntry> e
             }
             endInsertRows();
         }
-        watch(n);
     } else {
         merge(n, entries);
+    }
+    if (std::exchange(n->again, false)) {   // changed while it was being listed
+        m_dirty.insert(path);
+        m_dirtyTimer.start();
     }
     if (n == m_root.get()) {
         m_loading = false;
@@ -1188,12 +1194,9 @@ bool FsModel::setData(const QModelIndex &idx, const QVariant &value, int role)
         return false;
     }
     const QString newPath = QFileInfo(oldPath).path() + '/' + newName;
-    if (QFileInfo::exists(newPath)) {
-        emit errorOccurred(i18n("Ya existe «%1».").arg(newName));
-        return false;
-    }
-    if (::rename(QFile::encodeName(oldPath).constData(), QFile::encodeName(newPath).constData()) != 0) {
-        emit errorOccurred(i18n("No se pudo renombrar: %1").arg(QString::fromLocal8Bit(strerror(errno))));
+    if (!FileOps::renameNoReplace(oldPath, newPath)) {   // also a broken link: it is there
+        emit errorOccurred(errno == EEXIST ? i18n("Ya existe «%1».").arg(newName)
+                                           : i18n("No se pudo renombrar: %1").arg(QString::fromLocal8Bit(strerror(errno))));
         return false;
     }
     Undo::get().record(Undo::Rename, {{oldPath, newPath}});
@@ -1274,6 +1277,7 @@ SortProxy::SortProxy(QObject *parent) : QSortFilterProxyModel(parent)
 void SortProxy::setQuickFilter(const QString &f)
 {
     m_filter = f;
+    m_filterFolded = foldName(f);
     invalidateFilter();
 }
 
@@ -1315,7 +1319,7 @@ bool SortProxy::filterAcceptsRow(int row, const QModelIndex &parent) const
     const FileEntry *e = m->entry(m->index(row, 0, parent));
     if (!e) return false;
     if (!Settings::get().showHidden && e->hidden) return false;
-    if (!m_filter.isEmpty() && !parent.isValid() && !e->name.contains(m_filter, Qt::CaseInsensitive)) return false;
+    if (!m_filter.isEmpty() && !parent.isValid() && !foldName(e->name).contains(m_filterFolded)) return false;   // "musica" finds "Música"
     if (parent.isValid()) return e->isDir || chooserAccepts(*e);   // the limits are for the listed folder, not inside expanded ones
     if (!chooserAccepts(*e)) return false;
     if (m_date) {

@@ -114,8 +114,10 @@ Preview::Preview(const QString &path, std::function<QString(int)> step, QWidget 
     m_title->setStyleSheet("font-weight: bold; font-size: 15px;");
     m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);   // long names must not widen the window
     m_title->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_title->setTextFormat(Qt::PlainText);   // names and tags are never markup
     m_sub = new QLabel;
     m_sub->setProperty("role", "dim");
+    m_sub->setTextFormat(Qt::PlainText);
     m_sub->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     v->addWidget(m_title);
     v->addWidget(m_sub);
@@ -132,6 +134,7 @@ Preview::Preview(const QString &path, std::function<QString(int)> step, QWidget 
     m_facts->setAlignment(Qt::AlignCenter);
     m_facts->setProperty("role", "dim");
     m_facts->setWordWrap(true);
+    m_facts->setTextFormat(Qt::PlainText);
     pv->addWidget(m_picture, 1);
     m_text = new QPlainTextEdit;
     m_text->setReadOnly(true);
@@ -549,7 +552,7 @@ void Preview::openArchiveMember(QTreeWidgetItem *item)
 void Preview::showFacts(const QList<QPair<QString, QString>> &facts)
 {
     QStringList parts;
-    for (const auto &kv : facts) parts << QString("%1: <b>%2</b>").arg(kv.first.toHtmlEscaped(), kv.second.toHtmlEscaped());
+    for (const auto &kv : facts) parts << QString("%1: %2").arg(kv.first, kv.second);
     m_facts->setText(parts.join(QString::fromUtf8("  ·  ")));
 }
 

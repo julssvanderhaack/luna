@@ -2,6 +2,7 @@
 #include "i18n.h"
 #include "fileops.h"
 #include "places.h"
+#include "renamedialog.h"
 #include "tags.h"
 #include <QDir>
 #include <QFile>
@@ -158,14 +159,25 @@ void Undo::run(const Op &op, bool backwards)
         job(FileOps::get().restore(befores(op.pairs)), [](const Pairs &p) { return Op{Restore, p}; });
         return;
     case Rename:
-        for (const auto &x : op.pairs) {
+        if (op.pairs.size() == 1) {
+            const auto &x = op.pairs[0];
             const QString &from = backwards ? x.second : x.first, &to = backwards ? x.first : x.second;
-            if (QFileInfo::exists(to) || QFileInfo(to).isSymLink()) {
-                errors << i18n("Ya existe «%1».").arg(QFileInfo(to).fileName());
-                continue;
+            if (!FileOps::renameNoReplace(from, to)) {
+                const QString why = errno == EEXIST ? i18n("Ya existe «%1».").arg(QFileInfo(to).fileName())
+                                                    : i18n("No se pudo renombrar «%1»: %2").arg(QFileInfo(from).fileName(), errText());
+                (backwards ? m_undo : m_redo).append(op);   // nothing changed: it can be tried again
+                m_busy = false;
+                emit message((backwards ? i18n("No se pudo deshacer: ") : i18n("No se pudo rehacer: ")) + why);
+                emit changed();
+                return;
             }
-            if (::rename(enc(from).constData(), enc(to).constData()) != 0)
-                errors << i18n("No se pudo renombrar «%1»: %2").arg(QFileInfo(from).fileName(), errText());
+        } else {   // through temporary names: the batch may have swapped some
+            QStringList names, failed;
+            for (const QString &to : backwards ? befores(op.pairs) : afters(op.pairs)) names << QFileInfo(to).fileName();
+            const Pairs done = BatchRename::run(backwards ? afters(op.pairs) : befores(op.pairs), names, &failed);
+            for (const QString &n : failed) errors << i18n("No se pudo renombrar «%1».").arg(n);
+            finish(Op{Rename, backwards ? swapped(done) : done}, backwards, errors);
+            return;
         }
         break;
     case Create:

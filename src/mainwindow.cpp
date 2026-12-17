@@ -891,6 +891,23 @@ void MainWindow::expireTrash()
 
 void MainWindow::trackJob(Job *job)
 {
+    // With several windows only one shows the job: the one that started it,
+    // or the first one when it came from elsewhere (a dialog, undo).
+    MainWindow *owner = nullptr;
+    for (QWidget *w = job->window(); w && !owner; w = w->parentWidget()) owner = qobject_cast<MainWindow *>(w);   // also from its dialogs
+    if (!owner)
+        for (QWidget *w : QApplication::topLevelWidgets())
+            if (auto *mw = qobject_cast<MainWindow *>(w); mw && !mw->isHidden()) {
+                owner = mw;
+                break;
+            }
+    if (owner && owner != this) {
+        connect(job, &Job::finished, this, [this] {
+            m_sidebar->reload();
+            for (Pane *p : findChildren<Pane *>()) p->refresh();
+        });
+        return;
+    }
     auto *row = new QWidget;
     auto *h = new QHBoxLayout(row);
     h->setContentsMargins(0, 0, 0, 0);
@@ -927,6 +944,7 @@ void MainWindow::trackJob(Job *job)
     connect(job, &Job::conflict, this, [this](const QString &src, const QString &dst, int *answer, bool *all) {
         QFileInfo s(src), d(dst);
         QMessageBox box(this);
+        box.setTextFormat(Qt::PlainText);   // names are never markup
         box.setWindowTitle(i18n("Ya existe «%1»").arg(d.fileName()));
         box.setText(i18n("En el destino ya hay un elemento llamado «%1».").arg(d.fileName()));
         QLocale es = I18n::locale();
@@ -951,6 +969,7 @@ void MainWindow::trackJob(Job *job)
             auto *box = new QMessageBox(QMessageBox::Warning, i18n("Hubo problemas"),
                                         errors.mid(0, 12).join('\n') + (errors.size() > 12 ? i18n("\n… y %1 más").arg(errors.size() - 12) : QString()),
                                         QMessageBox::Ok, this);
+            box->setTextFormat(Qt::PlainText);
             box->setAttribute(Qt::WA_DeleteOnClose);
             box->show();
         }

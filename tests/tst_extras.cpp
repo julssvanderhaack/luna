@@ -28,6 +28,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <unistd.h>
 #include <utime.h>
 
 namespace {
@@ -273,6 +274,32 @@ private slots:
         QCOMPARE(t.paths(3), QStringList({d + "/c"}));
         t.set({d + "/a", d + "/c"}, -1);
         QVERIFY(t.used().isEmpty());
+    }
+
+    // FALLO-10: swapping two labelled names keeps both labels
+    void tagsSwap()
+    {
+        const QString d = dir("tagswap");
+        Tags &t = Tags::get();
+        t.set({d + "/a"}, 1);
+        t.set({d + "/b"}, 4);
+        t.remap({{d + "/a", d + "/b"}, {d + "/b", d + "/a"}});
+        QCOMPARE(t.of(d + "/a"), 4);
+        QCOMPARE(t.of(d + "/b"), 1);
+        t.set({d + "/a", d + "/b"}, -1);
+    }
+
+    // FALLO-05: hard links are one file, not copies to free
+    void duplicatesSkipHardLinks()
+    {
+        const QString d = dir("dupeslinks");
+        write(d + "/uno", "mismo contenido");
+        QCOMPARE(::link(QFile::encodeName(d + "/uno").constData(), QFile::encodeName(d + "/enlace").constData()), 0);
+        std::atomic<bool> cancel{false};
+        QVERIFY(Dupes::find(d, false, 1, cancel).isEmpty());
+        write(d + "/copia", "mismo contenido");
+        QCOMPARE(Dupes::find(d, false, 1, cancel).size(), 1);
+        QCOMPARE(Dupes::find(d, false, 1, cancel).first().paths.size(), 2);
     }
 
     // ---- grouping the icon view

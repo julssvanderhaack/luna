@@ -122,20 +122,24 @@ void Tags::set(const QStringList &paths, int c)
 
 void Tags::remap(const QList<QPair<QString, QString>> &moves)
 {
+    // into a new table: in a swap (a→b, b→a) one's new name is the other's old one
     bool any = false;
-    for (QString &p : m_order)
+    QHash<QString, int> tag;
+    for (QString &p : m_order) {
+        const int c = m_tag.value(p);
         for (const auto &m : moves) {
             QString to;
             if (p == m.first) to = m.second;
             else if (p.startsWith(m.first + '/')) to = m.second + p.mid(m.first.size());   // inside a moved folder
             else continue;
-            const int c = m_tag.take(p);
             p = to;
-            m_tag.insert(p, c);
             any = true;
             break;
         }
+        tag.insert(p, c);
+    }
     if (!any) return;
+    m_tag = tag;
     m_order.removeDuplicates();
     save();
     emit changed();

@@ -94,7 +94,6 @@ void Settings::load()
     uiFont = q.value("look/uiFont", uiFont).toInt();
     moduleGap = std::clamp(q.value("look/moduleGap", moduleGap).toInt(), 0, 1);
     iconTheme = q.value("look/iconTheme", iconTheme).toString();
-    useOmarchyColors = q.value("look/omarchyColors", useOmarchyColors).toBool();
     sidebarRight = q.value("sidebar/right", sidebarRight).toBool();
     sidebarVisible = q.value("sidebar/visible", sidebarVisible).toBool();
     sidebarAutoHide = q.value("sidebar/autoHide", sidebarAutoHide).toBool();
@@ -171,7 +170,7 @@ void Settings::save() const
     q.setValue("look/uiFont", uiFont);
     q.setValue("look/moduleGap", moduleGap);
     q.setValue("look/iconTheme", iconTheme);
-    q.setValue("look/omarchyColors", useOmarchyColors);
+    q.remove("look/omarchyColors");   // never did anything
     q.setValue("sidebar/right", sidebarRight);
     q.setValue("sidebar/visible", sidebarVisible);
     q.setValue("sidebar/autoHide", sidebarAutoHide);

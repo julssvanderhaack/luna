@@ -118,7 +118,7 @@ private:
         QString fullPath;   // set for the root and for search results
         Node *parent = nullptr;
         std::vector<std::unique_ptr<Node>> kids;
-        bool loaded = false, loading = false;
+        bool loaded = false, loading = false, again = false;   // again: changed while loading
         mutable int rowHint = 0;                          // position in parent->kids
         mutable std::optional<QCollatorSortKey> key;      // built on first sort
         mutable QString dateText;                         // formatted mtime
@@ -192,7 +192,7 @@ protected:
     bool lessThan(const QModelIndex &a, const QModelIndex &b) const override;
 
 private:
-    QString m_filter;
+    QString m_filter, m_filterFolded;
     int m_date = 0, m_size = 0;
     QHash<QString, char> m_git;
     int m_groupMode = 0;

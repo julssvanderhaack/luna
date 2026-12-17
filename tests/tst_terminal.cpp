@@ -31,6 +31,15 @@ private slots:
         QCOMPARE(QString::fromUtf8(sh.readAllStandardOutput()), path);
     }
 
+    // FALLO-22: a paste never carries what drives the terminal
+    void pasteHasNoControls()
+    {
+        const QString s = Terminal::cleanPaste(QString::fromUtf8("ls\x1b[201~; rm x\r\nsegunda\tlínea\x07"));
+        QVERIFY(!s.contains(QChar(0x1b)));
+        QVERIFY(!s.contains(QChar(0x07)));
+        QCOMPARE(s, QString::fromUtf8("ls[201~; rm x\rsegunda\tlínea"));
+    }
+
     void plainStaysReadable() { QCOMPARE(Terminal::shellQuote("/home/ana/docs"), QString("/home/ana/docs")); }
 };
 

@@ -1,5 +1,6 @@
 #include "renamedialog.h"
 #include "fsmodel.h"
+#include "fileops.h"
 #include "i18n.h"
 #include "theme.h"
 #include <QCheckBox>
@@ -107,7 +108,7 @@ QString BatchRename::problem(const QString &dir, const QString &newName, const Q
     if (allNew.count(newName) > 1) return i18n("Dos elementos acabarían con el mismo nombre.");
     // Taken by something outside the batch. (An item of the batch that keeps
     // the name shows up above, as the same new name twice.)
-    if (QFileInfo::exists(dir + '/' + newName) && !oldNames.contains(newName)) return i18n("Ya existe «%1».").arg(newName);
+    if (const QFileInfo fi(dir + '/' + newName); (fi.exists() || fi.isSymLink()) && !oldNames.contains(newName)) return i18n("Ya existe «%1».").arg(newName);
     return {};
 }
 
@@ -125,17 +126,17 @@ QList<QPair<QString, QString>> BatchRename::run(const QStringList &paths, const 
     }
     // 1) out of the way, 2) into place: a swap never meets a taken name
     for (Step &s : steps)
-        if (!QFile::rename(s.from, s.tmp)) {
+        if (!FileOps::renameNoReplace(s.from, s.tmp)) {
             if (errors) *errors << QFileInfo(s.from).fileName();
             s.tmp.clear();
         }
     QList<QPair<QString, QString>> done;
     for (const Step &s : steps) {
         if (s.tmp.isEmpty()) continue;
-        if (!QFileInfo::exists(s.to) && QFile::rename(s.tmp, s.to)) {
+        if (FileOps::renameNoReplace(s.tmp, s.to)) {
             done.append({s.from, s.to});
         } else {
-            QFile::rename(s.tmp, s.from);   // back where it was
+            FileOps::renameNoReplace(s.tmp, s.from);   // back where it was
             if (errors) *errors << QFileInfo(s.from).fileName();
         }
     }

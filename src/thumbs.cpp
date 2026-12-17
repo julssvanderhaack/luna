@@ -455,7 +455,7 @@ QPixmap Thumbs::thumbnail(const QString &path, qint64 mtime, const QString &mime
             }
         }
         const QString failed = cacheDir("fail/luna-1.0") + '/' + hash + ".png";
-        if (QFile::exists(failed)) {
+        if (pngMTime(failed) == mtime) {   // failed for this very version of the file
             post(QImage(), true);
             return;
         }

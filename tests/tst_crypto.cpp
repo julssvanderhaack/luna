@@ -80,6 +80,44 @@ private slots:
         QCOMPARE(p.readAll(), QByteArray("lo que nadie debe leer"));
     }
 
+    // FALLO-06: signed with a key you don't have — gpg ends with 2, yet the
+    // file came out whole and must be kept
+    void signedByUnknownKey()
+    {
+        auto gpg = [](const QStringList &args) {
+            QProcess p;
+            p.start("gpg", QStringList{"--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", ""} + args);
+            p.waitForFinished(60000);
+            return p.exitCode() == 0 ? QString::fromUtf8(p.readAllStandardOutput()) : QString("ERROR ") + p.readAllStandardError();
+        };
+        QVERIFY(!gpg({"--quick-gen-key", "Firma <firma@ejemplo.invalid>", "ed25519", "sign", "never"}).startsWith("ERROR"));
+        QString fpr;
+        for (const QString &l : gpg({"--with-colons", "--list-secret-keys", "firma@ejemplo.invalid"}).split('\n'))
+            if (l.startsWith("fpr:")) {
+                fpr = l.section(':', 9, 9);
+                break;
+            }
+        QVERIFY(!fpr.isEmpty());
+        const QString in = m_tmp.path() + "/firmado.txt";
+        QFile f(in);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("firmado");
+        f.close();
+        QProcess enc;
+        enc.start("gpg", {"--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", "clave", "--symmetric", "--sign", "--local-user", fpr,
+                          "--output", in + ".gpg", in});
+        QVERIFY(enc.waitForFinished(60000) && enc.exitCode() == 0);
+        QVERIFY(!gpg({"--delete-secret-and-public-key", fpr}).startsWith("ERROR"));
+
+        const QString out = m_tmp.path() + "/firmado-fuera";
+        QVERIFY(QDir().mkpath(out));
+        const Outcome o = wait([&](QObject *ctx, Crypto::Done done) { Crypto::decrypt(in + ".gpg", out, "clave", ctx, done); });
+        QVERIFY2(o.ok, qPrintable(o.message));
+        QFile p(out + "/firmado.txt");
+        QVERIFY(p.open(QIODevice::ReadOnly));
+        QCOMPARE(p.readAll(), QByteArray("firmado"));
+    }
+
     void folderRoundTrip()
     {
         const QString dir = m_tmp.path() + "/carpeta";

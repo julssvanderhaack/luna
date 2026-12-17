@@ -178,6 +178,18 @@ QString Terminal::shellQuote(const QString &s)
     return '\'' + q + '\'';
 }
 
+// What a paste may carry: text, tabs and line ends. Nothing that drives the
+// terminal, above all no ESC that could close the bracketed paste.
+QString Terminal::cleanPaste(QString s)
+{
+    s.replace("\r\n", "\r").replace('\n', '\r');
+    s.removeIf([](QChar c) {
+        const char16_t u = c.unicode();
+        return (u < 0x20 && u != '\t' && u != '\r') || u == 0x7f || (u >= 0x80 && u < 0xa0);
+    });
+    return s;
+}
+
 void Terminal::insertText(const QString &text, bool onlyAtPrompt)
 {
     if (m_fd < 0 || text.isEmpty()) return;
@@ -185,9 +197,13 @@ void Terminal::insertText(const QString &text, bool onlyAtPrompt)
     scrollTo(0);
     // Typed like keys (readline would paint a paste red); a name with a
     // newline goes as a bracketed paste so it can never run on its own.
-    const bool control = std::any_of(text.cbegin(), text.cend(), [](QChar c) { return c.unicode() < 0x20; });
+    // No ESC ever reaches the shell: a name holding "ESC[201~" would end the
+    // bracketed paste and run what follows.
+    QString clean = text;
+    clean.removeIf([](QChar c) { return c.unicode() == 0x1b || c.unicode() == 0x9b; });
+    const bool control = std::any_of(clean.cbegin(), clean.cend(), [](QChar c) { return c.unicode() < 0x20; });
     if (control) vterm_keyboard_start_paste(m_vt);
-    for (char32_t c : text.toUcs4()) vterm_keyboard_unichar(m_vt, c, VTERM_MOD_NONE);
+    for (char32_t c : clean.toUcs4()) vterm_keyboard_unichar(m_vt, c, VTERM_MOD_NONE);
     if (control) vterm_keyboard_end_paste(m_vt);
 }
 
@@ -497,8 +513,7 @@ void Terminal::keyPressEvent(QKeyEvent *e)
         return;
     }
     if (ctrlShift && e->key() == Qt::Key_V) {
-        QString s = QApplication::clipboard()->text();
-        s.replace("\r\n", "\r").replace('\n', '\r');
+        const QString s = cleanPaste(QApplication::clipboard()->text());
         vterm_keyboard_start_paste(m_vt);
         for (char32_t c : s.toUcs4()) vterm_keyboard_unichar(m_vt, c, VTERM_MOD_NONE);
         vterm_keyboard_end_paste(m_vt);
@@ -560,8 +575,7 @@ void Terminal::mousePressEvent(QMouseEvent *e)
 {
     setFocus();
     if (e->button() == Qt::MiddleButton) {   // paste the primary selection, as terminals do
-        QString s = QApplication::clipboard()->text(QClipboard::Selection);
-        s.replace('\n', '\r');
+        const QString s = cleanPaste(QApplication::clipboard()->text(QClipboard::Selection));
         vterm_keyboard_start_paste(m_vt);
         for (char32_t c : s.toUcs4()) vterm_keyboard_unichar(m_vt, c, VTERM_MOD_NONE);
         vterm_keyboard_end_paste(m_vt);

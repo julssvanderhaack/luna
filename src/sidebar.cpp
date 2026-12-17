@@ -21,12 +21,15 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
+#include <QMessageBox>
+#include <QRegularExpression>
 #include <QMimeData>
 #include <QPainter>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QStyledItemDelegate>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QTimer>
 #include <QTreeWidgetItemIterator>
@@ -121,16 +124,20 @@ Sidebar::Sidebar(QWidget *parent) : QTreeWidget(parent)
             return;
         }
         if (!dev.isEmpty() && path.isEmpty()) {
-            // Mount, then open.
+            // Mount, then open: udisksctl says where ("Mounted /dev/sdb1 at /run/media/…")
             auto *p = new QProcess(this);
-            connect(p, &QProcess::finished, this, [this, p, dev] {
+            connect(p, &QProcess::finished, this, [this, p, dev](int code) {
                 p->deleteLater();
-                QProcess q;
-                q.start("findmnt", {"-n", "-o", "TARGET", "--source", dev});
-                q.waitForFinished(2000);
-                const QString mp = QString::fromUtf8(q.readAllStandardOutput()).trimmed().section('\n', 0, 0);
+                const QString out = QString::fromUtf8(p->readAllStandardOutput()).trimmed();
                 reload();
-                if (!mp.isEmpty()) emit open(mp);
+                if (code != 0) {
+                    failed(i18n("No se pudo montar %1").arg(dev), p);
+                    return;
+                }
+                const int at = out.indexOf(" at ");
+                QString mp = at < 0 ? QString() : out.mid(at + 4).trimmed();
+                if (mp.endsWith('.') && !QFileInfo(mp).isDir()) mp.chop(1);
+                if (QFileInfo(mp).isDir()) emit open(mp);
             });
             p->start("udisksctl", {"mount", "-b", dev, "--no-user-interaction"});
             return;
@@ -179,17 +186,26 @@ QList<Sidebar::Bookmark> Sidebar::readBookmarks() const
     return out;
 }
 
+// Shared with Nautilus: written whole beside it and swapped in, so a crash
+// never leaves it cut short, and lines Luna does not use are kept.
 void Sidebar::writeBookmarks(const QList<Bookmark> &b) const
 {
+    QStringList others;
+    if (QFile in(bookmarksFile()); in.open(QIODevice::ReadOnly))
+        for (const QString &line : QString::fromUtf8(in.readAll()).split('\n'))
+            if (!line.trimmed().isEmpty() && !line.trimmed().contains("://")) others << line;
     QDir().mkpath(QFileInfo(bookmarksFile()).path());
-    QFile f(bookmarksFile());
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
-    QTextStream out(&f);
+    QSaveFile f(bookmarksFile());
+    if (!f.open(QIODevice::WriteOnly)) return;
+    QByteArray out;
     for (const Bookmark &x : b) {
-        out << (x.path.contains("://") ? x.path.toUtf8() : QUrl::fromLocalFile(x.path).toEncoded());
-        if (!x.label.isEmpty()) out << ' ' << x.label;
-        out << '\n';
+        out += x.path.contains("://") ? x.path.toUtf8() : QUrl::fromLocalFile(x.path).toEncoded();
+        if (!x.label.isEmpty()) out += ' ' + x.label.toUtf8();
+        out += '\n';
     }
+    for (const QString &line : others) out += line.toUtf8() + '\n';
+    f.write(out);
+    f.commit();
 }
 
 void Sidebar::addBookmark(const QString &path, const QString &label)
@@ -363,7 +379,8 @@ void Sidebar::loadDevices()
         mountedDevs.insert(dev);
         QString name = si.displayName();
         if (name.isEmpty() || name == mp) name = QFileInfo(mp).fileName();
-        addDev(name, mp, dev, true, usageOf(si), freeText(si) + "\n" + dev);
+        // /mnt is mostly fstab's internal disks: an eject button only if it is a plug-in one
+        addDev(name, mp, dev, !mp.startsWith("/mnt/") || hotplug(dev), usageOf(si), freeText(si) + "\n" + dev);
     }
     // Plugged-in but unmounted partitions. lsblk runs in the background so
     // building the sidebar (startup, every mount) never waits for it.
@@ -393,6 +410,43 @@ void Sidebar::loadDevices()
     p->start("lsblk", {"-J", "-b", "-o", "PATH,LABEL,SIZE,MOUNTPOINT,FSTYPE,HOTPLUG,RM,TYPE"});
 }
 
+// A disk you plug in (USB, SD card), by sysfs: its own "removable" flag or
+// the bus it hangs from. Internal disks are never powered off.
+bool Sidebar::hotplug(const QString &dev)
+{
+    const QString name = QFileInfo(QFileInfo(dev).canonicalFilePath()).fileName();
+    if (name.isEmpty()) return false;
+    QString sys = QFileInfo("/sys/class/block/" + name).canonicalFilePath();
+    if (sys.isEmpty()) return false;
+    if (QFile::exists(sys + "/partition")) sys = QFileInfo(sys).absolutePath();   // the disk the partition is on
+    QFile f(sys + "/removable");
+    if (f.open(QIODevice::ReadOnly) && f.readAll().trimmed() == "1") return true;
+    return sys.contains("/usb") || sys.contains("/mmc") || sys.contains("/firewire");
+}
+
+void Sidebar::failed(const QString &what, QProcess *p)
+{
+    QString why = QString::fromUtf8(p->readAllStandardError()).trimmed();
+    why.remove(QRegularExpression("^Error [^:]*: ")).remove(QRegularExpression("^GDBus\\.Error:[^ ]* "));
+    QMessageBox::warning(this, i18n("Dispositivos"), why.isEmpty() ? what : what + ":\n" + why);
+}
+
+void Sidebar::eject(const QString &dev, bool backHome)
+{
+    auto *p = new QProcess(this);
+    connect(p, &QProcess::finished, this, [this, p, dev, backHome](int code) {
+        p->deleteLater();
+        reload();
+        if (code != 0) {   // busy, mostly: say so instead of nothing
+            failed(i18n("No se pudo expulsar %1").arg(dev), p);
+            return;
+        }
+        if (hotplug(dev)) QProcess::startDetached("udisksctl", {"power-off", "-b", dev, "--no-user-interaction"});
+        if (backHome) emit open(QDir::homePath());
+    });
+    p->start("udisksctl", {"unmount", "-b", dev, "--no-user-interaction"});
+}
+
 void Sidebar::setCurrentPath(const QString &path)
 {
     m_current = path;
@@ -411,23 +465,14 @@ void Sidebar::setCurrentPath(const QString &path)
 void Sidebar::mouseReleaseEvent(QMouseEvent *e)
 {
     QTreeWidgetItem *it = itemAt(e->pos());
-    if (it && it->data(0, MountedRole).toBool() && e->pos().x() > viewport()->width() - 34 && !it->data(0, UriRole).toString().isEmpty()) {
+    const bool left = e->button() == Qt::LeftButton;   // the eject buttons answer only the main button
+    if (left && it && it->data(0, MountedRole).toBool() && e->pos().x() > viewport()->width() - 34 && !it->data(0, UriRole).toString().isEmpty()) {
         Remote::get().unmount(it->data(0, UriRole).toString(), this);
         emit open(QDir::homePath());
         return;
     }
-    if (it && it->data(0, MountedRole).toBool() && e->pos().x() > viewport()->width() - 34) {
-        const QString dev = it->data(0, DeviceRole).toString();
-        auto *p = new QProcess(this);
-        connect(p, &QProcess::finished, this, [this, p, dev](int code) {
-            p->deleteLater();
-            if (code == 0) {
-                QProcess::startDetached("udisksctl", {"power-off", "-b", dev, "--no-user-interaction"});
-                emit open(QDir::homePath());
-            }
-            reload();
-        });
-        p->start("udisksctl", {"unmount", "-b", dev, "--no-user-interaction"});
+    if (left && it && it->data(0, MountedRole).toBool() && e->pos().x() > viewport()->width() - 34) {
+        eject(it->data(0, DeviceRole).toString(), true);
         return;
     }
     if (e->button() == Qt::MiddleButton && it && !it->data(0, PathRole).toString().isEmpty()) {
@@ -476,15 +521,11 @@ void Sidebar::contextMenuEvent(QContextMenuEvent *e)
         } else if (it->data(0, MountedRole).toBool()) {
             const QString dev = it->data(0, DeviceRole).toString();
             m.addSeparator();
-            m.addAction(Icons::get().ui("eject"), i18n("Expulsar"), this, [this, dev] {
-                if (QProcess::execute("udisksctl", {"unmount", "-b", dev, "--no-user-interaction"}) == 0)
-                    QProcess::startDetached("udisksctl", {"power-off", "-b", dev, "--no-user-interaction"});
-                reload();
-            });
+            m.addAction(Icons::get().ui("eject"), i18n("Expulsar"), this, [this, dev] { eject(dev, false); });
         }
         if (path == FileOps::trashFiles()) {
             m.addSeparator();
-            m.addAction(Icons::get().ui("trash"), i18n("Vaciar papelera"), this, [] { FileOps::get().emptyTrash(); });
+            m.addAction(Icons::get().ui("trash"), i18n("Vaciar papelera"), this, [this] { FileOps::askEmptyTrash(this); });
         }
     }
     m.addSeparator();

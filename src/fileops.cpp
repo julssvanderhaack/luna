@@ -9,19 +9,28 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QHash>
+#include <QMessageBox>
 #include <QMimeData>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QUrl>
 #include <cerrno>
 #include <cstring>
+#include <cstdio>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 static QString errText() { return QString::fromLocal8Bit(strerror(errno)); }
 static QByteArray enc(const QString &p) { return QFile::encodeName(p); }
+
+// A hidden name nobody uses, beside `path` (same disk, so renames are instant).
+static QString besides(const QString &path, const char *what)
+{
+    return QFileInfo(path).absolutePath() + "/.luna-" + what + '-' + QString::number(QRandomGenerator::global()->generate64(), 16);
+}
 
 Job::Job(Kind k, QStringList srcs, QString dest) : m_kind(k), m_srcs(std::move(srcs)), m_dest(std::move(dest)) {}
 
@@ -100,54 +109,27 @@ void Job::run()
         switch (m_kind) {
         case CopyTo:
         case MoveTo: {
-            const bool move = m_kind == MoveTo;
-            QString dst = m_targets.value(i);
+            const QString dst = m_targets.value(i);
             if (dst.isEmpty() || dst == src) break;
-            if ((dst + '/').startsWith(src + '/')) {
+            if (FileOps::inside(dst, src)) {
                 m_errors << i18n("No se puede copiar «%1» dentro de sí misma.").arg(name);
                 break;
             }
             QDir().mkpath(QFileInfo(dst).absolutePath());
-            bool skip = false;
-            dst = resolve(src, dst, skip);
-            if (skip) break;
-            if (move && ::rename(enc(src).constData(), enc(dst).constData()) == 0) {
-                done(src, dst);
-                ++m_doneFiles;
-                emit progress(m_doneBytes, m_totalBytes, m_doneFiles, m_totalFiles, name);
-                break;
-            }
-            if (move && errno != EXDEV && errno != ENOTEMPTY && errno != EEXIST) {
-                m_errors << i18n("No se pudo mover «%1»: %2").arg(name, errText());
-                break;
-            }
-            if (copyTree(src, dst, move)) done(src, dst);
+            transfer(src, dst, m_kind == MoveTo);
             break;
         }
         case Copy:
         case Move: {
             QString dst = m_dest + '/' + name;
-            const bool samePlace = QFileInfo(src).absolutePath() == QDir(m_dest).absolutePath();
+            const bool samePlace = FileOps::sameItem(src, dst);
             if (samePlace && m_kind == Move) break;
             if (samePlace) dst = m_dest + '/' + FileOps::uniqueName(m_dest, name);
-            if ((m_dest + '/').startsWith(src + '/')) {
+            if (FileOps::inside(m_dest, src)) {
                 m_errors << i18n("No se puede copiar «%1» dentro de sí misma.").arg(name);
                 break;
             }
-            bool skip = false;
-            dst = resolve(src, dst, skip);
-            if (skip) break;
-            if (m_kind == Move && ::rename(enc(src).constData(), enc(dst).constData()) == 0) {
-                done(src, dst);
-                ++m_doneFiles;
-                emit progress(m_doneBytes, m_totalBytes, m_doneFiles, m_totalFiles, name);
-                break;
-            }
-            if (m_kind == Move && errno != EXDEV && errno != ENOTEMPTY && errno != EEXIST) {
-                m_errors << i18n("No se pudo mover «%1»: %2").arg(name, errText());
-                break;
-            }
-            if (copyTree(src, dst, m_kind == Move)) done(src, dst);
+            transfer(src, dst, m_kind == Move);
             break;
         }
         case Link: {
@@ -161,7 +143,7 @@ void Job::run()
         case Delete:
         case EmptyTrash:
             removeTree(src);
-            if (m_kind == EmptyTrash) QFile::remove(FileOps::trashInfo() + '/' + name + ".trashinfo");
+            if (m_kind == EmptyTrash) QFile::remove(FileOps::infoFile(src));
             break;
         case Restore: {
             QString orig = FileOps::originalPath(src);
@@ -172,11 +154,8 @@ void Job::run()
             QFileInfo of(orig);
             QDir().mkpath(of.absolutePath());
             if (of.exists() || of.isSymLink()) orig = of.absolutePath() + '/' + FileOps::uniqueName(of.absolutePath(), of.fileName());
-            if (::rename(enc(src).constData(), enc(orig).constData()) == 0) {
-                QFile::remove(FileOps::trashInfo() + '/' + name + ".trashinfo");
-                done(src, orig);
-            } else if (errno == EXDEV && copyTree(src, orig, true)) {
-                QFile::remove(FileOps::trashInfo() + '/' + name + ".trashinfo");
+            if (FileOps::renameNoReplace(src, orig) || (errno == EXDEV && place(src, orig, true, false, nullptr))) {
+                QFile::remove(FileOps::infoFile(src));
                 done(src, orig);
             } else {
                 m_errors << i18n("No se pudo restaurar «%1»: %2").arg(name, errText());
@@ -192,17 +171,109 @@ void Job::run()
     deleteLater();
 }
 
-QString Job::resolve(const QString &src, const QString &dst, bool &skip)
+void Job::transfer(const QString &src, QString dst, bool move)
 {
-    skip = false;
+    bool skip = false, replace = false;
+    dst = resolve(src, dst, skip, replace);
+    if (skip) return;
+    Pairs made;
+    if (place(src, dst, move, replace, &made) && made.isEmpty() && !QFileInfo(dst).isDir()) made.append({src, dst});
+    if (made.isEmpty()) return;
+    m_created << dst;
+    m_pairs << made;
+}
+
+bool Job::place(const QString &src, const QString &dst, bool move, bool replace, Pairs *made)
+{
+    const QString name = QFileInfo(src).fileName();
+    struct stat ss, ds;
+    if (lstat(enc(src).constData(), &ss) != 0) {
+        m_errors << i18n("«%1» ya no existe.").arg(src);
+        return false;
+    }
+    const bool taken = lstat(enc(dst).constData(), &ds) == 0;
+    auto moved = [&] {
+        if (made) made->append({src, dst});
+        ++m_doneFiles;
+        emit progress(m_doneBytes, m_totalBytes, m_doneFiles, m_totalFiles, name);
+        return true;
+    };
+    if (!replace) {
+        if (move && !taken) {
+            if (FileOps::renameNoReplace(src, dst)) return moved();
+            if (errno != EXDEV) {
+                m_errors << i18n("No se pudo mover «%1»: %2").arg(name, errText());
+                return false;
+            }
+        }
+        return copyTree(src, dst, move, made);
+    }
+
+    // Replacing: the new one is made whole under a hidden name first, so a
+    // failed or cancelled copy leaves the old one as it was.
+    if (taken && ss.st_dev == ds.st_dev && ss.st_ino == ds.st_ino) {   // another name of the same file: nothing to copy
+        if (move && ::unlink(enc(src).constData()) != 0) {
+            m_errors << i18n("No se pudo mover «%1»: %2").arg(name, errText());
+            return false;
+        }
+        return moved();
+    }
+    // Puts `from` at dst; what was there goes away only once it is in place.
+    auto swapIn = [&](const QString &from) {
+        if (!taken) return FileOps::renameNoReplace(from, dst);
+        if (!S_ISDIR(ss.st_mode) && !S_ISDIR(ds.st_mode)) return ::rename(enc(from).constData(), enc(dst).constData()) == 0;
+        const QString old = besides(dst, "antiguo");
+        if (::rename(enc(dst).constData(), enc(old).constData()) != 0) return false;
+        if (!FileOps::renameNoReplace(from, dst)) {
+            const int e = errno;
+            ::rename(enc(old).constData(), enc(dst).constData());
+            errno = e;
+            return false;
+        }
+        removeTree(old, true);
+        return true;
+    };
+    if (move) {
+        if (swapIn(src)) return moved();
+        if (errno != EXDEV) {
+            m_errors << i18n("No se pudo mover «%1»: %2").arg(name, errText());
+            return false;
+        }
+    }
+    const QString tmp = besides(dst, "copia");
+    if (!copyTree(src, tmp, false, nullptr)) {
+        removeTree(tmp, true);
+        return false;
+    }
+    if (!swapIn(tmp)) {
+        m_errors << i18n("No se pudo escribir «%1»: %2").arg(dst, errText());
+        removeTree(tmp, true);
+        return false;
+    }
+    if (made) made->append({src, dst});
+    return move ? removeTree(src, true) : true;
+}
+
+QString Job::resolve(const QString &src, const QString &dst, bool &skip, bool &replace)
+{
+    skip = replace = false;
     struct stat st;
     if (lstat(enc(dst).constData(), &st) != 0) return dst;
+    if (FileOps::sameItem(src, dst)) {   // the same item by another path: nothing to do
+        skip = true;
+        return dst;
+    }
     // Merging a folder into an existing folder needs no question.
     struct stat ss;
     if (lstat(enc(src).constData(), &ss) == 0 && S_ISDIR(ss.st_mode) && S_ISDIR(st.st_mode)) return dst;
     switch (answerFor(src, dst)) {
     case Replace:
-        removeTree(dst);
+        if (FileOps::inside(src, dst)) {   // it would take the source with it
+            m_errors << i18n("No se puede reemplazar «%1»: contiene lo que se está copiando.").arg(QFileInfo(dst).fileName());
+            skip = true;
+            return dst;
+        }
+        replace = true;
         return dst;
     case KeepBoth: {
         QFileInfo fi(dst);
@@ -227,8 +298,8 @@ bool Job::copyFile(const QString &src, const QString &dst)
     }
     struct stat st;
     fstat(in, &st);
-    // resolve() has already moved anything at dst out of the way, so the copy
-    // must create it: O_EXCL | O_NOFOLLOW never write through a link that
+    // Nothing is at dst (a replacement is written under another name), so the
+    // copy must create it: O_EXCL | O_NOFOLLOW never write through a link that
     // appeared meanwhile. Like cp, setuid/setgid are not copied.
     int out = ::open(enc(dst).constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, FileOps::copiedMode(st.st_mode, false));
     if (out < 0) {
@@ -259,6 +330,7 @@ bool Job::copyFile(const QString &src, const QString &dst)
                 while (w < n) {
                     ssize_t k = ::write(out, buf.data() + w, size_t(n - w));
                     if (k < 0) {
+                        if (errno == EINTR) continue;
                         n = -1;
                         break;
                     }
@@ -281,14 +353,17 @@ bool Job::copyFile(const QString &src, const QString &dst)
     struct timespec times[2] = {st.st_atim, st.st_mtim};
     futimens(out, times);
     ::close(in);
-    ::close(out);
+    if (::close(out) != 0 && ok) {   // network disks report a failed write here
+        m_errors << i18n("Error copiando «%1»: %2").arg(name, errText());
+        ok = false;
+    }
     if (!ok) QFile::remove(dst);
     ++m_doneFiles;
     emit progress(m_doneBytes, m_totalBytes, m_doneFiles, m_totalFiles, name);
     return ok;
 }
 
-bool Job::copyTree(const QString &src, const QString &dst, bool move)
+bool Job::copyTree(const QString &src, const QString &dst, bool move, Pairs *made)
 {
     struct stat st;
     if (lstat(enc(src).constData(), &st) != 0) {
@@ -305,31 +380,43 @@ bool Job::copyTree(const QString &src, const QString &dst, bool move)
         }
         ++m_doneFiles;
     } else if (S_ISDIR(st.st_mode)) {
-        if (::mkdir(enc(dst).constData(), FileOps::copiedMode(st.st_mode, true) | S_IRWXU) != 0 && errno != EEXIST) {
+        const bool created = ::mkdir(enc(dst).constData(), FileOps::copiedMode(st.st_mode, true) | S_IRWXU) == 0;
+        if (!created && errno != EEXIST) {
             m_errors << i18n("No se pudo crear «%1»: %2").arg(dst, errText());
             return false;
         }
+        Pairs inner;
         const QStringList kids = QDir(src).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
         for (const QString &k : kids) {
-            if (m_cancel) return false;
-            bool skip = false;
-            QString target = resolve(src + '/' + k, dst + '/' + k, skip);
+            if (m_cancel) {
+                ok = false;
+                break;
+            }
+            bool skip = false, replace = false;
+            const QString target = resolve(src + '/' + k, dst + '/' + k, skip, replace);
             if (skip) {
                 ok = false;
                 continue;
             }
-            ok &= copyTree(src + '/' + k, target, move);
+            ok &= place(src + '/' + k, target, move, replace, &inner);
         }
-        chmod(enc(dst).constData(), FileOps::copiedMode(st.st_mode, true));
-        struct timespec times[2] = {st.st_atim, st.st_mtim};
-        utimensat(AT_FDCWD, enc(dst).constData(), times, 0);
+        if (created) {   // a folder that was already there keeps its permissions and date
+            chmod(enc(dst).constData(), FileOps::copiedMode(st.st_mode, true));
+            struct timespec times[2] = {st.st_atim, st.st_mtim};
+            utimensat(AT_FDCWD, enc(dst).constData(), times, 0);
+        }
+        if (made) {
+            // A half-done move is undone piece by piece: the rest never left.
+            if (created && (ok || !move)) made->append({src, dst});
+            else *made << inner;
+        }
+        if (ok && move) ::rmdir(enc(src).constData());
+        return ok;
     } else {
         ok = copyFile(src, dst);
     }
-    if (ok && move) {
-        if (S_ISDIR(st.st_mode)) ::rmdir(enc(src).constData());
-        else ::unlink(enc(src).constData());
-    }
+    if (ok && made) made->append({src, dst});
+    if (ok && move) ::unlink(enc(src).constData());
     return ok;
 }
 
@@ -435,14 +522,14 @@ QString Job::resolveAdmin(const QString &src, const QString &dst, bool &skip)
     }
 }
 
-bool Job::removeTree(const QString &path)
+bool Job::removeTree(const QString &path, bool always)
 {
     struct stat st;
     if (lstat(enc(path).constData(), &st) != 0) return true;
     if (S_ISDIR(st.st_mode)) {
         for (const QString &k : QDir(path).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)) {
-            if (m_cancel) return false;
-            removeTree(path + '/' + k);
+            if (m_cancel && !always) return false;
+            removeTree(path + '/' + k, always);
         }
         if (::rmdir(enc(path).constData()) != 0) {
             m_errors << i18n("No se pudo eliminar «%1»: %2").arg(path, errText());
@@ -454,6 +541,7 @@ bool Job::removeTree(const QString &path)
         m_errors << i18n("No se pudo eliminar «%1»: %2").arg(path, errText());
         return false;
     }
+    if (always) return true;   // tidying up, not the job's own work: no progress
     m_doneBytes += S_ISREG(st.st_mode) ? st.st_size : 0;
     ++m_doneFiles;
     if (m_doneFiles % 50 == 0) emit progress(m_doneBytes, m_totalBytes, m_doneFiles, m_totalFiles, QFileInfo(path).fileName());
@@ -474,6 +562,7 @@ Job *FileOps::startJob(Job *j)
         {Job::Copy, Undo::Copy}, {Job::Move, Undo::Move}, {Job::Link, Undo::Link}, {Job::Restore, Undo::Restore}};
     if (m_recording && undoable.contains(j->kind()) && !j->touchesAdmin())
         connect(j, &Job::finished, &Undo::get(), [j, type = undoable.value(j->kind())] { Undo::get().record(type, j->pairs()); });
+    j->setWindow(QApplication::activeWindow());
     emit jobStarted(j);
     j->start();
     return j;
@@ -528,14 +617,36 @@ int FileOps::expireTrash(int days, const QDateTime &now)
 QString FileOps::trashFiles() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Trash/files"; }
 QString FileOps::trashInfo() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Trash/info"; }
 
+void FileOps::askEmptyTrash(QWidget *parent)
+{
+    if (QMessageBox::question(parent, i18n("Vaciar papelera"), i18n("¿Eliminar definitivamente todo lo que hay en la papelera?"),
+                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+        get().emptyTrash();
+}
+
+QString FileOps::infoFile(const QString &trashed)
+{
+    const QFileInfo fi(trashed);   // …/files/name → …/info/name.trashinfo
+    return QFileInfo(fi.absolutePath()).absolutePath() + "/info/" + fi.fileName() + ".trashinfo";
+}
+
 QString FileOps::originalPath(const QString &trashed)
 {
-    QFile f(trashInfo() + '/' + QFileInfo(trashed).fileName() + ".trashinfo");
+    QFile f(infoFile(trashed));
     if (!f.open(QIODevice::ReadOnly)) return {};
     QTextStream in(&f);
     while (!in.atEnd()) {
         QString line = in.readLine();
-        if (line.startsWith("Path=")) return QUrl::fromPercentEncoding(line.mid(5).toUtf8());
+        if (!line.startsWith("Path=")) continue;
+        const QString path = QUrl::fromPercentEncoding(line.mid(5).toUtf8());
+        if (path.startsWith('/')) return path;
+        // Another disk's trash (<disk>/.Trash-1000 or <disk>/.Trash/1000):
+        // the path is relative to the disk, and must stay in it.
+        if (path.isEmpty() || path.split('/').contains("..")) return {};
+        QString top = QFileInfo(QFileInfo(f.fileName()).absolutePath()).absolutePath();   // the trash folder
+        top = QFileInfo(top).absolutePath();
+        if (QFileInfo(top).fileName() == ".Trash") top = QFileInfo(top).absolutePath();
+        return QDir::cleanPath(top + '/' + path);
     }
     return {};
 }
@@ -624,4 +735,53 @@ bool FileOps::sameDevice(const QString &a, const QString &b)
     struct stat sa, sb;
     if (stat(enc(a).constData(), &sa) != 0 || stat(enc(b).constData(), &sb) != 0) return false;
     return sa.st_dev == sb.st_dev;
+}
+
+bool FileOps::sameItem(const QString &a, const QString &b)
+{
+    const QFileInfo fa(a), fb(b);
+    if (fa.fileName() != fb.fileName()) return false;
+    struct stat sa, sb;
+    return stat(enc(fa.absolutePath()).constData(), &sa) == 0 && stat(enc(fb.absolutePath()).constData(), &sb) == 0 && sa.st_dev == sb.st_dev &&
+           sa.st_ino == sb.st_ino;
+}
+
+bool FileOps::inside(const QString &path, const QString &folder)
+{
+    struct stat sf, sp;
+    if (lstat(enc(folder).constData(), &sf) != 0 || !S_ISDIR(sf.st_mode)) return false;
+    // up from the nearest folder that exists, by its real path
+    QString p = QDir::cleanPath(path), real;
+    while ((real = QFileInfo(p).canonicalFilePath()).isEmpty()) {
+        const QString up = QFileInfo(p).absolutePath();
+        if (up == p) return false;
+        p = up;
+    }
+    for (;;) {
+        if (lstat(enc(real).constData(), &sp) == 0 && sp.st_dev == sf.st_dev && sp.st_ino == sf.st_ino) return true;
+        const QString up = QFileInfo(real).absolutePath();
+        if (up == real) return false;
+        real = up;
+    }
+}
+
+bool FileOps::renameNoReplace(const QString &from, const QString &to)
+{
+    const QByteArray f = enc(from), t = enc(to);
+    if (::renameat2(AT_FDCWD, f.constData(), AT_FDCWD, t.constData(), RENAME_NOREPLACE) == 0) return true;
+    struct stat sf, st;
+    if (errno == EEXIST) {
+        // foto.JPG → foto.jpg on a disk that does not tell them apart
+        if (from.compare(to, Qt::CaseInsensitive) == 0 && lstat(f.constData(), &sf) == 0 && lstat(t.constData(), &st) == 0 &&
+            sf.st_dev == st.st_dev && sf.st_ino == st.st_ino && sf.st_nlink == 1)
+            return ::rename(f.constData(), t.constData()) == 0;
+        errno = EEXIST;
+        return false;
+    }
+    if (errno != EINVAL && errno != ENOSYS) return false;
+    if (lstat(t.constData(), &st) == 0) {   // this disk can't do it in one step
+        errno = EEXIST;
+        return false;
+    }
+    return ::rename(f.constData(), t.constData()) == 0;
 }

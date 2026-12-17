@@ -42,9 +42,11 @@ extern "C" {
 
 namespace {
 
-QLabel *value(const QString &t)
+QLabel *value(const QString &t, bool rich = false)
 {
+    // file names and tags are shown as they are, never read as markup
     auto *l = new QLabel(t);
+    l->setTextFormat(rich ? Qt::RichText : Qt::PlainText);
     l->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
     l->setWordWrap(true);
     l->setOpenExternalLinks(true);
@@ -504,7 +506,7 @@ QWidget *PropertiesDialog::generalTab()
             QFileInfo fi(m_paths[0]);
             if (n.isEmpty() || n == fi.fileName() || n.contains('/')) return;
             const QString np = fi.absolutePath() + '/' + n;
-            if (!QFileInfo::exists(np) && QFile::rename(m_paths[0], np)) {
+            if (FileOps::renameNoReplace(m_paths[0], np)) {
                 m_paths[0] = np;
                 setWindowTitle(i18n("Propiedades de «%1»").arg(n));
             } else {
@@ -514,7 +516,7 @@ QWidget *PropertiesDialog::generalTab()
         nameCol->addWidget(name);
         nameCol->addWidget(value(FsModel::mimeComment(e.mime) + "  ·  " + e.mime));
     } else {
-        nameCol->addWidget(value(i18n("<b>%1 elementos</b>").arg(m_paths.size())));
+        nameCol->addWidget(value(i18n("<b>%1 elementos</b>").arg(m_paths.size()), true));
     }
     top->addLayout(nameCol, 1);
     v->addLayout(top);
@@ -558,7 +560,7 @@ QWidget *PropertiesDialog::generalTab()
     });
     if (m_single) {
         QFileInfo fi(first);
-        auto *loc = value(QString("<a href=\"%1\">%2</a>").arg(QUrl::fromLocalFile(fi.absolutePath()).toString(), fi.absolutePath().toHtmlEscaped()));
+        auto *loc = value(QString("<a href=\"%1\">%2</a>").arg(QUrl::fromLocalFile(fi.absolutePath()).toString(), fi.absolutePath().toHtmlEscaped()), true);
         loc->setOpenExternalLinks(false);
         connect(loc, &QLabel::linkActivated, this, [](const QString &u) { QDesktopServices::openUrl(QUrl(u)); });
         form->addRow(i18n("Ubicación:"), loc);
@@ -664,6 +666,8 @@ QWidget *PropertiesDialog::permissionsTab()
     m_octal->setValidator(new QRegularExpressionValidator(QRegularExpression("[0-7]{3,4}"), m_octal));
     m_octal->setEnabled(owner);
     connect(m_octal, &QLineEdit::editingFinished, this, [this] {
+        if (!m_octal->isModified()) return;   // only passing through: with several files it would copy the first one's
+        m_octal->setModified(false);
         bool ok;
         quint32 m = m_octal->text().toUInt(&ok, 8);
         if (ok) applyMode(m, 07777 & ~m);
@@ -758,7 +762,7 @@ QWidget *PropertiesDialog::metadataTab()
                 auto *form = new QFormLayout;
                 form->setLabelAlignment(Qt::AlignRight);
                 form->setHorizontalSpacing(14);
-                for (const auto &kv : sec.second) form->addRow(kv.first + ":", value(kv.second));
+                for (const auto &kv : sec.second) form->addRow(kv.first + ":", value(kv.second, kv.first == i18n("Coordenadas")));   // our map link
                 v->addLayout(form);
             }
             v->addStretch();
