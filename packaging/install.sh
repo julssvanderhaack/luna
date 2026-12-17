@@ -19,6 +19,7 @@ bin="$prefix/bin/luna"
 desktop="$prefix/share/applications/luna.desktop"
 icon="$prefix/share/icons/hicolor/scalable/apps/luna.svg"
 themes="$prefix/share/luna/icons"   # Yaru, solo para Luna
+portal="$prefix/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luna.service"   # lo crea Ajustes → selector de archivos
 
 refresh() {
   command -v update-desktop-database >/dev/null && update-desktop-database -q "$prefix/share/applications" 2>/dev/null || true
@@ -26,7 +27,7 @@ refresh() {
 }
 
 if [ "$uninstall" = 1 ]; then
-  rm -f "$bin" "$desktop" "$icon"
+  rm -f "$bin" "$desktop" "$icon" "$portal"
   rm -rf "$themes"
   rmdir "$prefix/share/luna" 2>/dev/null || true
   refresh
