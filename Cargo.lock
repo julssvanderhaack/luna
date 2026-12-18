@@ -1838,6 +1838,7 @@ dependencies = [
  "image",
  "luna-core",
  "luna-dnd",
+ "luna-media",
  "luna-platform",
  "resvg",
  "winit",

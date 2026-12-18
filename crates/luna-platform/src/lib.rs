@@ -8,6 +8,7 @@
 pub mod apps;
 pub mod clipboard;
 pub mod devices;
+pub mod perms;
 pub mod private;
 pub mod run;
 pub mod trashbin;

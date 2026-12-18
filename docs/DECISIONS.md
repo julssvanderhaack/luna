@@ -56,3 +56,11 @@ looked over and corrected.
 - **Characters the bundled font lacks** (arrows, box lines) are written out
   («Alt+Izquierda») where they would be drawn in a window of luna-rs's own;
   the toolkit refuses to draw a character it has no shape for.
+- **Programs are started by luna-rs itself** from the application's `Exec`
+  line (or through `uwsm-app` where there is one), not through `gtk-launch`
+  as APP-11 says.
+- **A type with no default of its own takes the default of the type it comes
+  from** before the applications that merely list it (Markdown opens with the
+  default for plain text).
+- **Recientes is kept in one place** (`ui_places_opened`); programs that are
+  run are not recorded, files that are opened are.

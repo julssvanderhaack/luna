@@ -13,6 +13,8 @@ workspace = true
 luna-core = { path = "../luna-core" }
 luna-platform = { path = "../luna-platform" }
 luna-dnd = { path = "../luna-dnd" }
+# Properties → Metadatos (PRO-19) and the size of a picture (PRO-07).
+luna-media = { path = "../luna-media" }
 # Only to make the event loop ourselves, so that luna-dnd hooks up before
 # the window exists. The version eframe uses.
 winit = { version = "0.30", default-features = false }

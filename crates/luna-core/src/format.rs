@@ -110,6 +110,73 @@ pub fn date_full_at<Tz: TimeZone>(when: DateTime<Tz>, lang: Lang) -> String {
     format!("{} {month} {} {:02}:{:02}", when.day(), when.year(), when.hour(), when.minute())
 }
 
+/// PRO-09: `dddd, d 'de' MMMM 'de' yyyy, HH:mm:ss` (in English `dddd,
+/// MMMM d, yyyy, h:mm:ss AP`), in the local time zone; empty when unknown.
+pub fn date_long(secs: i64, lang: Lang) -> String {
+    match Local.timestamp_opt(secs, 0).single() {
+        Some(when) if secs > 0 => date_long_at(when, lang),
+        _ => String::new(),
+    }
+}
+
+pub fn date_long_at<Tz: TimeZone>(when: DateTime<Tz>, lang: Lang) -> String {
+    let day = when.weekday().num_days_from_monday() as usize;
+    let month = when.month0() as usize;
+    if lang == Lang::Es {
+        format!(
+            "{}, {} de {} de {}, {:02}:{:02}:{:02}",
+            DAYS_ES[day],
+            when.day(),
+            LONG_MONTHS_ES[month],
+            when.year(),
+            when.hour(),
+            when.minute(),
+            when.second()
+        )
+    } else {
+        let (pm, h) = when.hour12();
+        format!(
+            "{}, {} {}, {}, {h}:{:02}:{:02} {}",
+            DAYS_EN[day],
+            LONG_MONTHS_EN[month],
+            when.day(),
+            when.year(),
+            when.minute(),
+            when.second(),
+            if pm { "PM" } else { "AM" }
+        )
+    }
+}
+
+const LONG_MONTHS_ES: [&str; 12] = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+];
+const LONG_MONTHS_EN: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 /// The same, with «now» given: what the tests use.
 pub fn date_at<Tz: TimeZone>(when: DateTime<Tz>, now: DateTime<Tz>, style: DateStyle, lang: Lang) -> String {
     let es = lang == Lang::Es;
@@ -223,5 +290,13 @@ mod tests {
         assert_eq!(date_at(when, now, DateStyle::Local, Lang::En), "Sep 4, 2026, 9:05 AM");
         assert_eq!(date_at(when, now, DateStyle::Iso, Lang::Es), "2026-09-04 09:05");
         assert_eq!(date(0, DateStyle::Iso, Lang::Es), "");
+    }
+
+    #[test]
+    fn pro_09_long_dates() {
+        let when = at(2026, 12, 18, 14, 3);
+        assert_eq!(date_long_at(when, Lang::Es), "viernes, 18 de diciembre de 2026, 14:03:00");
+        assert_eq!(date_long_at(when, Lang::En), "Friday, December 18, 2026, 2:03:00 PM");
+        assert_eq!(date_long(0, Lang::Es), "");
     }
 }

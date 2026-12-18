@@ -250,7 +250,6 @@ enum Act {
     Choose(PathBuf),
     /// PAN-18, PAN-42: a folder of the tree opens or closes in its place.
     Unfold(PathBuf),
-    #[allow(dead_code)] // until ui_open.rs asks for something
     UiOpen(ui_open::Act),
     UiPlaces(ui_places::Act),
     #[allow(dead_code)] // until ui_search.rs asks for something
@@ -1027,10 +1026,8 @@ impl App {
     fn activate(&mut self, ctx: &egui::Context, e: &Entry) {
         if e.is_dir {
             self.go(ctx, e.path.clone());
-        } else if self.fake_bin.is_some() {
-            self.opened.push(e.path.clone()); // a test: no program is started
-        } else if let Err(err) = luna_platform::open(&e.path) {
-            self.note = Some(format!("{} «{}»: {err}", self.t("No se pudo abrir"), e.display_name()));
+        } else {
+            self.ui_open_files(ctx, vec![e.path.clone()]); // PAN-23, APP-10
         }
     }
 
@@ -1914,20 +1911,21 @@ impl App {
     /// PAN-20: one item is opened or entered. Of several, the files are
     /// opened; the folders will go to tabs when there are tabs.
     fn open_all(&mut self, ctx: &egui::Context, picked: Vec<Entry>) {
-        let files: Vec<PathBuf> = picked.iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect();
-        self.ui_places_opened(&files);
         if let [one] = picked.as_slice() {
             self.activate(ctx, one);
             return;
         }
-        // Several at once: each folder in a tab of its own.
+        // Several at once: each folder in a tab of its own; the files
+        // together, by application (APP-10).
+        let mut files = Vec::new();
         for e in &picked {
             if e.is_dir {
                 self.new_tab(ctx, e.path.clone(), false);
             } else {
-                self.activate(ctx, e);
+                files.push(e.path.clone());
             }
         }
+        self.ui_open_files(ctx, files);
     }
 
     /// KEY-17: the name of the selected item becomes a text field.
@@ -3073,6 +3071,7 @@ impl App {
                 self.acts.push(Act::Paste);
             }
             self.menu_line(ui);
+            self.ui_open_terminal_row(ui);
             if self.menu_row(ui, "copy", self.t("Copiar la ruta de la carpeta"), "", true) {
                 ui.ctx().copy_text(self.path.to_string_lossy().into_owned());
             }
@@ -3165,7 +3164,7 @@ impl App {
                 return; // OPS-80: what the trash's items offer
             }
             let one = self.selection.len() == 1;
-            if self.menu_row(ui, "open", self.t("Abrir"), "Intro", true) {
+            if !self.ui_open_open_row(ui) && self.menu_row(ui, "open", self.t("Abrir"), "Intro", true) {
                 self.acts.push(Act::OpenSelected);
             }
             if one && e.is_dir {
@@ -3176,6 +3175,7 @@ impl App {
                     self.acts.push(Act::OpenInOther(e.path.clone()));
                 }
             }
+            self.ui_open_after_open(ui);
             if self.menu_row(ui, "edit", self.t("Renombrar…"), "F2", one && !self.in_trash()) {
                 self.acts.push(Act::Rename);
             }
@@ -3209,6 +3209,7 @@ impl App {
             if self.menu_row(ui, "cancel", self.t("Eliminar definitivamente"), "Mayús+Supr", true) {
                 self.acts.push(Act::DeleteForGood);
             }
+            self.ui_open_item_menu_end(ui);
         });
     }
 

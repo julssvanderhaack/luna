@@ -52,7 +52,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [x] Rename in place with F2 or the menu (MOD-51, 52)
 - [x] Copy, cut and paste inside Luna, from the keyboard and the menus; what was pasted ends up selected; a cut is forgotten only for what did move (OPS-10, OPS-84)
 - [~] Copying and moving in another thread with progress, cancel, the list of jobs and the «Hubo problemas» notice (OPS-01 to 18). Missing: the other kinds of job (link, exact path, restore, empty the trash); renaming without replacing is one step only on Linux (elsewhere it looks first, then renames); deleting walks the tree by path, so a folder swapped for a link by another program while it is being deleted would be followed
-- [~] Paste into a folder («Pegar dentro»). Missing: «Mover a…» and «Copiar a…» (MNU, OPS-83)
+- [~] Paste into a folder («Pegar dentro»). «Mover a ▸» and «Copiar a ▸» (OPS-60, 61)
 - [x] Conflicts: replace, skip, keep both, cancel, «the same for the rest»; folders merge without asking (OPS-20 to 25). Replace builds the new one under a temporary name first, so a failed copy leaves the old one (flaws 1 to 3 of part D are tests)
 - [x] Delete for good (Shift+Supr) with confirmation, «No» by default (OPS-30, 31)
 - [x] Undo and redo of rename, move, copy, trash and new, from Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y and the menus (UND-01 to 10). Undoing never deletes for good: copies and new items go to the trash. What a move or a copy put into a folder that was already there is not undone (it would take what the folder had before). On macOS a trip to the trash cannot be undone: the system gives programs no way to restore
@@ -61,7 +61,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [x] Ctrl+Shift+C copies the path (OPS-84)
 - [~] Drag and drop inside the window (DND-01 to 06, 09): the selection onto a folder of the view or of the sidebar moves it, copies it with Ctrl or to another disk, links it with Ctrl+Shift, and sends it to the trash on the trash; Esc leaves it. Missing: the sidebar's drop was not tried (the tests drag inside the view)
 - [~] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**. Done: files another program lets go over the window are taken, where the toolkit tells of them (X11, Windows and macOS, by winit; a test feeds them in, no real drop was tried). On Wayland both directions are done by `crates/luna-dnd` (`wl_data_device`; the one crate with `unsafe`) and were tried between two luna-rs windows in a headless sway. Missing: dragging **out** on Windows and macOS; a picture under the pointer outside the window; trying against Nautilus, Dolphin and browsers on niri, Hyprland, GNOME and KDE
-- [ ] Menu of an item and menu of the folder, complete (MNU-01 to 41)
+- [~] Menu of an item and menu of the folder (MNU-01 to 41): open with, terminal here, «Mover a ▸» and «Copiar a ▸» with recent places and a folder chooser, tags, starred, properties are there. Missing: the rows are not yet in the full order of MNU; the menu key / Shift+F10
 - [ ] All the shortcuts of the table (KEY-01 to 60)
 - [~] Links: «Crear enlace» in the menu and Ctrl+Shift when dragging, with undo (OPS-32, UND). Missing: «Abrir la carpeta del destino»; on Windows making links asks for a privilege or developer mode (not tried)
 
@@ -75,9 +75,9 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Sorting by type, permissions and owner (PAN-41). Missing: columns that move and resize (PAN-39)
 - [ ] Typing to jump to a name; scroll kept per folder (PAN «Navegación», «Desplazamiento»)
 - [~] MIME type from the system's database, not the extension (MOD-16 to 20): the Type column, the icons, sorting and grouping use it where the system has one. Missing: looking inside files that have no extension (MOD-08, 09, 17), which needs the second pass of the lister
-- [ ] Open with…, and making an application the default (APP)
-- [ ] Programs and scripts: run, run in a terminal, open (PAN-23)
-- [ ] Properties: general, permissions (PRO)
+- [~] Open with: files open with the default application of their type, those of one application together; the «Abrir con» submenu, «Otra aplicación…» with «usar siempre» (APP). Missing: never tried against the real applications of a desktop, only a made-up list in the tests; nothing on Windows and macOS beyond the system's own opening
+- [~] Programs and scripts: the question (run, run in a terminal, open, cancel) and `behavior/executableText`; «Abrir terminal aquí», Shift+F4 (PAN-23, APP-12, 13). Missing: tried only in the tests
+- [~] Properties (Alt+Intro): general with the size counted apart, permissions (bits, octal, group, «aplicar a todo lo que contiene»), metadata, open with (PRO). Missing: the thumbnail of PRO-05; «Ubicación original» in the trash; tried only in the tests
 - [~] Settings window (Ctrl+,) with its seven pages and every key of the table, applied at once and saved half a second later with all keys (SET-02 to 21, `setkeys.rs`). Missing — keys that are kept but nothing obeys yet: `look/iconStyle`, `look/uiFont`, `look/cornerRadius`, `look/moduleGap`, `look/viewFontPt`, `sidebar/autoHide`, `sidebar/iconSize`, `sidebar/fontPt`, `sidebar/spacing`, `view/showItemCounts`, `behavior/singleClick`, `confirmTrash`, `middleClickNewTab`, `smoothScroll`, `wheelSpeed`, `touchSpeed`, `restoreSession`, `toolbar/*`, `terminal/*`; «Tema de iconos GTK» has no list; «Reiniciar ahora» (the language changes at once instead); the file chooser tick (SET-19); English for the new texts
 - [~] Shortcuts window (WIN-95) and «Barra superior…», which opens the editor of the header in Settings (SET-14, 15). Missing: the header does not follow `toolbar/layout`, style or size yet; rows are moved with buttons, not dragged; the menu of the header (MNU-70)
 - [ ] Theme followed live; the desktop's font from gsettings (THM «cambio en vivo», THM-17)
