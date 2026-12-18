@@ -118,32 +118,78 @@ text, and the text on the accent.
 
 ## What exists
 
-- `luna-core`: listing (MOD-01 to 04, names kept as bytes: GEN-08), the order
-  of MOD-40 to 43 with ICU collation (the order given in MOD-40 is a test),
-  the quick filter, sizes and dates (MOD-30 to 32), the settings file
-  (SET-01, SET-03, written atomically) and the themes.
-- `luna-platform`: the user's folders, opening a file with its application and
-  the system's trash, on the three systems through the `dirs`, `open` and
-  `trash` crates.
-- `luna-ui`: a window with back/forward/up/reload, the path as buttons, the
-  quick filter, the list view and the icon view (only the rows in sight are
-  built), the sidebar with places, the status bar, the menu with themes,
-  hidden files, folders first and language (Spanish and English), and a
-  context menu with open, copy path and move to trash. Listing runs in another
-  thread and stale answers are dropped (GEN-02, GEN-03).
+- `luna-core`: listing (MOD-01 to 04, names kept as bytes: GEN-08) with
+  permissions and owner, counting a folder's items, the order of MOD-40 to 43
+  with ICU collation (the order given in MOD-40 is a test), the quick filter,
+  sizes, dates and permissions as text (MOD-30 to 34), the kind of a file
+  **by its extension only** (`kind.rs`, a stand-in for the MIME database of
+  MOD-17), the settings file (SET-01, SET-03, written atomically) and the
+  themes.
+- `luna-platform`: the user's folders, bookmarks (`gtk-3.0/bookmarks`, read
+  only), mounted volumes with their use and label, free space, the trash
+  folder, the desktop's icon theme (ICO-02), user names, opening a file with
+  its application and the system's trash.
+- `luna-ui`: the window of Luna 1.5.1, rebuilt by putting screenshots of both
+  side by side:
+  - header (WIN-20 to 28): the logo button with the window menu, back,
+    forward, up, the path bar and search;
+  - path bar (PATH-01 to 10): the path as buttons that hide from the start
+    with «…», or a text field (Ctrl+L, the pencil button, a click on the gap);
+  - sidebar on the right (SID-01 to 20): Lugares, Marcadores, Dispositivos
+    with their bar of use, Red;
+  - icon view (PAN-33, 34), list and detailed list (PAN-39 to 41, 45) with
+    columns that go as the view narrows (PAN-40) and the middle of a long
+    text cut out;
+  - status bar (STA-01 to 03): sidebar, split view, view mode and terminal
+    buttons, and the message at the right;
+  - icons from the desktop's icon theme (PNG and SVG, decoded in Rust with
+    `image` and `resvg`), with the Yaru set of `data/icons` as the last
+    resort; buttons and menus use the line drawings of `src/lineicons.cpp`,
+    ported to `lineicons.rs` (ICO-14, with Folio's licence);
+  - the system's interface font, bold and monospace, found with `fontdb`
+    (THM-17 in part: gsettings' `font-name` is not read yet).
+  Listing runs in another thread and stale answers are dropped (GEN-02,
+  GEN-03).
+
+**In the window but not working yet** (greyed, or they answer «Esto todavía
+no está en la versión en Rust»): tabs, new folder, undo and redo, Recientes,
+Destacados, connecting to a server, the split view, the terminal, the
+compact, tree and columns views, «Barra superior…», the shortcuts window and
+the settings window (theme, language, folders first and the sidebar's side
+hang from «Ajustes» in the menu meanwhile).
+
+**Known differences from Luna 1.5.1 in what is drawn:**
+
+- The buttons of the header and the status bar show the line drawings, not
+  the Nerd Font glyphs of `look/iconStyle` = 0: Luna needs that font
+  installed, and the Rust version must not (Windows, macOS).
+- Long names in the icon view are cut at the end of the third line, not in
+  its middle (PAN-33).
+- The sidebar is 160 px wide until dragged, not as wide as its longest line
+  (SID-16).
+- Columns cannot be moved or resized, and only name, size and date sort.
+- The Type column comes from the extension, so a file with no extension is
+  «desconocido» whatever it holds.
 
 Tests are named after the requirement they check (`mod_40_order_in_spanish`).
 
 ```sh
-cargo test          # 25 tests
+cargo test          # 39 tests
 cargo run           # opens luna-rs in your home folder
 ```
+
+Keep `target/` out of a folder that a `path:` flake copies (set
+`CARGO_TARGET_DIR`): every `nix build path:…` copies the whole folder, build
+products included, into the store.
 
 On Linux the build needs the usual libraries for a winit/glow window
 (Wayland or X11, libxkbcommon, OpenGL).
 
-**Only checked so far on Linux (NixOS, Wayland).** Nothing has been compiled
-or run on Windows or macOS yet; ARQ-01 asks for that in CI from phase 1.
+**Only checked so far on Linux (NixOS, Wayland, niri), in Spanish, with the
+Tokyo Night fallback palette and the Breeze icon theme.** Nothing has been
+compiled or run on Windows or macOS yet; ARQ-01 asks for that in CI from
+phase 1. The menus, the text field of the path bar, the filter bar and the
+keyboard were not tried by hand after this rewrite of the window.
 
 ## Next
 
@@ -151,8 +197,9 @@ or run on Windows or macOS yet; ARQ-01 asks for that in CI from phase 1.
    Windows and macOS. Decide after it whether egui stays.
 2. CI on Linux, Windows and macOS (build and `luna-core` tests).
 3. Finish phase 1: watching for changes (inotify / ReadDirectoryChangesW /
-   FSEvents), counting a folder's items, MIME types, the remaining columns,
-   Qt's list and escape syntax in the settings file.
+   FSEvents), MIME types from the system's database, sorting by the remaining
+   columns, the compact, tree and columns views, Qt's list and escape syntax
+   in the settings file.
 4. Phase 2: copy, move, conflicts and undo, written from the 1.5.1 code with
    the corrections above, with tests for cancelling halfway and a full disk.
 5. Decide what is left out (decision 4 of part K) before porting the long

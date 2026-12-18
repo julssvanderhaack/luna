@@ -15,3 +15,8 @@ luna-platform = { path = "../luna-platform" }
 # The same toolkit and version as Cid.
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
 egui = "0.38"
+# Icon themes: PNG and SVG files, decoded in Rust.
+image = { version = "0.25", default-features = false, features = ["png"] }
+resvg = { version = "0.51", default-features = false }
+# Finds the system's interface font on every platform.
+fontdb = "0.24"

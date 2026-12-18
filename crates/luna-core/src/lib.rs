@@ -7,11 +7,12 @@ pub mod entry;
 pub mod filter;
 pub mod format;
 pub mod i18n;
+pub mod kind;
 pub mod settings;
 pub mod sort;
 pub mod theme;
 mod themes_base16;
 
-pub use entry::{list_dir, Entry};
+pub use entry::{count_items, list_dir, Entry};
 pub use i18n::Lang;
 pub use theme::{Rgb, Theme};

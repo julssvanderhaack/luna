@@ -3,6 +3,9 @@
 
 mod app;
 mod draw;
+mod fonts;
+mod icons;
+mod lineicons;
 mod look;
 
 use std::path::PathBuf;

@@ -33,6 +33,36 @@ pub fn item_count(count: Option<u64>, lang: Lang) -> String {
     }
 }
 
+/// Permissions as Luna shows them (MOD-34): `l`, `d` or `-`, then `rwx`
+/// three times, with `s`/`S` and `t`/`T` for setuid, setgid and sticky.
+/// Empty where the system has no such bits.
+pub fn permissions(mode: u32, is_link: bool, is_dir: bool) -> String {
+    if mode == 0 {
+        return String::new();
+    }
+    let mut s = String::with_capacity(10);
+    s.push(if is_link {
+        'l'
+    } else if is_dir {
+        'd'
+    } else {
+        '-'
+    });
+    for (shift, special, low, up) in [(6, 0o4000, 's', 'S'), (3, 0o2000, 's', 'S'), (0, 0o1000, 't', 'T')] {
+        let bits = mode >> shift;
+        s.push(if bits & 4 != 0 { 'r' } else { '-' });
+        s.push(if bits & 2 != 0 { 'w' } else { '-' });
+        let x = bits & 1 != 0;
+        s.push(match (mode & special != 0, x) {
+            (true, true) => low,
+            (true, false) => up,
+            (false, true) => 'x',
+            (false, false) => '-',
+        });
+    }
+    s
+}
+
 /// `view/dateFormat`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DateStyle {
@@ -128,6 +158,18 @@ mod tests {
         assert_eq!(size(25 * 1024 * 1024, true, Lang::Es), "25 MiB");
         // Beyond PB it stays in PB.
         assert_eq!(size(5_000_000_000_000_000_000, false, Lang::Es), "5000 PB");
+    }
+
+    #[test]
+    fn mod_34_permissions() {
+        assert_eq!(permissions(0o100644, false, false), "-rw-r--r--");
+        assert_eq!(permissions(0o040755, false, true), "drwxr-xr-x");
+        assert_eq!(permissions(0o040755, true, true), "lrwxr-xr-x");
+        assert_eq!(permissions(0o104755, false, false), "-rwsr-xr-x");
+        assert_eq!(permissions(0o102644, false, false), "-rw-r-Sr--");
+        assert_eq!(permissions(0o041777, false, true), "drwxrwxrwt");
+        assert_eq!(permissions(0o041776, false, true), "drwxrwxrwT");
+        assert_eq!(permissions(0, false, false), "");
     }
 
     #[test]

@@ -13,3 +13,8 @@ workspace = true
 dirs = "6"
 open = "5"
 trash = "5"
+sysinfo = { version = "0.37", default-features = false, features = ["disk"] }
+
+[target.'cfg(unix)'.dependencies]
+# getpwuid without writing unsafe ourselves.
+uzers = { version = "0.12", default-features = false }

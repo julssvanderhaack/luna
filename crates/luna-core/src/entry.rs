@@ -16,8 +16,16 @@ pub struct Entry {
     /// A link whose target is not there, or an item that could not be read at all (MOD-03).
     pub broken: bool,
     pub hidden: bool,
-    /// Bytes of a file. A folder has none until its items are counted.
+    /// Bytes of a file. A folder has none.
     pub size: Option<u64>,
+    /// How many items a folder has (hidden ones too); `None` until counted
+    /// or when it cannot be read.
+    pub items: Option<u64>,
+    /// Unix permission bits and file type (`st_mode`), the target's for a
+    /// link; 0 where the system has none.
+    pub mode: u32,
+    /// The owner's number; `None` where the system has none.
+    pub uid: Option<u32>,
     /// Seconds since 1970; 0 when unknown.
     pub mtime: i64,
     pub link_target: Option<PathBuf>,
@@ -29,9 +37,24 @@ impl Entry {
         self.name.to_string_lossy().into_owned()
     }
 
-    /// What the Size column sorts by: bytes, and -1 for what has no size (MOD-43).
+    /// What the Size column sorts by: bytes, a folder's number of items, and
+    /// -1 for what is not known (MOD-43).
     pub fn sort_size(&self) -> i64 {
-        self.size.map(|s| s.min(i64::MAX as u64) as i64).unwrap_or(-1)
+        let v = if self.is_dir { self.items } else { self.size };
+        v.map(|s| s.min(i64::MAX as u64) as i64).unwrap_or(-1)
+    }
+
+    /// The extension in lower case, without the dot; empty if there is none.
+    pub fn extension(&self) -> String {
+        Path::new(&self.name)
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    }
+
+    /// May the owner run it? (ICO-11)
+    pub fn executable(&self) -> bool {
+        !self.is_dir && self.mode & 0o100 != 0
     }
 
     /// Reads one item. It never fails: what cannot be read comes back `broken` (MOD-03).
@@ -45,6 +68,9 @@ impl Entry {
             is_link: false,
             broken: false,
             size: None,
+            items: None,
+            mode: 0,
+            uid: None,
             mtime: 0,
             link_target: None,
         };
@@ -64,6 +90,8 @@ impl Entry {
             }
         }
         e.is_dir = meta.is_dir();
+        e.mode = mode_of(&meta);
+        e.uid = uid_of(&meta);
         if !e.is_dir {
             e.size = Some(meta.len());
         }
@@ -75,6 +103,33 @@ impl Entry {
             .unwrap_or(0);
         e
     }
+}
+
+#[cfg(unix)]
+fn mode_of(meta: &std::fs::Metadata) -> u32 {
+    use std::os::unix::fs::MetadataExt;
+    meta.mode()
+}
+
+#[cfg(not(unix))]
+fn mode_of(_meta: &std::fs::Metadata) -> u32 {
+    0
+}
+
+#[cfg(unix)]
+fn uid_of(meta: &std::fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Some(meta.uid())
+}
+
+#[cfg(not(unix))]
+fn uid_of(_meta: &std::fs::Metadata) -> Option<u32> {
+    None
+}
+
+/// How many items a folder has, hidden ones included; `None` if it cannot be read.
+pub fn count_items(dir: &Path) -> Option<u64> {
+    Some(std::fs::read_dir(dir).ok()?.count() as u64)
 }
 
 /// Hidden by name: it starts with a dot (MOD-04).
@@ -96,7 +151,8 @@ fn hidden_attribute(_meta: &std::fs::Metadata) -> bool {
 }
 
 /// The items of a folder, in the order the system gives them. `.` and `..`
-/// are never listed. Fails only if the folder itself cannot be read.
+/// are never listed. Fails only if the folder itself cannot be read. Folders
+/// come without their item count: see `count_items`.
 pub fn list_dir(dir: &Path) -> std::io::Result<Vec<Entry>> {
     let mut out = Vec::new();
     // One item that fails does not hide the rest.
@@ -131,6 +187,8 @@ mod tests {
         assert!(v[0].hidden && !v[1].hidden);
         assert_eq!(v[1].size, Some(4));
         assert!(v[3].is_dir && v[3].size.is_none());
+        assert_eq!(count_items(&d), Some(4));
+        assert_eq!(v[1].extension(), "txt");
         assert!(v[1].mtime > 0);
         std::fs::remove_dir_all(&d).unwrap();
     }

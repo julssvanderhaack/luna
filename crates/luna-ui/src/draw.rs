@@ -1,5 +1,5 @@
-//! Luna's own drawings: the folder and the sheet of paper, in the theme's
-//! colours. No icon font and no image files.
+//! Luna's own drawings of a folder and a sheet of paper, in the theme's
+//! colours: what the views show when no icon theme can be found.
 
 use crate::look::{alpha, c};
 use egui::{pos2, vec2, CornerRadius, Painter, Rect, Shape, Stroke};
@@ -26,7 +26,7 @@ pub fn icon(p: &Painter, rect: Rect, e: &Entry, t: &Theme) {
     }
 }
 
-pub fn folder(p: &Painter, rect: Rect, t: &Theme, dim: bool) {
+fn folder(p: &Painter, rect: Rect, t: &Theme, dim: bool) {
     let s = rect.width();
     let a = if dim { 120 } else { 255 };
     let back = alpha(t.accent.mix(t.bg, 0.35), a);
@@ -41,7 +41,7 @@ pub fn folder(p: &Painter, rect: Rect, t: &Theme, dim: bool) {
     p.rect_filled(face, r, front);
 }
 
-pub fn sheet(p: &Painter, rect: Rect, t: &Theme, dim: bool) {
+fn sheet(p: &Painter, rect: Rect, t: &Theme, dim: bool) {
     let s = rect.width();
     let a = if dim { 110 } else { 255 };
     let paper = alpha(t.fg_dim.mix(t.bg, 0.55), a);
@@ -88,65 +88,4 @@ fn link_mark(p: &Painter, rect: Rect, t: &Theme) {
     p.line_segment([centre + vec2(-d, d), centre + vec2(d, -d)], stroke);
     p.line_segment([centre + vec2(d, -d), centre + vec2(-d * 0.2, -d)], stroke);
     p.line_segment([centre + vec2(d, -d), centre + vec2(d, d * 0.2)], stroke);
-}
-
-/// The drawings of the buttons: no font has to carry them.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Glyph {
-    Back,
-    Forward,
-    Up,
-    Reload,
-    List,
-    Grid,
-}
-
-pub fn glyph(p: &Painter, rect: Rect, g: Glyph, color: egui::Color32) {
-    let m = rect.center();
-    let r = rect.width().min(rect.height()) * 0.24;
-    let s = Stroke::new(1.6, color);
-    match g {
-        Glyph::Back => {
-            p.line_segment([m + vec2(-r * 0.2, -r), m + vec2(-r * 1.2, 0.0)], s);
-            p.line_segment([m + vec2(-r * 1.2, 0.0), m + vec2(-r * 0.2, r)], s);
-            p.line_segment([m + vec2(-r * 1.2, 0.0), m + vec2(r * 1.2, 0.0)], s);
-        }
-        Glyph::Forward => {
-            p.line_segment([m + vec2(r * 0.2, -r), m + vec2(r * 1.2, 0.0)], s);
-            p.line_segment([m + vec2(r * 1.2, 0.0), m + vec2(r * 0.2, r)], s);
-            p.line_segment([m + vec2(r * 1.2, 0.0), m + vec2(-r * 1.2, 0.0)], s);
-        }
-        Glyph::Up => {
-            p.line_segment([m + vec2(-r, -r * 0.2), m + vec2(0.0, -r * 1.2)], s);
-            p.line_segment([m + vec2(0.0, -r * 1.2), m + vec2(r, -r * 0.2)], s);
-            p.line_segment([m + vec2(0.0, -r * 1.2), m + vec2(0.0, r * 1.2)], s);
-        }
-        Glyph::Reload => {
-            // Three quarters of a circle and an arrow head where it ends.
-            let n = 20;
-            let pts: Vec<egui::Pos2> = (0..=n)
-                .map(|k| {
-                    let a = std::f32::consts::TAU * (0.02 + 0.76 * k as f32 / n as f32);
-                    m + vec2(a.cos(), a.sin()) * r * 1.15
-                })
-                .collect();
-            let end = pts[0];
-            p.add(Shape::line(pts, s));
-            p.line_segment([end, end + vec2(-r * 0.75, -r * 0.15)], s);
-            p.line_segment([end, end + vec2(r * 0.25, -r * 0.75)], s);
-        }
-        Glyph::List => {
-            for k in -1..=1 {
-                let y = k as f32 * r * 0.9;
-                p.line_segment([m + vec2(-r * 1.2, y), m + vec2(r * 1.2, y)], s);
-            }
-        }
-        Glyph::Grid => {
-            let q = r * 0.95;
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let sq = Rect::from_center_size(m + vec2(dx * q * 0.68, dy * q * 0.68), vec2(q, q));
-                p.rect_stroke(sq, 1, Stroke::new(1.4, color), egui::StrokeKind::Inside);
-            }
-        }
-    }
 }

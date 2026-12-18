@@ -34,14 +34,16 @@ pub fn home() -> Option<PathBuf> {
 
 /// The user's folders that exist, in the sidebar's order, and the root of the system.
 pub fn places() -> Vec<Place> {
+    // Where the system names no folder, the usual one in the home (what Qt does too).
+    let usual = |found: Option<PathBuf>, name: &str| found.or_else(|| dirs::home_dir().map(|h| h.join(name)));
     let candidates: [(&'static str, PlaceKind, Option<PathBuf>); 7] = [
         ("Carpeta personal", PlaceKind::Home, dirs::home_dir()),
-        ("Escritorio", PlaceKind::Desktop, dirs::desktop_dir()),
-        ("Documentos", PlaceKind::Documents, dirs::document_dir()),
-        ("Descargas", PlaceKind::Downloads, dirs::download_dir()),
-        ("Música", PlaceKind::Music, dirs::audio_dir()),
-        ("Imágenes", PlaceKind::Pictures, dirs::picture_dir()),
-        ("Vídeos", PlaceKind::Videos, dirs::video_dir()),
+        ("Escritorio", PlaceKind::Desktop, usual(dirs::desktop_dir(), "Desktop")),
+        ("Documentos", PlaceKind::Documents, usual(dirs::document_dir(), "Documents")),
+        ("Descargas", PlaceKind::Downloads, usual(dirs::download_dir(), "Downloads")),
+        ("Música", PlaceKind::Music, usual(dirs::audio_dir(), "Music")),
+        ("Imágenes", PlaceKind::Pictures, usual(dirs::picture_dir(), "Pictures")),
+        ("Vídeos", PlaceKind::Videos, usual(dirs::video_dir(), "Videos")),
     ];
     let mut out: Vec<Place> = Vec::new();
     for (name, kind, path) in candidates {
@@ -70,6 +72,239 @@ pub fn root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
+/// A mounted volume, for the Devices section of the sidebar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Disk {
+    pub name: String,
+    pub mount: PathBuf,
+    pub total: u64,
+    /// What the user can still write.
+    pub available: u64,
+    pub removable: bool,
+}
+
+impl Disk {
+    /// How full it is, 0 to 1 (SID-10).
+    pub fn usage(&self) -> f32 {
+        if self.total == 0 {
+            return 0.0;
+        }
+        1.0 - self.available as f32 / self.total as f32
+    }
+}
+
+/// The volumes worth showing: the system's own first, then what is mounted
+/// where removable media go (SID-08). On Windows and macOS, every volume.
+pub fn disks() -> Vec<Disk> {
+    let list = sysinfo::Disks::new_with_refreshed_list();
+    let mut out: Vec<Disk> = Vec::new();
+    for d in list.list() {
+        let mount = d.mount_point().to_owned();
+        let is_root = mount.parent().is_none();
+        let shown = if cfg!(target_os = "linux") {
+            is_root || ["/run/media", "/media", "/mnt"].iter().any(|p| mount.starts_with(p))
+        } else if cfg!(target_os = "macos") {
+            is_root || mount.starts_with("/Volumes")
+        } else {
+            true
+        };
+        if !shown || d.total_space() == 0 || out.iter().any(|o| o.mount == mount) {
+            continue;
+        }
+        let name = match mount.file_name() {
+            // SID-08: the volume's label, or the name of its folder.
+            Some(n) if !is_root => volume_label(d.name()).unwrap_or_else(|| n.to_string_lossy().into_owned()),
+            _ if cfg!(windows) => mount.to_string_lossy().trim_end_matches('\\').to_string(),
+            _ => String::new(), // the system's own: the interface names it
+        };
+        out.push(Disk {
+            name,
+            mount,
+            total: d.total_space(),
+            available: d.available_space(),
+            removable: d.is_removable(),
+        });
+    }
+    out.sort_by_key(|d| (d.mount.parent().is_some(), d.mount.clone()));
+    out
+}
+
+/// The label of the volume on `device`, as `/dev/disk/by-label` tells it.
+#[cfg(target_os = "linux")]
+fn volume_label(device: &std::ffi::OsStr) -> Option<String> {
+    let device = std::fs::canonicalize(device).ok()?;
+    for entry in std::fs::read_dir("/dev/disk/by-label").ok()?.flatten() {
+        if std::fs::canonicalize(entry.path()).ok().as_ref() == Some(&device) {
+            return Some(unescape_label(&entry.file_name().to_string_lossy()));
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn volume_label(_device: &std::ffi::OsStr) -> Option<String> {
+    None
+}
+
+/// udev writes what is not plain in a label as `\x20`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn unescape_label(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 3 < b.len() && b[i + 1] == b'x' {
+            if let Ok(v) = u8::from_str_radix(&s[i + 2..i + 4], 16) {
+                out.push(v);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The icon theme the desktop uses (ICO-02): `icon-theme` of gsettings, else
+/// `gtk-icon-theme-name` of GTK 3's settings. `None` where neither says.
+pub fn desktop_icon_theme() -> Option<String> {
+    if !cfg!(all(unix, not(target_os = "macos"))) {
+        return None;
+    }
+    let from_gsettings = || {
+        // THM-18: never wait for it more than a second and a half.
+        let mut child = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "icon-theme"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let started = std::time::Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if started.elapsed() < std::time::Duration::from_millis(1500) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+        let out = child.wait_with_output().ok()?;
+        let name = String::from_utf8_lossy(&out.stdout).trim().trim_matches('\'').to_string();
+        Some(name).filter(|n| !n.is_empty())
+    };
+    let from_gtk = || {
+        let text = std::fs::read_to_string(dirs::config_dir()?.join("gtk-3.0").join("settings.ini")).ok()?;
+        gtk_icon_theme(&text)
+    };
+    from_gsettings().or_else(from_gtk)
+}
+
+fn gtk_icon_theme(settings_ini: &str) -> Option<String> {
+    settings_ini
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, _)| k.trim() == "gtk-icon-theme-name")
+        .map(|(_, v)| v.trim().trim_matches('"').to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Free space where `path` lives: that of the volume with the longest mount
+/// point that contains it.
+pub fn free_space(path: &Path) -> Option<u64> {
+    let list = sysinfo::Disks::new_with_refreshed_list();
+    list.list()
+        .iter()
+        .filter(|d| path.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len())
+        .map(|d| d.available_space())
+}
+
+/// The folder where trashed files are kept, where the system has one that
+/// can be browsed (the freedesktop trash).
+pub fn trash_folder() -> Option<PathBuf> {
+    if cfg!(any(windows, target_os = "macos")) {
+        return None;
+    }
+    Some(dirs::data_dir()?.join("Trash").join("files")).filter(|p| p.is_dir())
+}
+
+/// The name of the user with that number, as the Owner column shows it.
+#[cfg(unix)]
+pub fn user_name(uid: u32) -> Option<String> {
+    uzers::get_user_by_uid(uid).map(|u| u.name().to_string_lossy().into_owned())
+}
+
+#[cfg(not(unix))]
+pub fn user_name(_uid: u32) -> Option<String> {
+    None
+}
+
+/// A folder the user bookmarked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bookmark {
+    pub label: String,
+    pub path: PathBuf,
+}
+
+/// The bookmarks shared with the GTK file managers (SID-03): one `URI[ label]`
+/// per line in `gtk-3.0/bookmarks`. Only local folders are read for now.
+pub fn bookmarks() -> Vec<Bookmark> {
+    let Some(file) = dirs::config_dir().map(|d| d.join("gtk-3.0").join("bookmarks")) else {
+        return Vec::new();
+    };
+    parse_bookmarks(&std::fs::read_to_string(file).unwrap_or_default())
+}
+
+fn parse_bookmarks(text: &str) -> Vec<Bookmark> {
+    let mut out: Vec<Bookmark> = Vec::new();
+    for line in text.lines() {
+        let (uri, label) = match line.trim().split_once(' ') {
+            Some((u, l)) => (u, l.trim()),
+            None => (line.trim(), ""),
+        };
+        let Some(rest) = uri.strip_prefix("file://") else {
+            continue;
+        };
+        let path = PathBuf::from(percent_decode(rest));
+        let label = if label.is_empty() {
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_string_lossy().into_owned())
+        } else {
+            label.to_string()
+        };
+        if !out.iter().any(|b| b.path == path) {
+            out.push(Bookmark { label, path });
+        }
+    }
+    out
+}
+
+/// `%41` back to `A`. What is not a valid escape stays as it is.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Where Luna's settings live. While both versions coexist the Rust one keeps
 /// its own folder, so it cannot damage the settings of the C++ one.
 pub fn config_file() -> Option<PathBuf> {
@@ -96,6 +331,47 @@ mod tests {
         assert!(v.iter().all(|p| p.path.is_dir()));
         assert_eq!(v.last().unwrap().kind, PlaceKind::Computer);
         assert!(root().parent().is_none());
+    }
+
+    #[test]
+    fn the_system_volume_is_listed_first() {
+        let v = disks();
+        if let Some(first) = v.first() {
+            assert!(first.total >= first.available);
+            assert!((0.0..=1.0).contains(&first.usage()));
+        }
+        if !v.is_empty() {
+            assert!(free_space(&root()).is_some());
+        }
+    }
+
+    #[test]
+    fn sid_03_bookmarks_file() {
+        let v = parse_bookmarks(
+            "file:///home/ana/Mis%20cosas\nfile:///srv/datos Datos del trabajo\nsftp://ana@casa/ Casa\nsin-esquema\nfile:///srv/datos otra vez\n",
+        );
+        assert_eq!(v.len(), 2);
+        assert_eq!(
+            v[0],
+            Bookmark {
+                label: "Mis cosas".into(),
+                path: "/home/ana/Mis cosas".into()
+            }
+        );
+        assert_eq!(v[1].label, "Datos del trabajo");
+        assert_eq!(percent_decode("a%2"), "a%2");
+        assert_eq!(percent_decode("%C3%B1"), "ñ");
+    }
+
+    #[test]
+    fn ico_02_gtk_settings_name_the_icon_theme() {
+        assert_eq!(
+            gtk_icon_theme("[Settings]\ngtk-decoration-layout=icon:minimize\ngtk-icon-theme-name=breeze-dark\n").as_deref(),
+            Some("breeze-dark")
+        );
+        assert_eq!(gtk_icon_theme("[Settings]\ngtk-theme-name=Adwaita\n"), None);
+        assert_eq!(unescape_label("Mis\\x20datos"), "Mis datos");
+        assert_eq!(unescape_label("dashrootvol"), "dashrootvol");
     }
 
     #[test]
