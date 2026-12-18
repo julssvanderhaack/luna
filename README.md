@@ -243,7 +243,7 @@ con el Luna instalado. Está en desarrollo: **no lo uses todavía para trabajar.
 ```sh
 cargo run                 # abre luna-rs en la carpeta personal
 cargo run -- ~/Descargas  # o en la que le digas
-cargo test                # 70 pruebas
+cargo test                # 75 pruebas
 ```
 
 En Linux hacen falta las bibliotecas habituales de una ventana winit/glow (Wayland o
@@ -254,12 +254,12 @@ lateral con lugares, marcadores y dispositivos, barra de estado), las vistas de 
 lista y lista detallada, ordenar, filtrar por nombre, archivos ocultos, seleccionar
 varios (Ctrl, Mayús, teclado), abrir, renombrar (F2), carpeta nueva, copiar, cortar y
 pegar con progreso y preguntando en los conflictos, mover a la papelera, eliminar
-definitivamente, la carpeta se actualiza sola cuando cambia, español e inglés, y 56 temas: los de Julio (Indra claro y oscuro, CWP), los
+definitivamente, deshacer y rehacer, la carpeta se actualiza sola cuando cambia, español e inglés, y 56 temas: los de Julio (Indra claro y oscuro, CWP), los
 libres de siempre (Catppuccin, Nord, Tokyo Night, Gruvbox, Dracula, Solarized…) y las
 paletas de Omarchy, además de seguir el tema del sistema. Los iconos salen del tema de
 iconos del escritorio y, si falta alguno, de los Yaru incluidos.
 
-**Qué falta:** casi todo lo demás de «Qué hace». Deshacer, arrastrar y soltar, pestañas,
+**Qué falta:** casi todo lo demás de «Qué hace». Arrastrar y soltar, pestañas,
 vista dividida, terminal, vista previa, servidores, buscar, Recientes y Destacados, las
 vistas compacta, de árbol y de columnas, y la ventana de ajustes.
 Lo que ya se ve en la ventana pero aún no funciona aparece atenuado o avisa de ello.

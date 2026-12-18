@@ -31,13 +31,14 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [x] Watching the folder: changes show by themselves 180 ms later, keeping selection and scroll (MOD-22 to 27)
 - [ ] Ctrl+arrows move the current item without selecting (KEY-46)
 - [x] New folder (Ctrl+Shift+N) and new empty file, selected and with the name being edited (OPS-33, PAN-81)
-- [~] Rename in place with F2 or the menu (MOD-51, 52). Missing: it is not undone yet, and Windows only allows a change of case on paper (not tried there)
+- [x] Rename in place with F2 or the menu (MOD-51, 52)
 - [x] Copy, cut and paste inside Luna, from the keyboard and the menus; what was pasted ends up selected; a cut is forgotten only for what did move (OPS-10, OPS-84)
 - [~] Copying and moving in another thread with progress, cancel, the list of jobs and the «Hubo problemas» notice (OPS-01 to 18). Missing: the other kinds of job (link, exact path, restore, empty the trash); renaming without replacing is one step only on Linux (elsewhere it looks first, then renames); deleting walks the tree by path, so a folder swapped for a link by another program while it is being deleted would be followed
 - [ ] Paste into a folder («Pegar dentro»), «Mover a…» and «Copiar a…» (MNU, OPS-83)
 - [x] Conflicts: replace, skip, keep both, cancel, «the same for the rest»; folders merge without asking (OPS-20 to 25). Replace builds the new one under a temporary name first, so a failed copy leaves the old one (flaws 1 to 3 of part D are tests)
 - [x] Delete for good (Shift+Supr) with confirmation, «No» by default (OPS-30, 31)
-- [ ] Undo and redo of rename, move, copy, trash, new (UND)
+- [x] Undo and redo of rename, move, copy, trash and new, from Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y and the menus (UND-01 to 10). Undoing never deletes for good: copies and new items go to the trash. What a move or a copy put into a folder that was already there is not undone (it would take what the folder had before). On macOS a trip to the trash cannot be undone: the system gives programs no way to restore
+- [ ] Undo follows tags and starred items (UND-08), when there are tags
 - [ ] Clipboard shared with other programs (`text/uri-list`, `x-special/gnome-copied-files`; `CF_HDROP` on Windows)
 - [ ] Drag and drop inside the window, to the sidebar and the path bar (DND)
 - [ ] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**
@@ -112,7 +113,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 ## 7. Before calling it Luna 2.0
 
 - [ ] Builds and passes its tests on Linux, Windows and macOS in CI
-- [~] Tests that drive the window with clicks and keys and no screen (egui_kittest, `crates/luna-ui/src/app_tests.rs`): there are for selection, rename, new folder, watching, Enter, copy and paste, conflicts and deleting. One more with each item
+- [~] Tests that drive the window with clicks and keys and no screen (egui_kittest, `crates/luna-ui/src/app_tests.rs`): there are for selection, rename, new folder, watching, Enter, copy and paste, conflicts, deleting, undo and redo. One more with each item
 - [ ] Every FALLO-xx of part H checked not to come back
 - [ ] Reads the settings of an installed Luna 1.5.1 and takes its place (`luna.conf`, binary name)
 - [ ] Translations loaded from `i18n/` like Luna's

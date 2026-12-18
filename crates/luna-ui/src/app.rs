@@ -16,6 +16,7 @@ use luna_core::select::Selection;
 use luna_core::settings::Ini;
 use luna_core::sort::{self, Column, NameOrder, Order};
 use luna_core::theme::{self, Family};
+use luna_core::undo::{History, Step};
 use luna_core::{kind, Entry, Lang, Theme};
 use luna_platform::watch::Watcher;
 use luna_platform::{Bookmark, Disk, Place, PlaceKind};
@@ -214,11 +215,58 @@ enum Act {
     Cut,
     Paste,
     DeleteForGood,
+    Undo,
+    Redo,
+}
+
+/// What a job is for, which decides where its result is recorded.
+enum Purpose {
+    /// Something the user did: it can be undone.
+    Plain,
+    /// Taking a step back, or doing it again; `what` describes the step.
+    Undo {
+        what: String,
+    },
+    Redo {
+        what: String,
+    },
+}
+
+/// Stands in for the system's trash in the tests, which must not fill the
+/// real one: a folder things are moved into and back out of.
+struct FakeBin {
+    dir: PathBuf,
+    held: Vec<(PathBuf, PathBuf)>,
+}
+
+impl FakeBin {
+    fn throw(&mut self, path: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let kept = self.dir.join(format!("{}-{name}", self.held.len()));
+        std::fs::rename(path, &kept).map_err(|e| e.to_string())?;
+        self.held.push((path.to_owned(), kept));
+        Ok(())
+    }
+
+    fn restore(&mut self, originals: &[PathBuf]) -> Vec<PathBuf> {
+        let mut back = Vec::new();
+        for original in originals {
+            if let Some(at) = self.held.iter().rposition(|held| &held.0 == original) {
+                if std::fs::symlink_metadata(original).is_err() && std::fs::rename(&self.held[at].1, original).is_ok() {
+                    self.held.remove(at);
+                    back.push(original.clone());
+                }
+            }
+        }
+        back
+    }
 }
 
 /// A job on its own thread (OPS-02).
 struct Running {
     request: Request,
+    purpose: Purpose,
     control: Arc<Control>,
     started: Instant,
     /// Its conflicts, each with where the answer goes; the job waits for it.
@@ -288,6 +336,10 @@ pub struct App {
     shot_hook: bool,
     shot_hook_done: bool,
     clip: Option<Clip>,
+    history: History,
+    /// UND-07: a step is being undone or redone; no other until it ends.
+    undo_busy: bool,
+    fake_bin: Option<FakeBin>,
     jobs: Vec<Running>,
     asking: Option<Asking>,
     /// OPS-31: what is waiting for «Sí» to be deleted for good.
@@ -387,6 +439,9 @@ impl App {
             shot_hook: false,
             shot_hook_done: false,
             clip: None,
+            history: History::default(),
+            undo_busy: false,
+            fake_bin: None,
             jobs: Vec::new(),
             asking: None,
             confirm_delete: None,
@@ -808,13 +863,191 @@ impl App {
         if paths.is_empty() {
             return;
         }
-        match luna_platform::trash(&paths) {
-            Ok(()) => {
-                self.trash = luna_platform::trash_folder();
-                self.reload(ctx);
-            }
-            Err(err) => self.note = Some(format!("{}: {err}", self.t("No se pudo mover a la papelera"))),
+        let (gone, error) = self.send_to_trash(&paths);
+        if let Some(err) = error {
+            self.note = Some(format!("{}: {err}", self.t("No se pudo mover a la papelera")));
         }
+        self.history.record(Step::Trash(gone));
+        self.trash = luna_platform::trash_folder();
+        self.reload(ctx);
+    }
+
+    /// Sends each to the trash; says which went and the first thing that
+    /// went wrong.
+    fn send_to_trash(&mut self, paths: &[PathBuf]) -> (Vec<PathBuf>, Option<String>) {
+        let (mut gone, mut error) = (Vec::new(), None);
+        for path in paths {
+            let sent = match &mut self.fake_bin {
+                Some(bin) => bin.throw(path),
+                None => luna_platform::trash(std::slice::from_ref(path)),
+            };
+            match sent {
+                Ok(()) => gone.push(path.clone()),
+                Err(e) => drop(error.get_or_insert(e)),
+            }
+        }
+        (gone, error)
+    }
+
+    fn take_from_trash(&mut self, originals: &[PathBuf]) -> (Vec<PathBuf>, Option<String>) {
+        let back = match &mut self.fake_bin {
+            Some(bin) => Ok(bin.restore(originals)),
+            None => luna_platform::restore(originals),
+        };
+        match back {
+            Ok(back) if back.len() == originals.len() => (back, None),
+            Ok(back) => {
+                let missing = originals
+                    .iter()
+                    .find(|o| !back.contains(o))
+                    .map(|o| o.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let error = format!("{} «{missing}»", self.t("No se pudo restaurar"));
+                (back, Some(error))
+            }
+            Err(e) => (Vec::new(), Some(e)),
+        }
+    }
+
+    // ---- undo and redo (UND) ----
+
+    /// UND-10: what the status bar says when a step is over.
+    fn said(&mut self, redo: bool, what: &str, error: Option<String>) {
+        let mut text = format!("{} {what}", self.t(if redo { "Rehecho:" } else { "Deshecho:" }));
+        if let Some(error) = error {
+            text.push_str(&format!(" ({} {error})", self.t("con errores:")));
+        }
+        self.note = Some(text);
+    }
+
+    fn op_error(&self, e: OpError) -> String {
+        match e {
+            OpError::Name(e) => e.text(self.lang),
+            OpError::Exists(name) => format!("{} «{name}».", self.t("Ya existe")),
+            OpError::System(why) => format!("{}: {why}", self.t("No se pudo renombrar")),
+        }
+    }
+
+    /// A job to exact paths, for a move or a copy taken back or done again.
+    fn exact_job(&mut self, ctx: &egui::Context, kind: Kind, pairs: Vec<(PathBuf, PathBuf)>, purpose: Purpose) {
+        let (sources, exact) = pairs.into_iter().unzip();
+        let request = Request {
+            kind,
+            sources,
+            dest: PathBuf::new(),
+            lang: self.lang,
+            exact,
+        };
+        self.undo_busy = true;
+        self.start_job(ctx, request, purpose);
+    }
+
+    /// UND-04: undoing never deletes for good; what was made goes to the trash.
+    fn undo(&mut self, ctx: &egui::Context) {
+        if self.undo_busy {
+            return;
+        }
+        let Some(step) = self.history.take_undo() else { return };
+        let what = step.describe(self.lang);
+        let error = match step {
+            Step::Move(pairs) => {
+                let back = pairs.into_iter().map(|(from, to)| (to, from)).collect();
+                self.exact_job(ctx, Kind::Move, back, Purpose::Undo { what });
+                return;
+            }
+            Step::Copy(pairs) => {
+                let copies: Vec<PathBuf> = pairs.iter().map(|p| p.1.clone()).collect();
+                let (gone, error) = self.send_to_trash(&copies);
+                self.history.undone(Step::Copy(pairs.into_iter().filter(|p| gone.contains(&p.1)).collect()));
+                error
+            }
+            Step::Create(items) => {
+                let made: Vec<PathBuf> = items.iter().map(|i| i.0.clone()).collect();
+                let (gone, error) = self.send_to_trash(&made);
+                self.history.undone(Step::Create(items.into_iter().filter(|i| gone.contains(&i.0)).collect()));
+                error
+            }
+            Step::Trash(paths) => {
+                let (back, error) = self.take_from_trash(&paths);
+                self.history.undone(Step::Trash(back));
+                error
+            }
+            Step::Rename(pairs) => {
+                let (mut done, mut error) = (Vec::new(), None);
+                for (from, to) in pairs {
+                    match ops::rename_exact(&to, &from) {
+                        Ok(()) => {
+                            self.selection.renamed(&to, &from);
+                            done.push((from, to));
+                        }
+                        Err(e) => drop(error.get_or_insert(self.op_error(e))),
+                    }
+                }
+                self.history.undone(Step::Rename(done));
+                error
+            }
+        };
+        self.said(false, &what, error);
+        self.reload(ctx);
+    }
+
+    fn redo(&mut self, ctx: &egui::Context) {
+        if self.undo_busy {
+            return;
+        }
+        let Some(step) = self.history.take_redo() else { return };
+        let what = step.describe(self.lang);
+        let error = match step {
+            Step::Move(pairs) => {
+                self.exact_job(ctx, Kind::Move, pairs, Purpose::Redo { what });
+                return;
+            }
+            Step::Copy(pairs) => {
+                self.exact_job(ctx, Kind::Copy, pairs, Purpose::Redo { what });
+                return;
+            }
+            Step::Create(items) => {
+                let (mut done, mut error) = (Vec::new(), None);
+                for (path, folder) in items {
+                    // `create_new` and `create_dir` both refuse what is already there.
+                    let made = if folder {
+                        std::fs::create_dir(&path)
+                    } else {
+                        std::fs::File::options().write(true).create_new(true).open(&path).map(drop)
+                    };
+                    match made {
+                        Ok(()) => done.push((path, folder)),
+                        Err(_) => {
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            error.get_or_insert(format!("{} «{name}».", self.t("No se pudo crear")));
+                        }
+                    }
+                }
+                self.history.redone(Step::Create(done));
+                error
+            }
+            Step::Trash(paths) => {
+                let (gone, error) = self.send_to_trash(&paths);
+                self.history.redone(Step::Trash(gone));
+                error
+            }
+            Step::Rename(pairs) => {
+                let (mut done, mut error) = (Vec::new(), None);
+                for (from, to) in pairs {
+                    match ops::rename_exact(&from, &to) {
+                        Ok(()) => {
+                            self.selection.renamed(&from, &to);
+                            done.push((from, to));
+                        }
+                        Err(e) => drop(error.get_or_insert(self.op_error(e))),
+                    }
+                }
+                self.history.redone(Step::Rename(done));
+                error
+            }
+        };
+        self.said(true, &what, error);
+        self.reload(ctx);
     }
 
     fn selected(&self) -> Vec<Entry> {
@@ -863,6 +1096,8 @@ impl App {
                 Act::Cut => self.take_to_clip(true),
                 Act::Paste => self.paste(ctx),
                 Act::DeleteForGood => self.delete_for_good(ctx),
+                Act::Undo => self.undo(ctx),
+                Act::Redo => self.redo(ctx),
             }
         }
     }
@@ -886,8 +1121,9 @@ impl App {
             sources: clip.paths.clone(),
             dest: self.path.clone(),
             lang: self.lang,
+            exact: Vec::new(),
         };
-        self.start_job(ctx, request);
+        self.start_job(ctx, request, Purpose::Plain);
     }
 
     /// OPS-30, OPS-31.
@@ -909,12 +1145,13 @@ impl App {
             sources,
             dest: PathBuf::new(),
             lang: self.lang,
+            exact: Vec::new(),
         };
-        self.start_job(ctx, request);
+        self.start_job(ctx, request, Purpose::Plain);
     }
 
     /// OPS-02: each job on a thread of its own; the window never waits.
-    fn start_job(&mut self, ctx: &egui::Context, request: Request) {
+    fn start_job(&mut self, ctx: &egui::Context, request: Request, purpose: Purpose) {
         let control = Arc::new(Control::default());
         let (ask_tx, asks) = channel::<(Conflict, Sender<Answer>)>();
         let (over_tx, over) = channel();
@@ -937,6 +1174,7 @@ impl App {
         });
         self.jobs.push(Running {
             request,
+            purpose,
             control,
             started: Instant::now(),
             asks,
@@ -959,20 +1197,53 @@ impl App {
                 }
             }
             match self.jobs[i].over.try_recv() {
-                Ok(out) => ended.push((self.jobs.remove(i).request, out)),
+                Ok(out) => ended.push((self.jobs.remove(i), out)),
                 Err(TryRecvError::Disconnected) => drop(self.jobs.remove(i)),
                 Err(TryRecvError::Empty) => i += 1,
             }
         }
-        for (request, out) in ended {
-            self.job_over(ctx, &request, out);
+        for (job, out) in ended {
+            self.job_over(ctx, &job.request, job.purpose, out);
         }
         if !self.jobs.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100)); // the bars move
         }
     }
 
-    fn job_over(&mut self, ctx: &egui::Context, request: &Request, out: Outcome) {
+    fn job_over(&mut self, ctx: &egui::Context, request: &Request, purpose: Purpose, out: Outcome) {
+        // UND-03: exact pairs of what was done in full. What went into a
+        // folder that was already there is left out: taking the folder back
+        // would take what it had before too.
+        let pairs = |back: bool| -> Vec<(PathBuf, PathBuf)> {
+            let whole = out.done.iter().filter(|d| !d.merged);
+            whole
+                .map(|d| {
+                    if back {
+                        (d.to.clone(), d.from.clone())
+                    } else {
+                        (d.from.clone(), d.to.clone())
+                    }
+                })
+                .collect()
+        };
+        let step = |pairs| if request.kind == Kind::Copy { Step::Copy(pairs) } else { Step::Move(pairs) };
+        let mut told = false;
+        match purpose {
+            Purpose::Plain if request.kind == Kind::Delete => {}
+            Purpose::Plain => self.history.record(step(pairs(false))),
+            Purpose::Undo { what } => {
+                self.history.undone(step(pairs(true)));
+                self.undo_busy = false;
+                self.said(false, &what, out.errors.first().cloned());
+                told = true;
+            }
+            Purpose::Redo { what } => {
+                self.history.redone(step(pairs(false)));
+                self.undo_busy = false;
+                self.said(true, &what, out.errors.first().cloned());
+                told = true;
+            }
+        }
         // A cut is forgotten only for what did move.
         if request.kind == Kind::Move {
             if let Some(clip) = self.clip.as_mut().filter(|clip| clip.cut) {
@@ -982,11 +1253,16 @@ impl App {
                 }
             }
         }
-        if request.kind != Kind::Delete && request.dest == self.path {
-            self.select_after = out.done.iter().map(|d| d.to.clone()).collect();
+        if request.kind != Kind::Delete {
+            self.select_after = out
+                .done
+                .iter()
+                .map(|d| d.to.clone())
+                .filter(|to| to.parent() == Some(self.path.as_path()))
+                .collect();
         }
         // OPS-08: a job that was only cancelled says nothing.
-        if !out.errors.is_empty() && !(out.cancelled && out.errors.len() == 1) {
+        if !told && !out.errors.is_empty() && !(out.cancelled && out.errors.len() == 1) {
             self.problems = out.errors;
         }
         self.reload(ctx);
@@ -1237,6 +1513,7 @@ impl App {
             Ok(None) => {}
             Ok(Some(new)) => {
                 self.note = None;
+                self.history.record(Step::Rename(vec![(path.to_owned(), new.clone())]));
                 self.selection.renamed(path, &new);
                 if let Some(e) = self.listed.iter_mut().find(|e| e.path == path) {
                     let items = e.items;
@@ -1273,6 +1550,7 @@ impl App {
             return;
         };
         self.note = None;
+        self.history.record(Step::Create(vec![(path.clone(), folder)]));
         let mut e = Entry::read(&path);
         if folder {
             e.items = Some(0);
@@ -1371,6 +1649,12 @@ impl App {
                 any(|e| matches!(e, egui::Event::Paste(_))),
             )
         });
+        // UND; with Shift first, or Ctrl+Z would take it.
+        if pressed(ctrl | shift, Key::Z) || pressed(ctrl, Key::Y) {
+            self.acts.push(Act::Redo);
+        } else if pressed(ctrl, Key::Z) {
+            self.acts.push(Act::Undo);
+        }
         if pressed(ctrl, Key::C) || copy {
             self.acts.push(Act::Copy);
         } else if pressed(ctrl, Key::X) || cut {
@@ -1503,6 +1787,25 @@ impl App {
         clicked
     }
 
+    /// UND-09: «Deshacer mover «a.txt»» and «Rehacer …», always there,
+    /// greyed when there is nothing to undo or a step is under way (UND-07).
+    fn undo_rows(&mut self, ui: &mut egui::Ui) {
+        let (undo, redo) = (self.history.undo_label(self.lang), self.history.redo_label(self.lang));
+        let free = !self.undo_busy;
+        if self.menu_row(ui, "restore", undo.as_deref().unwrap_or(self.t("Deshacer")), "Ctrl+Z", free && undo.is_some()) {
+            self.acts.push(Act::Undo);
+        }
+        if self.menu_row(
+            ui,
+            "history",
+            redo.as_deref().unwrap_or(self.t("Rehacer")),
+            "Ctrl+Shift+Z",
+            free && redo.is_some(),
+        ) {
+            self.acts.push(Act::Redo);
+        }
+    }
+
     fn menu_line(&self, ui: &mut egui::Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
         ui.painter()
@@ -1523,8 +1826,7 @@ impl App {
             self.acts.push(Act::NewFolder);
         }
         self.menu_line(ui);
-        self.menu_row(ui, "restore", self.t("Deshacer"), "Ctrl+Z", false);
-        self.menu_row(ui, "restore", self.t("Rehacer"), "Ctrl+Shift+Z", false);
+        self.undo_rows(ui);
         self.menu_line(ui);
         let hidden_icon = if self.filter.show_hidden { "check" } else { "hidden" };
         if self.menu_row(ui, hidden_icon, self.t("Mostrar archivos ocultos"), "Ctrl+H", true) {
@@ -2248,6 +2550,8 @@ impl App {
         // MNU-41, the part of it there is.
         egui::Popup::context_menu(&empty).show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            self.undo_rows(ui);
+            self.menu_line(ui);
             let here = !self.in_trash();
             if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Shift+N", here) {
                 self.acts.push(Act::NewFolder);

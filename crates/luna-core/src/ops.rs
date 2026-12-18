@@ -148,6 +148,14 @@ pub fn rename(path: &Path, new_name: &str) -> Result<Option<PathBuf>, OpError> {
     Ok(Some(target))
 }
 
+/// For undo and redo: `from` becomes exactly `to`, which must be free.
+pub fn rename_exact(from: &Path, to: &Path) -> Result<(), OpError> {
+    crate::jobs::rename_to_free(from, to).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => OpError::Exists(to.file_name().unwrap_or(to.as_os_str()).to_string_lossy().into_owned()),
+        _ => OpError::System(e.to_string()),
+    })
+}
+
 /// OPS-33: a new folder with a free name of «Nueva carpeta».
 pub fn new_folder(dir: &Path, lang: Lang) -> std::io::Result<PathBuf> {
     let path = dir.join(unique_name(dir, tr(lang, "Nueva carpeta"), lang));

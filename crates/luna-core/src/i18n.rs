@@ -211,4 +211,13 @@ const EN: &[(&str, &str)] = &[
     ("… y", "… and"),
     ("más", "more"),
     ("Cerrar", "Close"),
+    ("copiar", "copy"),
+    ("mover", "move"),
+    ("renombrar", "rename"),
+    ("mover a la papelera", "move to the trash"),
+    ("crear", "create"),
+    ("Deshecho:", "Undone:"),
+    ("Rehecho:", "Redone:"),
+    ("con errores:", "with errors:"),
+    ("No se pudo restaurar", "Could not restore"),
 ];

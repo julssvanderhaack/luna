@@ -29,11 +29,20 @@ fn window(test: &str, mode: i64, items: &[&str]) -> Window {
     let settings = base.join("luna.conf");
     std::fs::write(&settings, format!("[look]\nlanguage=es\ntheme=Indra\n\n[view]\nmode={mode}\n")).unwrap();
     let start = dir.clone();
+    let bin = base.join("papelera");
     let h = Harness::builder().with_size(vec2(900.0, 600.0)).build_ui_state(
         move |ui, app: &mut Option<App>| match app {
             Some(app) => app.frame(ui),
             // The first frame only makes it: its fonts are there from the next one.
-            None => *app = Some(App::with_settings(ui.ctx(), Some(start.clone()), Some(settings.clone()))),
+            None => {
+                let mut made = App::with_settings(ui.ctx(), Some(start.clone()), Some(settings.clone()));
+                // The trash of the tests is a folder of theirs, not the user's.
+                made.fake_bin = Some(FakeBin {
+                    dir: bin.clone(),
+                    held: Vec::new(),
+                });
+                *app = Some(made);
+            }
         },
         None,
     );
@@ -372,6 +381,107 @@ fn ops_23_a_conflict_asks_and_waits() {
     w.until_jobs_end();
     assert!(w.app().problems.is_empty() && w.app().asking.is_none());
     assert_eq!(std::fs::read(w.dir.join("sub/a.txt")).unwrap(), b"el viejo");
+}
+
+#[test]
+fn und_rename_create_and_trash_are_undone_and_redone() {
+    let mut w = window("undo", 2, &["a.txt", "b.txt"]);
+    let note = |w: &Window| w.app().note.clone().unwrap_or_default();
+    // Rename.
+    w.click("a.txt", NONE);
+    w.key(NONE, Key::F2);
+    w.type_text("z.txt");
+    w.key(NONE, Key::Enter);
+    assert_eq!(w.on_disk(), "b.txt z.txt");
+    w.key(CTRL, Key::Z);
+    w.settle();
+    assert_eq!(w.on_disk(), "a.txt b.txt");
+    assert_eq!(note(&w), "Deshecho: renombrar «a.txt»");
+    assert_eq!(w.selected(), "a.txt"); // it follows the item
+    w.key(CTRL | SHIFT, Key::Z);
+    w.settle();
+    assert_eq!(w.on_disk(), "b.txt z.txt");
+    assert_eq!(note(&w), "Rehecho: renombrar «a.txt»");
+    // To the trash, back, and there again.
+    w.click("b.txt", NONE);
+    w.key(NONE, Key::Delete);
+    w.settle();
+    assert_eq!(w.on_disk(), "z.txt");
+    w.key(CTRL, Key::Z);
+    w.settle();
+    assert_eq!(w.on_disk(), "b.txt z.txt");
+    assert_eq!(note(&w), "Deshecho: mover a la papelera «b.txt»");
+    w.key(CTRL, Key::Y);
+    w.settle();
+    assert_eq!(w.on_disk(), "z.txt");
+    w.key(CTRL, Key::Z);
+    w.settle();
+    // A new folder: undoing sends it to the trash (UND-04), redoing makes it again.
+    w.key(CTRL | SHIFT, Key::N);
+    w.key(NONE, Key::Enter);
+    assert_eq!(w.on_disk(), "Nueva carpeta b.txt z.txt");
+    w.key(CTRL, Key::Z);
+    w.settle();
+    assert_eq!(w.on_disk(), "b.txt z.txt");
+    assert_eq!(w.app().fake_bin.as_ref().map(|b| b.held.len()), Some(1));
+    w.key(CTRL | SHIFT, Key::Z);
+    w.settle();
+    assert_eq!(w.on_disk(), "Nueva carpeta b.txt z.txt");
+    // Back through what is left to undo, the folder and the rename (the
+    // trash step went when the folder was made: it was only there to redo).
+    for _ in 0..3 {
+        w.key(CTRL, Key::Z);
+        w.settle();
+    }
+    assert_eq!(w.on_disk(), "a.txt b.txt");
+    assert!(w.app().history.undo_label(Lang::Es).is_none());
+    // Doing something new leaves nothing to redo.
+    assert!(w.app().history.redo_label(Lang::Es).is_some());
+    w.key(CTRL | SHIFT, Key::N);
+    w.key(NONE, Key::Enter);
+    assert!(w.app().history.redo_label(Lang::Es).is_none());
+}
+
+#[test]
+fn und_moves_and_copies_are_undone_and_redone() {
+    let mut w = window("undo-jobs", 2, &["a.txt", "b.txt", "sub/"]);
+    // A copy beside the original.
+    w.click("a.txt", NONE);
+    w.key(CTRL, Key::C);
+    w.key(CTRL, Key::V);
+    w.until_jobs_end();
+    assert_eq!(w.on_disk(), "a (copia).txt a.txt b.txt sub");
+    w.key(CTRL, Key::Z);
+    w.settle();
+    assert_eq!(w.on_disk(), "a.txt b.txt sub");
+    assert_eq!(w.app().note.as_deref(), Some("Deshecho: copiar «a.txt»"));
+    w.key(CTRL | SHIFT, Key::Z);
+    w.until_jobs_end();
+    assert_eq!(w.on_disk(), "a (copia).txt a.txt b.txt sub");
+    assert_eq!(w.app().note.as_deref(), Some("Rehecho: copiar «a.txt»"));
+    w.key(CTRL, Key::Z);
+    w.settle();
+    // A move into the folder.
+    w.click("a.txt", NONE);
+    w.click("b.txt", CTRL);
+    w.key(CTRL, Key::X);
+    w.click("sub", NONE);
+    w.key(NONE, Key::Enter);
+    w.settle();
+    w.key(CTRL, Key::V);
+    w.until_jobs_end();
+    assert_eq!(w.on_disk(), "sub");
+    assert_eq!(w.app().history.undo_label(Lang::Es).as_deref(), Some("Deshacer mover 2 elementos"));
+    w.key(CTRL, Key::Z);
+    w.until_jobs_end();
+    assert_eq!(w.on_disk(), "a.txt b.txt sub");
+    assert_eq!(w.shown(), "");
+    assert!(!w.app().undo_busy);
+    w.key(CTRL | SHIFT, Key::Z);
+    w.until_jobs_end();
+    assert_eq!(w.on_disk(), "sub");
+    assert_eq!(w.shown(), "a.txt b.txt");
+    assert_eq!(w.selected(), "a.txt b.txt");
 }
 
 #[test]

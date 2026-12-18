@@ -166,14 +166,16 @@ text, and the text on the accent.
   lose data is a test. The window gives each job a thread, shows a row with
   its bar and a button to stop it, asks about conflicts and tells what went
   wrong (OPS-07, 08, 23); Ctrl+C, Ctrl+X, Ctrl+V and Shift+Supr use it.
+- `luna-core::undo` and the window: undo and redo (UND-01 to 10) of rename,
+  move, copy, trash and create, as exact pairs. A merge is not recorded
+  (flaw 4 of part D). In the tests a folder stands in for the trash.
 - Tests of the window itself (`crates/luna-ui/src/app_tests.rs`), with
   `egui_kittest`: each makes a folder, draws the window in memory and uses it
   with clicks and keys. Items and menu entries carry accessible names for
   that, which is also what a screen reader reads.
 
 **In the window but not working yet** (greyed, or they answer «Esto todavía
-no está en la versión en Rust»): tabs, undo and redo, renaming several at
-once, Recientes,
+no está en la versión en Rust»): tabs, renaming several at once, Recientes,
 Destacados, connecting to a server, the split view, the terminal, the
 compact, tree and columns views, «Barra superior…», the shortcuts window and
 the settings window (theme, language, folders first and the sidebar's side
@@ -195,7 +197,7 @@ hang from «Ajustes» in the menu meanwhile).
 Tests are named after the requirement they check (`mod_40_order_in_spanish`).
 
 ```sh
-cargo test          # 70 tests
+cargo test          # 75 tests
 cargo run           # opens luna-rs in your home folder
 ```
 

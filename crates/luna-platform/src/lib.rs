@@ -323,9 +323,52 @@ pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
     trash::delete_all(paths).map_err(|e| e.to_string())
 }
 
+/// Takes back out of the trash what was at each of `originals`, the last
+/// one thrown if there are several; says which came back. Other disks'
+/// trashes are looked at too.
+#[cfg(any(windows, all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))))]
+pub fn restore(originals: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    use trash::os_limited::{list, restore_all};
+    let mut items = list().map_err(|e| e.to_string())?;
+    items.sort_by_key(|item| std::cmp::Reverse(item.time_deleted));
+    let mut back = Vec::new();
+    for original in originals {
+        if let Some(at) = items.iter().position(|item| &item.original_path() == original) {
+            if restore_all([items.remove(at)]).is_ok() {
+                back.push(original.clone());
+            }
+        }
+    }
+    Ok(back)
+}
+
+/// macOS gives no way to take things back out of its trash.
+#[cfg(not(any(windows, all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))))]
+pub fn restore(_originals: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    Err("this system does not let programs restore from its trash".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Uses the real trash, so it only runs when asked for
+    /// (`cargo test -- --ignored`, with `LUNA_TRASH_TEST_DIR` a folder of
+    /// the home disk): a file goes to the trash and comes back.
+    #[test]
+    #[ignore]
+    fn the_trash_gives_back_what_it_took() {
+        let dir = PathBuf::from(std::env::var_os("LUNA_TRASH_TEST_DIR").expect("LUNA_TRASH_TEST_DIR"));
+        let file = dir.join(format!("luna-rs-prueba-{}.txt", std::process::id()));
+        std::fs::write(&file, b"vuelve").unwrap();
+        trash(std::slice::from_ref(&file)).unwrap();
+        assert!(!file.exists());
+        assert_eq!(restore(std::slice::from_ref(&file)), Ok(vec![file.clone()]));
+        assert_eq!(std::fs::read(&file).unwrap(), b"vuelve");
+        // Nothing of that name is left in the trash to give back.
+        assert_eq!(restore(std::slice::from_ref(&file)), Ok(vec![]));
+        std::fs::remove_file(&file).unwrap();
+    }
 
     #[test]
     fn places_exist_and_end_at_the_root() {

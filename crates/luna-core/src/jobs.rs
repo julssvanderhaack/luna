@@ -34,6 +34,9 @@ pub struct Request {
     pub sources: Vec<PathBuf>,
     pub dest: PathBuf,
     pub lang: Lang,
+    /// OPS-01, «to an exact path»: when not empty, where each source goes,
+    /// name included, instead of into `dest`. Undo and redo use it.
+    pub exact: Vec<PathBuf>,
 }
 
 impl Request {
@@ -175,11 +178,16 @@ pub fn run(request: &Request, control: &Control, ask: &mut dyn FnMut(&Conflict) 
         p.bytes_total = bytes;
     });
     let mut deleted = 0;
-    for source in &request.sources {
+    for (i, source) in request.sources.iter().enumerate() {
         if job.stopped() {
             break;
         }
         match request.kind {
+            Kind::Copy | Kind::Move if !request.exact.is_empty() => {
+                if let Some(dest) = request.exact.get(i) {
+                    job.source_exact(source, dest);
+                }
+            }
             Kind::Copy | Kind::Move => job.source_into(source),
             Kind::Delete => {
                 if job.delete(source, &mut deleted) {
@@ -246,7 +254,7 @@ fn temporary(dest: &Path) -> PathBuf {
 
 /// Renames only if `to` is free. Where the system can do both at once
 /// (Linux) nothing can slip in between; elsewhere it looks first.
-fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         use rustix::fs::{renameat_with, RenameFlags, CWD};
@@ -401,6 +409,40 @@ impl Job<'_> {
         if let End::Whole { merged } = self.place(source, &meta, &dest, moving) {
             // `place` may have given it another name (keep both).
             let to = self.landed.take().unwrap_or(dest);
+            self.out.done.push(Done {
+                from: source.to_owned(),
+                to,
+                merged,
+            });
+        }
+        self.landed = None;
+    }
+
+    /// OPS-11: one source to an exact path.
+    fn source_exact(&mut self, source: &Path, dest: &Path) {
+        if dest.as_os_str().is_empty() || dest == source {
+            return;
+        }
+        let Ok(meta) = fs::symlink_metadata(source) else {
+            self.out.errors.push(format!("«{}» {}", source.display(), self.t("ya no existe.")));
+            return;
+        };
+        let parent = dest.parent().unwrap_or(Path::new(""));
+        if let Err(e) = fs::create_dir_all(parent) {
+            self.fail("No se pudo crear", parent.display(), e);
+            return;
+        }
+        if meta.is_dir() && inside(parent, source) {
+            self.out.errors.push(format!(
+                "{} «{}» {}",
+                self.t("No se puede copiar"),
+                name_of(source),
+                self.t("dentro de sí misma.")
+            ));
+            return;
+        }
+        if let End::Whole { merged } = self.place(source, &meta, dest, self.request.kind == Kind::Move) {
+            let to = self.landed.take().unwrap_or_else(|| dest.to_owned());
             self.out.done.push(Done {
                 from: source.to_owned(),
                 to,
@@ -815,6 +857,7 @@ mod tests {
             sources: sources.to_vec(),
             dest: dest.to_owned(),
             lang: Lang::Es,
+            exact: Vec::new(),
         };
         let control = Control::default();
         let mut asked = Vec::new();
@@ -1025,6 +1068,7 @@ mod tests {
             sources: vec![d.join("o/a.txt")],
             dest: d.join("dest"),
             lang: Lang::Es,
+            exact: Vec::new(),
         };
         let mut seen = None;
         run(&request, &Control::default(), &mut |c| {
@@ -1164,6 +1208,7 @@ mod tests {
             sources: vec![d.join("a.txt"), d.join("b.txt")],
             dest: d.join("dest"),
             lang: Lang::Es,
+            exact: Vec::new(),
         };
         let control = Control::default();
         control.cancel();
@@ -1190,6 +1235,45 @@ mod tests {
         let r = run_job(Kind::Copy, &[d.join("no-esta.txt"), d.join("a.txt")], &d.join("dest"), &[]);
         assert_eq!(r.out.errors, [format!("«{}» ya no existe.", d.join("no-esta.txt").display())]);
         assert_eq!(tree(&d.join("dest")), ["a.txt=a.txt"]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn ops_11_to_exact_paths() {
+        let d = temp("exact");
+        make(&d, &["a.txt=hola", "dir/x.txt", "ya/esta.txt=vieja"]);
+        let request = Request {
+            kind: Kind::Move,
+            sources: vec![d.join("a.txt"), d.join("dir"), d.join("no-esta"), d.join("ya/esta.txt")],
+            dest: PathBuf::new(),
+            lang: Lang::Es,
+            exact: vec![
+                d.join("lejos/y/mas/otro nombre.txt"),
+                d.join("lejos/carpeta"),
+                d.join("z"),
+                d.join("ya/esta.txt"),
+            ],
+        };
+        let out = run(&request, &Control::default(), &mut |_| unreachable!());
+        // The folders on the way are made; the same path is left alone.
+        assert_eq!(
+            tree(&d),
+            [
+                "lejos/",
+                "lejos/carpeta/",
+                "lejos/carpeta/x.txt=dir/x.txt",
+                "lejos/y/",
+                "lejos/y/mas/",
+                "lejos/y/mas/otro nombre.txt=hola",
+                "ya/",
+                "ya/esta.txt=vieja"
+            ]
+        );
+        assert_eq!(out.errors, [format!("«{}» ya no existe.", d.join("no-esta").display())]);
+        assert_eq!(
+            out.done.iter().map(|x| x.to.clone()).collect::<Vec<_>>(),
+            [d.join("lejos/y/mas/otro nombre.txt"), d.join("lejos/carpeta")]
+        );
         fs::remove_dir_all(&d).unwrap();
     }
 
