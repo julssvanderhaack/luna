@@ -27,9 +27,9 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 ## 1. What a file manager cannot be without
 
 - [x] Extended selection: click, Ctrl+click, Shift+click, Ctrl+A, Ctrl+Shift+I, arrows, Home, End and page keys, with Shift to stretch; the same in every view; the status bar counts it (PAN-15, 16, 95, KEY-46, STA-03)
-- [ ] Rubber band on the empty part of a view (PAN-15)
+- [x] Rubber band on the empty part of a view, with Ctrl or Shift adding to what was selected; the view scrolls under it near its edges (PAN-15, 16)
 - [x] Watching the folder: changes show by themselves 180 ms later, keeping selection and scroll (MOD-22 to 27)
-- [ ] Ctrl+arrows move the current item without selecting (KEY-46)
+- [x] Ctrl+arrows move the current item without selecting, Ctrl+Space takes it (KEY-46)
 - [x] New folder (Ctrl+Shift+N) and new empty file, selected and with the name being edited (OPS-33, PAN-81)
 - [x] Rename in place with F2 or the menu (MOD-51, 52)
 - [x] Copy, cut and paste inside Luna, from the keyboard and the menus; what was pasted ends up selected; a cut is forgotten only for what did move (OPS-10, OPS-84)
@@ -42,15 +42,15 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Clipboard shared with other programs: files copied in Luna can be pasted elsewhere and the other way round (`text/uri-list` through `arboard`; `CF_HDROP` on Windows and file URLs on macOS by the same crate, not tried). Missing: the cut mark for other programs (`x-special/gnome-copied-files`, `application/x-kde-cutselection`), so a cut crosses as a copy; a link goes out as the file it points to; not tried by hand against Nautilus or Dolphin
 - [x] Ctrl+Shift+C copies the path (OPS-84)
 - [~] Drag and drop inside the window (DND-01 to 06, 09): the selection onto a folder of the view or of the sidebar moves it, copies it with Ctrl or to another disk, links it with Ctrl+Shift, and sends it to the trash on the trash; Esc leaves it. Missing: the sidebar's drop was not tried (the tests drag inside the view)
-- [~] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**. Done: files another program lets go over the window are taken, where the toolkit tells of them (X11, Windows and macOS, by winit; a test feeds them in, no real drop was tried). Missing, and waiting for a decision: **receiving on Wayland** (winit 0.30 does not tell; cid does it itself with `wl_data_device`, which takes one `unsafe` call and the system's libwayland) and **dragging out** of the window on every system
+- [~] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**. Done: files another program lets go over the window are taken, where the toolkit tells of them (X11, Windows and macOS, by winit; a test feeds them in, no real drop was tried). On Wayland both directions are done by `crates/luna-dnd` (`wl_data_device`; the one crate with `unsafe`) and were tried between two luna-rs windows in a headless sway. Missing: dragging **out** on Windows and macOS; a picture under the pointer outside the window; trying against Nautilus, Dolphin and browsers on niri, Hyprland, GNOME and KDE
 - [ ] Menu of an item and menu of the folder, complete (MNU-01 to 41)
 - [ ] All the shortcuts of the table (KEY-01 to 60)
 - [~] Links: «Crear enlace» in the menu and Ctrl+Shift when dragging, with undo (OPS-32, UND). Missing: «Abrir la carpeta del destino»; on Windows making links asks for a privilege or developer mode (not tried)
 
 ## 2. The rest of the window
 
-- [ ] Tabs (WIN «Pestañas»)
-- [ ] Split view, F3 (WIN «Vista dividida»)
+- [x] Tabs: Ctrl+T, Ctrl+W, Ctrl+Tab and Ctrl+PageUp/Down, the row with two or more, the cross on the current one, the middle button on a tab or on a folder, «Abrir en pestaña nueva», Ctrl+Enter, several folders opened at once; tabs that are not showing keep following their folders (WIN-40 to 44, KEY-04 to 07, 41, 61)
+- [x] Split view: F3 and its button, F6, a click makes a panel the active one, cards with a title, «Abrir en el otro panel», dragging from one panel to the other (WIN-50 to 56, KEY-28, 29). Missing: right click on a panel's title
 - [ ] Compact view (PAN-38)
 - [ ] Tree view (PAN-42, MOD-21)
 - [ ] Columns view (PAN-43)
@@ -65,7 +65,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [ ] Theme followed live; the desktop's font from gsettings (THM «cambio en vivo», THM-17)
 - [ ] Sidebar: add, rename, remove and reorder bookmarks; its menu (SID-21 to 33)
 - [ ] Devices: mount, unmount, eject (SID-08, 09, 22, 24)
-- [ ] Session: windows and tabs remembered; command line (WIN «Ventanas y sesión», CLI)
+- [~] Session: the tabs and the split are saved on closing and come back when started with no folders; several folders on the command line open as tabs (WIN-81 to 83). Missing: the rest of the command line (CLI); Ctrl+N opens another process, not another window of the same one (WIN-80)
 
 ## 3. Finding things
 

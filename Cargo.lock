@@ -1540,6 +1540,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-dnd"
+version = "2.0.0-dev"
+dependencies = [
+ "raw-window-handle",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols-wlr",
+]
+
+[[package]]
 name = "luna-platform"
 version = "2.0.0-dev"
 dependencies = [
@@ -1562,8 +1572,10 @@ dependencies = [
  "fontdb",
  "image",
  "luna-core",
+ "luna-dnd",
  "luna-platform",
  "resvg",
+ "winit",
 ]
 
 [[package]]

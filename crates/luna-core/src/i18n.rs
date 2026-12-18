@@ -69,6 +69,9 @@ const EN: &[(&str, &str)] = &[
     ("Vídeos", "Videos"),
     ("Equipo", "Computer"),
     ("Lugares", "Places"),
+    ("Marcadores", "Bookmarks"),
+    ("Dispositivos", "Devices"),
+    ("Red", "Network"),
     ("Atrás", "Back"),
     ("Adelante", "Forward"),
     ("Subir", "Up"),
@@ -225,4 +228,7 @@ const EN: &[(&str, &str)] = &[
     ("No se pudo crear el enlace a", "Could not create the link to"),
     ("No se pudo quitar el enlace", "Could not remove the link"),
     ("Pegar dentro", "Paste into"),
+    ("Abrir en pestaña nueva", "Open in a new tab"),
+    ("Abrir en el otro panel", "Open in the other panel"),
+    ("Cerrar pestaña (Ctrl+W)", "Close tab (Ctrl+W)"),
 ];

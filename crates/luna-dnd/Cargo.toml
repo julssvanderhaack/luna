@@ -1,0 +1,29 @@
+[package]
+name = "luna-dnd"
+description = "Dragging files between Luna and other programs. The one crate of Luna where `unsafe` is allowed: it takes the window's raw handles."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# Not the workspace's lints: `unsafe` is needed to borrow the window's Wayland
+# connection and surface. Each use says why it is sound.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[dependencies]
+raw-window-handle = "0.6"
+
+# Wayland: the window library (winit 0.30) tells nothing of drag and drop
+# there, so it is asked of the compositor directly, as Cid does.
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+
+# For `examples/raton.rs`, the mouse that tries drag and drop in a compositor
+# made for the test.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+[[example]]
+name = "raton"

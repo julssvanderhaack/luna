@@ -2,8 +2,8 @@
 //! versions of Luna can read the same file. Keys Luna does not know are kept
 //! as they are (SET-03).
 //!
-//! Only plain values are handled yet (text, numbers, `true`/`false`). Qt's
-//! lists and escapes are kept untouched as text; see docs/RUST-PLAN.md.
+//! Plain values (text, numbers, `true`/`false`) and Qt's lists of text
+//! (`list`, `set_list`). Other values are kept untouched as text.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -66,6 +66,68 @@ impl Ini {
         self.get(key).unwrap_or_default().to_string()
     }
 
+    /// A list of texts as Qt writes it: `a, b`, each in quotes when it has
+    /// a comma or the like, `@Invalid()` when empty.
+    pub fn list(&self, key: &str) -> Vec<String> {
+        let raw = self.get(key).unwrap_or_default();
+        if raw.is_empty() || raw == "@Invalid()" {
+            return Vec::new();
+        }
+        let (mut out, mut item, mut quoted, mut was_quoted) = (Vec::new(), String::new(), false, false);
+        let mut chars = raw.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '"' => {
+                    quoted = !quoted;
+                    was_quoted = true;
+                }
+                '\\' => match chars.next() {
+                    Some('n') => item.push('\n'),
+                    Some('t') => item.push('\t'),
+                    Some('x') => {
+                        let mut code = 0u32;
+                        while let Some(d) = chars.peek().and_then(|c| c.to_digit(16)) {
+                            code = code * 16 + d;
+                            chars.next();
+                        }
+                        item.extend(char::from_u32(code));
+                    }
+                    Some(other) => item.push(other),
+                    None => {}
+                },
+                ',' if !quoted => {
+                    out.push(if was_quoted { item.clone() } else { item.trim().to_string() });
+                    item.clear();
+                    was_quoted = false;
+                }
+                // Blanks around an item are not part of it.
+                c if c.is_whitespace() && !quoted && (was_quoted || item.is_empty()) => {}
+                _ => item.push(ch),
+            }
+        }
+        out.push(if was_quoted { item } else { item.trim().to_string() });
+        out
+    }
+
+    pub fn set_list(&mut self, key: &str, items: &[String]) {
+        if items.is_empty() {
+            self.set(key, "@Invalid()");
+            return;
+        }
+        let one = |item: &String| {
+            let plain = !item.is_empty() && item.trim() == item && !item.chars().any(|c| ",;=\"\\".contains(c) || c.is_control());
+            if plain {
+                item.clone()
+            } else {
+                format!(
+                    "\"{}\"",
+                    item.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t")
+                )
+            }
+        };
+        self.set(key, items.iter().map(one).collect::<Vec<_>>().join(", "));
+    }
+
     pub fn set(&mut self, key: &str, value: impl ToString) {
         let (g, k) = Ini::split(key);
         self.groups.entry(g.to_string()).or_default().insert(k.to_string(), value.to_string());
@@ -126,6 +188,30 @@ mod tests {
         assert_eq!(ini.get("look/accent"), Some(""));
         assert_eq!(ini.int("view/sortColumn", 7), 7); // absent: the default
         assert!(ini.bool("look/accent", true)); // not a boolean: the default
+    }
+
+    #[test]
+    fn set_01_lists_as_qt_writes_them() {
+        let ini = Ini::parse(REAL);
+        assert_eq!(ini.list("toolbar/layout"), ["back", "forward", "up", "|", "path", "|", "search", "menu"]);
+        assert!(ini.list("session/tabs").is_empty());
+        let mut ini = Ini::parse("[session]\ntabs=/home/yo, \"/tmp/con, coma\", \"/tmp/caf\\xe9 \\\"x\\\"\"\nnone=@Invalid()\n");
+        assert_eq!(ini.list("session/tabs"), ["/home/yo", "/tmp/con, coma", "/tmp/café \"x\""]);
+        assert!(ini.list("session/none").is_empty());
+        let paths = vec![
+            "/home/yo".to_string(),
+            "/tmp/con, coma".to_string(),
+            " espacio".to_string(),
+            "a\\b=\"c\"".to_string(),
+        ];
+        ini.set_list("session/tabs", &paths);
+        assert_eq!(
+            ini.get("session/tabs"),
+            Some("/home/yo, \"/tmp/con, coma\", \" espacio\", \"a\\\\b=\\\"c\\\"\"")
+        );
+        assert_eq!(Ini::parse(&ini.to_text()).list("session/tabs"), paths);
+        ini.set_list("session/tabs", &[]);
+        assert_eq!(ini.get("session/tabs"), Some("@Invalid()"));
     }
 
     #[test]

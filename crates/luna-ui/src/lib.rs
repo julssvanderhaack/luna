@@ -9,9 +9,11 @@ mod lineicons;
 mod look;
 
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
-/// Opens the window on `start` (or the user's home) and returns when it closes.
-pub fn run(start: Option<PathBuf>) -> Result<(), String> {
+/// Opens the window with a tab on each folder of `start` (with none, the
+/// last session or the user's home) and returns when it closes.
+pub fn run(start: Vec<PathBuf>) -> Result<(), String> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("Luna")
         .with_app_id("luna-rs")
@@ -25,5 +27,31 @@ pub fn run(start: Option<PathBuf>) -> Result<(), String> {
         clipboard_shortcuts: false,
         ..Default::default()
     };
-    eframe::run_native("luna-rs", options, Box::new(move |cc| Ok(Box::new(app::App::new(&cc.egui_ctx, start))))).map_err(|e| e.to_string())
+    // The event loop is ours, to hook up to the system's drag and drop
+    // before the toolkit makes the window and its clipboard (see luna-dnd).
+    let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let slot: Arc<OnceLock<egui::Context>> = Arc::default();
+    let wake = slot.clone();
+    let dnd = luna_dnd::Dnd::listen(&event_loop, move || {
+        if let Some(ctx) = wake.get() {
+            ctx.request_repaint();
+        }
+    });
+    let mut window = eframe::create_native(
+        "luna-rs",
+        options,
+        Box::new(move |cc| {
+            let _ = slot.set(cc.egui_ctx.clone());
+            let mut app = app::App::new(&cc.egui_ctx, start);
+            if let Some(dnd) = dnd {
+                dnd.set_window(cc);
+                app.dnd = Some(dnd);
+            }
+            Ok(Box::new(app))
+        }),
+        &event_loop,
+    );
+    event_loop.run_app(&mut window).map_err(|e| e.to_string())
 }

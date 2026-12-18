@@ -12,6 +12,10 @@ workspace = true
 [dependencies]
 luna-core = { path = "../luna-core" }
 luna-platform = { path = "../luna-platform" }
+luna-dnd = { path = "../luna-dnd" }
+# Only to make the event loop ourselves, so that luna-dnd hooks up before
+# the window exists. The version eframe uses.
+winit = { version = "0.30", default-features = false }
 # The same toolkit and version as Cid.
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
 egui = "0.38"

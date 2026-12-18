@@ -38,10 +38,37 @@ applications (UI-01). As of today:
   by the `drag` crate or by hand.
 
 So UI-01 is reachable, but it is code Luna has to own on each system, and it
-is the one place where `unsafe` or a C-facing crate may be needed. **Phase 0
-of the original plan still applies: prove the drag in both directions before
-building more interface on top.** `luna-core` does not depend on the toolkit,
-so changing it later costs the interface crate only.
+is the one place where `unsafe` or a C-facing crate may be needed.
+
+**Proved on Wayland (2026-12-18).** `crates/luna-dnd` does both directions
+with `wl_data_device` over the window's own connection: it is the one crate
+where `unsafe` is allowed (two calls, to wrap the display and the surface
+the window library hands out), and it links the system's libwayland. Files
+were dragged between two luna-rs windows, onto a folder of the other window,
+onto a folder of the same one, and let go on the empty part of the same view
+(nothing happens, DND-03). Still to do there: a picture that follows the
+pointer outside the window (the drag has no icon surface), and trying it
+against Nautilus, Dolphin and a browser, on niri, Hyprland, GNOME and KDE.
+Windows and macOS can receive (winit) but not yet drag out.
+
+#### Trying drag and drop
+
+In a compositor made for the test, never in the session one works in:
+
+```sh
+export XDG_RUNTIME_DIR=$HOME/.cache/luna-rig; mkdir -p -m 700 $XDG_RUNTIME_DIR
+unset WAYLAND_DISPLAY DISPLAY
+WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 sway -c sway.conf &
+export WAYLAND_DISPLAY=wayland-1 LIBGL_ALWAYS_SOFTWARE=1
+luna-rs /tmp/A & luna-rs /tmp/B &          # sway puts them side by side
+cargo run -p luna-dnd --example raton -- 1280 720 \
+    mover 192 90 pulsar esperar 200 mover 230 140 mover 850 400 esperar 300 soltar
+grim foto.png                               # what it looks like
+```
+
+`sway.conf` needs only `output HEADLESS-1 resolution 1280x720`. `raton` is a
+mouse that is not there (`zwlr_virtual_pointer`); the runtime folder must
+have a short path or sway cannot make its socket.
 
 ## Where REQUISITOS-RUST.md does not match Luna 1.5.1
 
@@ -202,7 +229,7 @@ hang from «Ajustes» in the menu meanwhile).
 Tests are named after the requirement they check (`mod_40_order_in_spanish`).
 
 ```sh
-cargo test          # 80 tests (two more, which use the real trash and clipboard, only with `-- --ignored`)
+cargo test          # 87 tests (two more, which use the real trash and clipboard, only with `-- --ignored`)
 cargo run           # opens luna-rs in your home folder
 ```
 

@@ -220,6 +220,12 @@ enum Act {
     Link,
     /// Into the one folder that is selected.
     PasteInto,
+    /// KEY-41: the selection opens, its folders in tabs of their own.
+    OpenInTabs,
+    /// KEY-61: a folder in a tab in the background.
+    NewTab(PathBuf),
+    /// WIN-56.
+    OpenInOther(PathBuf),
 }
 
 /// What a job is for, which decides where its result is recorded.
@@ -293,6 +299,17 @@ struct Clip {
     published: Vec<PathBuf>,
 }
 
+/// PAN-15: the rubber band. Where it began is kept in the view's own
+/// coordinates (from the top of everything it holds), so that it stays put
+/// while the view scrolls under it.
+struct Band {
+    /// Where the button went down, on the screen; `None` once `from` is set.
+    pressed: Option<Pos2>,
+    from: egui::Vec2,
+    /// What was selected when it began with Ctrl or Shift.
+    kept: Vec<PathBuf>,
+}
+
 /// A name being edited in its place (MOD-51).
 struct Renaming {
     path: PathBuf,
@@ -327,9 +344,18 @@ pub struct App {
     home: Option<PathBuf>,
     owners: RefCell<HashMap<u32, String>>,
 
+    /// The active panel is these fields themselves; the rest wait in
+    /// `other` and `tabs` (see panes.rs).
     path: PathBuf,
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
+    /// The panel of this tab that is not the active one, when split.
+    other: Option<panes::Pane>,
+    /// The active panel is the one on the right.
+    right_active: bool,
+    /// Every tab in its order; the slot of the one showing is empty.
+    tabs: Vec<Option<panes::Tab>>,
+    tab: usize,
 
     /// The folder as listed, and what is shown of it, in order.
     listed: Vec<Entry>,
@@ -341,12 +367,25 @@ pub struct App {
     renaming_drawn: bool,
     shot_hook: bool,
     shot_hook_done: bool,
+    /// PAN-15: the rubber band, from when it begins on the empty part of
+    /// the view until the button goes up.
+    band: Option<Band>,
     /// DND-01: what is being dragged, and the folder under the pointer that
     /// would take it (found again in each frame) with where it is drawn.
     dragging: Option<Vec<PathBuf>>,
     drop_target: Option<(PathBuf, Rect)>,
     /// Files of another program are over the window (DND-04).
     foreign_drag: bool,
+    /// The system's drag and drop, where luna-dnd knows it (Wayland).
+    pub(crate) dnd: Option<luna_dnd::Dnd>,
+    /// What is dragged went out to the system: it ends when the system says.
+    system_drag: bool,
+    /// The button that began it will never be seen going up: tell the toolkit.
+    let_go: bool,
+    dnd_over: bool,
+    /// Let go on the window, by the system's drag: the files, whether to
+    /// copy, and whether they are this window's own.
+    landed: Option<(Vec<PathBuf>, bool, bool)>,
     clip: Option<Clip>,
     /// The system's clipboard, which other programs share.
     system_clip: Option<luna_platform::clipboard::Clipboard>,
@@ -408,8 +447,19 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, start: Option<PathBuf>) -> App {
+    /// WIN-82, CLI: each folder given opens in a tab; with none, the tabs
+    /// of the last session.
+    pub fn new(ctx: &egui::Context, folders: Vec<PathBuf>) -> App {
+        let mut folders = folders.into_iter();
+        let start = folders.next();
+        let restore = start.is_none();
         let mut app = App::with_settings(ctx, start, luna_platform::config_file());
+        for folder in folders.filter_map(|p| std::fs::canonicalize(p).ok()).filter(|p| p.is_dir()) {
+            app.new_tab(ctx, folder, false);
+        }
+        if restore {
+            app.restore_session(ctx);
+        }
         // Only the real window: the tests must not touch the user's clipboard.
         app.system_clip = luna_platform::clipboard::Clipboard::new();
         app
@@ -448,6 +498,10 @@ impl App {
             path: PathBuf::new(),
             back: Vec::new(),
             forward: Vec::new(),
+            other: None,
+            right_active: false,
+            tabs: vec![None],
+            tab: 0,
             listed: Vec::new(),
             shown: Vec::new(),
             selection: Selection::default(),
@@ -455,9 +509,15 @@ impl App {
             renaming_drawn: false,
             shot_hook: false,
             shot_hook_done: false,
+            band: None,
             dragging: None,
             drop_target: None,
             foreign_drag: false,
+            dnd: None,
+            system_drag: false,
+            let_go: false,
+            dnd_over: false,
+            landed: None,
             clip: None,
             system_clip: None,
             history: History::default(),
@@ -634,7 +694,7 @@ impl App {
 
     fn toggle_hidden(&mut self) {
         self.filter.show_hidden = !self.filter.show_hidden;
-        self.arrange();
+        self.arrange_all();
         self.save_settings();
     }
 
@@ -1147,6 +1207,17 @@ impl App {
                 Act::Paste => self.paste(ctx),
                 Act::DeleteForGood => self.delete_for_good(ctx),
                 Act::Undo => self.undo(ctx),
+                Act::OpenInTabs => {
+                    for e in self.selected() {
+                        if e.is_dir {
+                            self.new_tab(ctx, e.path, false);
+                        } else {
+                            self.activate(ctx, &e);
+                        }
+                    }
+                }
+                Act::NewTab(path) => self.new_tab(ctx, path, false),
+                Act::OpenInOther(path) => self.open_in_other(ctx, path),
                 Act::Link => {
                     let (sources, folder) = (self.selected().into_iter().map(|e| e.path).collect(), self.path.clone());
                     self.link(ctx, sources, &folder);
@@ -1373,7 +1444,56 @@ impl App {
         if !told && !out.errors.is_empty() && !(out.cancelled && out.errors.len() == 1) {
             self.problems = out.errors;
         }
+        // WIN-92: every panel is listed again.
         self.reload(ctx);
+        self.each_other(|app| app.refresh(ctx));
+    }
+
+    /// Could what is in the air be let go on this folder? Not on itself.
+    fn takes_drop(&self, folder: &Path) -> bool {
+        match &self.dragging {
+            Some(dragged) => !dragged.iter().any(|d| d == folder),
+            None => self.foreign_drag,
+        }
+    }
+
+    /// What the system's drag and drop has to say goes in as if the mouse
+    /// had done it: while something is dragged over the window, the window
+    /// hears nothing from the mouse itself.
+    fn take_dnd(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let Some(dnd) = &self.dnd else { return };
+        let zoom = ctx.zoom_factor().max(0.1);
+        let at = |x: f64, y: f64| egui::pos2(x as f32 / zoom, y as f32 / zoom);
+        if std::mem::take(&mut self.let_go) {
+            if let Some(pos) = ctx.pointer_latest_pos() {
+                raw.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: ctx.input(|i| i.modifiers),
+                });
+            }
+        }
+        for event in dnd.poll() {
+            match event {
+                luna_dnd::Event::Over { x, y } => {
+                    raw.events.push(egui::Event::PointerMoved(at(x, y)));
+                    self.dnd_over = true;
+                }
+                luna_dnd::Event::Left => {
+                    raw.events.push(egui::Event::PointerGone);
+                    self.dnd_over = false;
+                }
+                luna_dnd::Event::Dropped { paths, x, y, action, own } => {
+                    raw.events.push(egui::Event::PointerMoved(at(x, y)));
+                    self.landed = Some((paths, action == luna_dnd::Action::Copy, own));
+                }
+                luna_dnd::Event::Ended => {
+                    self.system_drag = false;
+                    self.dragging = None;
+                }
+            }
+        }
     }
 
     /// What is being dragged follows the pointer, and goes where it is let go.
@@ -1387,19 +1507,37 @@ impl App {
             let dropped: Vec<PathBuf> = i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| p.is_absolute()).collect();
             (!i.raw.hovered_files.is_empty(), dropped, i.modifiers)
         });
-        self.foreign_drag = hovering;
-        if !dropped.is_empty() && !self.in_trash() && self.error.is_none() {
+        self.foreign_drag = hovering || self.dnd_over;
+        // The same by the system's drag (luna-dnd), which also says whether
+        // a copy was asked for and whether the files are this window's own.
+        let (dropped, modifiers, own) = match self.landed.take() {
+            Some((paths, copy, own)) => {
+                self.dnd_over = false;
+                let mut modifiers = modifiers;
+                modifiers.command |= copy;
+                modifiers.ctrl |= copy;
+                (paths, modifiers, own)
+            }
+            None => (dropped, modifiers, false),
+        };
+        if own {
+            // DND-03: in its own window, only onto a folder.
+            self.dragging = None;
+            if let Some((folder, _)) = &target {
+                self.dropped(ctx, dropped, folder.clone(), modifiers);
+            }
+        } else if !dropped.is_empty() && !self.in_trash() && self.error.is_none() {
             let folder = target.as_ref().map_or_else(|| self.path.clone(), |t| t.0.clone());
             // What is already in that folder stays as it is, as in DND-03.
-            let new: Vec<PathBuf> = dropped.into_iter().filter(|p| p.parent() != Some(folder.as_path())).collect();
+            let new: Vec<PathBuf> = dropped.into_iter().filter(|p| p.parent() != Some(folder.as_path()) && *p != folder).collect();
             self.dropped(ctx, new, folder, modifiers);
         }
-        let Some(count) = self.dragging.as_ref().map(Vec::len) else { return };
         let t = self.theme.clone();
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("arrastre")));
         if let Some((_, rect)) = &target {
             painter.rect_stroke(rect.shrink(1.0), look::RADIUS_SMALL, Stroke::new(1.5, c(t.accent)), egui::StrokeKind::Inside);
         }
+        let Some(count) = self.dragging.as_ref().map(Vec::len) else { return };
         if let Some(pos) = ctx.pointer_latest_pos() {
             let text = match self.dragging.as_deref() {
                 Some([one]) => one.file_name().unwrap_or(one.as_os_str()).to_string_lossy().into_owned(),
@@ -1417,7 +1555,7 @@ impl App {
             });
         }
         let (released, modifiers) = ctx.input(|i| (i.pointer.any_released() || !i.pointer.any_down(), i.modifiers));
-        if released {
+        if released && !self.system_drag {
             let paths = self.dragging.take().unwrap_or_default();
             if let Some((folder, _)) = target {
                 self.dropped(ctx, paths, folder, modifiers);
@@ -1657,16 +1795,13 @@ impl App {
             self.activate(ctx, one);
             return;
         }
-        let mut folders = false;
+        // Several at once: each folder in a tab of its own.
         for e in &picked {
             if e.is_dir {
-                folders = true;
+                self.new_tab(ctx, e.path.clone(), false);
             } else {
                 self.activate(ctx, e);
             }
-        }
-        if folders {
-            self.note = Some(self.t("Varias carpetas a la vez se abrirán en pestañas, que aún no hay.").to_string());
         }
     }
 
@@ -1854,6 +1989,31 @@ impl App {
         } else if pressed(ctrl, Key::V) {
             self.acts.push(Act::Paste);
         }
+        // KEY-04 to 07; with Shift first, or Ctrl+Tab would take it.
+        if pressed(ctrl | shift, Key::Tab) || pressed(ctrl, Key::PageUp) {
+            self.step_tab(ctx, -1);
+        } else if pressed(ctrl, Key::Tab) || pressed(ctrl, Key::PageDown) {
+            self.step_tab(ctx, 1);
+        } else if pressed(ctrl, Key::T) {
+            self.new_tab(ctx, self.path.clone(), true);
+        } else if pressed(ctrl, Key::W) {
+            self.close_tab(ctx, self.tab);
+        } else if pressed(none, Key::F3) {
+            self.toggle_split(ctx);
+        } else if pressed(none, Key::F6) {
+            self.switch_pane();
+        } else if pressed(ctrl, Key::Q) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if pressed(alt, Key::Home) {
+            if let Some(home) = self.home.clone() {
+                self.go(ctx, home); // KEY-03
+            }
+        } else if pressed(ctrl, Key::Enter) {
+            self.acts.push(Act::OpenInTabs); // KEY-41; before Intro alone
+        } else if pressed(ctrl, Key::R) {
+            self.reload(ctx); // KEY-09
+        }
         if pressed(alt, Key::ArrowLeft) {
             self.go_back(ctx);
         } else if pressed(alt, Key::ArrowRight) {
@@ -1910,11 +2070,23 @@ impl App {
         ];
         let step = ctx.input_mut(|i| {
             let extend = i.modifiers.shift;
-            moves.into_iter().find(|(key, _)| i.consume_key(none, *key)).map(|(_, by)| (by, extend))
+            moves.into_iter().find_map(|(key, by)| {
+                if i.consume_key(none, key) {
+                    Some((by, extend, false))
+                } else {
+                    i.consume_key(ctrl, key).then_some((by, false, true))
+                }
+            })
         });
-        if let Some((by, extend)) = step {
-            self.selection.step(&self.shown, by, extend);
-            self.scroll_to_current = true;
+        match step {
+            // With Ctrl the current item moves and the selection stays.
+            Some((by, _, true)) => self.selection.walk(&self.shown, by),
+            Some((by, extend, false)) => self.selection.step(&self.shown, by, extend),
+            None => {}
+        }
+        self.scroll_to_current |= step.is_some();
+        if pressed(ctrl, Key::Space) {
+            self.selection.toggle_current();
         }
     }
 
@@ -2013,7 +2185,9 @@ impl App {
         if self.menu_row(ui, "newtab", self.t("Ventana nueva"), "Ctrl+N", true) {
             self.new_window();
         }
-        self.menu_row(ui, "newtab", self.t("Pestaña nueva"), "Ctrl+T", false);
+        if self.menu_row(ui, "newtab", self.t("Pestaña nueva"), "Ctrl+T", true) {
+            self.new_tab(&ctx, self.path.clone(), true);
+        }
         if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Shift+N", !self.in_trash()) {
             self.acts.push(Act::NewFolder);
         }
@@ -2047,7 +2221,7 @@ impl App {
                     if ui.radio(self.lang == lang, name).clicked() {
                         self.lang = lang;
                         self.names = NameOrder::new(lang);
-                        self.arrange();
+                        self.arrange_all();
                         self.save_settings();
                         ui.close();
                     }
@@ -2056,7 +2230,7 @@ impl App {
             let mut first = self.order.folders_first;
             if ui.checkbox(&mut first, first_label).changed() {
                 self.order.folders_first = first;
-                self.arrange();
+                self.arrange_all();
                 self.save_settings();
             }
             let mut right = self.sidebar_right;
@@ -2491,8 +2665,7 @@ impl App {
     /// over it.
     fn dropping_on(&self, row: Response, folder: Option<&PathBuf>, dropping: &mut Option<(PathBuf, Rect)>) -> Response {
         if let Some(folder) = folder {
-            let over = self.foreign_drag || self.dragging.as_ref().is_some_and(|d| !d.contains(folder));
-            if row.contains_pointer() && over {
+            if row.contains_pointer() && self.takes_drop(folder) {
                 *dropping = Some((folder.clone(), row.rect));
             }
         }
@@ -2709,8 +2882,12 @@ impl App {
             self.sidebar_visible = !self.sidebar_visible;
             self.save_settings();
         }
-        if self.tool(ui, button(1), "split", 14.0, true, false, self.t("Vista dividida (F3)")).clicked() {
-            self.not_yet();
+        if self
+            .tool(ui, button(1), "split", 14.0, true, self.is_split(), self.t("Vista dividida (F3)"))
+            .clicked()
+        {
+            let ctx = ui.ctx().clone();
+            self.toggle_split(&ctx);
         }
         let name = VIEWS.iter().find(|v| v.2 == Some(self.view)).map(|v| v.1).unwrap_or("Lista");
         let tip = format!("{}: {}", self.t("Modo de vista"), self.t(name));
@@ -2767,9 +2944,35 @@ impl App {
         }
         // A click on the empty part of the view drops the selection; the
         // items, added later, take theirs first.
-        let empty = ui.interact(ui.available_rect_before_wrap(), ui.scope_id().with("vacio"), Sense::click());
+        let empty = ui.interact(ui.available_rect_before_wrap(), ui.scope_id().with("vacio"), Sense::click_and_drag());
         if empty.clicked() || empty.secondary_clicked() {
             self.selection.clear();
+        }
+        if empty.drag_started_by(egui::PointerButton::Primary) {
+            let (pressed, mods) = ui.input(|i| (i.pointer.press_origin(), i.modifiers));
+            let kept = if mods.command || mods.shift {
+                self.selection.entries(&self.shown).map(|e| e.path.clone()).collect()
+            } else {
+                Vec::new()
+            };
+            self.band = pressed.map(|p| Band {
+                pressed: Some(p),
+                from: egui::Vec2::ZERO,
+                kept,
+            });
+        }
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.band = None;
+        }
+        // DND-02, DND-04: what comes from another folder (the other panel,
+        // another window) can be let go on the view itself; a folder under
+        // the pointer, drawn later, takes it instead.
+        let from_elsewhere = self
+            .dragging
+            .as_ref()
+            .is_some_and(|d| d.iter().any(|p| p.parent() != Some(self.path.as_path())));
+        if from_elsewhere && empty.contains_pointer() && !self.in_trash() {
+            self.drop_target = Some((self.path.clone(), empty.rect));
         }
         // MNU-41, the part of it there is.
         egui::Popup::context_menu(&empty).show(|ui| {
@@ -2828,6 +3031,9 @@ impl App {
         let selected = self.selection.contains(&e.path);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, e.display_name()));
         let mods = resp.ctx.input(|i| i.modifiers);
+        if resp.middle_clicked() && e.is_dir {
+            self.acts.push(Act::NewTab(e.path.clone())); // KEY-61
+        }
         if resp.double_clicked() {
             self.acts.push(Act::Open(e.clone()));
         } else if resp.clicked() {
@@ -2845,12 +3051,16 @@ impl App {
             if !self.selection.contains(&e.path) {
                 self.selection.only(&e.path);
             }
-            self.dragging = Some(self.selection.entries(shown).map(|e| e.path.clone()).collect());
+            let paths: Vec<PathBuf> = self.selection.entries(shown).map(|e| e.path.clone()).collect();
+            // DND-01: out to the system where it can be, so that it can be
+            // let go on other programs too.
+            self.system_drag = self.dnd.as_ref().is_some_and(|dnd| dnd.start_drag(&paths));
+            self.let_go = self.system_drag;
+            self.dragging = Some(paths);
         }
         // DND-02, DND-03: in its own view only a folder that is not being
         // dragged takes it.
-        let over = self.foreign_drag || self.dragging.as_ref().is_some_and(|d| !d.contains(&e.path));
-        if e.is_dir && resp.contains_pointer() && over {
+        if e.is_dir && resp.contains_pointer() && self.takes_drop(&e.path) {
             self.drop_target = Some((e.path.clone(), resp.rect));
         }
         // The menu is for the selection; on an item outside it, for that one.
@@ -2862,6 +3072,14 @@ impl App {
             let one = self.selection.len() == 1;
             if self.menu_row(ui, "open", self.t("Abrir"), "Intro", true) {
                 self.acts.push(Act::OpenSelected);
+            }
+            if one && e.is_dir {
+                if self.menu_row(ui, "newtab", self.t("Abrir en pestaña nueva"), "Ctrl+Intro", true) {
+                    self.acts.push(Act::NewTab(e.path.clone()));
+                }
+                if self.menu_row(ui, "split", self.t("Abrir en el otro panel"), "", true) {
+                    self.acts.push(Act::OpenInOther(e.path.clone()));
+                }
             }
             if self.menu_row(ui, "edit", self.t("Renombrar…"), "F2", one && !self.in_trash()) {
                 self.acts.push(Act::Rename);
@@ -2935,6 +3153,38 @@ impl App {
             return;
         }
         self.renaming = Some(r);
+    }
+
+    /// PAN-15: the rubber band on the screen, if there is one. `top` is
+    /// where the first row of the view would be. Near the upper and lower
+    /// edges the view scrolls under it.
+    fn band_rect(&mut self, ui: &egui::Ui, top: f32) -> Option<Rect> {
+        let band = self.band.as_mut()?;
+        let origin = pos2(ui.max_rect().left(), top);
+        if let Some(pressed) = band.pressed.take() {
+            band.from = pressed - origin;
+        }
+        let pointer = ui.input(|i| i.pointer.latest_pos())?;
+        let clip = ui.clip_rect();
+        let over = (clip.top() + 24.0 - pointer.y).max(0.0) - (pointer.y - clip.bottom() + 24.0).max(0.0);
+        if over != 0.0 {
+            ui.scroll_with_delta(vec2(0.0, over.clamp(-24.0, 24.0)));
+            ui.ctx().request_repaint();
+        }
+        let rect = Rect::from_two_pos(origin + band.from, pointer);
+        let t = &self.theme;
+        let p = ui.painter().with_clip_rect(clip);
+        p.rect_filled(rect, 0, alpha(t.accent, 40));
+        p.rect_stroke(rect, 0, Stroke::new(1.0, c(t.accent)), egui::StrokeKind::Inside);
+        Some(rect)
+    }
+
+    /// The current item, when the keyboard left it outside the selection
+    /// (KEY-46 with Ctrl), is told by a thin frame.
+    fn current_mark(&self, p: &Painter, rect: Rect, e: &Entry) {
+        if self.selection.current() == Some(e.path.as_path()) && !self.selection.contains(&e.path) {
+            p.rect_stroke(rect, look::RADIUS_SMALL, Stroke::new(1.0, c(self.theme.fg_dim)), egui::StrokeKind::Inside);
+        }
     }
 
     /// The view scrolls until the current item is in sight (PAN-15). `top`
@@ -3028,7 +3278,7 @@ impl App {
                 self.order.column = column;
                 self.order.descending = false;
             }
-            self.arrange();
+            self.arrange_all();
             self.save_settings();
         }
 
@@ -3041,8 +3291,20 @@ impl App {
             .auto_shrink([false, false])
             .show_rows(ui, row_h, shown.len(), |ui, range| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                let top = ui.max_rect().top() - range.start as f32 * row_h;
                 if let (true, Some(row)) = (self.scroll_to_current, current) {
-                    self.scroll_to(ui, ui.max_rect().top() - range.start as f32 * row_h, row, row_h);
+                    self.scroll_to(ui, top, row, row_h);
+                }
+                if let Some(band) = self.band_rect(ui, top) {
+                    // Every row the band reaches, in sight or not.
+                    let row = |y: f32| ((y - top) / row_h).floor().max(0.0) as usize;
+                    let hits = if band.bottom() < top {
+                        0..0
+                    } else {
+                        row(band.top())..(row(band.bottom()) + 1).min(shown.len())
+                    };
+                    let kept = self.band.as_ref().map(|b| b.kept.clone()).unwrap_or_default();
+                    self.selection.band(&shown, &kept, hits);
                 }
                 for i in range {
                     let e = &shown[i];
@@ -3056,6 +3318,7 @@ impl App {
                     } else if resp.hovered() {
                         p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.fg, 18));
                     }
+                    self.current_mark(p, mark, e);
                     self.file_icon(
                         p,
                         Rect::from_center_size(pos2(rect.left() + 4.0 + icon / 2.0, rect.center().y), vec2(icon, icon)),
@@ -3127,8 +3390,21 @@ impl App {
             .auto_shrink([false, false])
             .show_rows(ui, cell.y, rows, |ui, range| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                let top = ui.max_rect().top() - range.start as f32 * cell.y;
                 if let (true, Some(at)) = (self.scroll_to_current, current) {
-                    self.scroll_to(ui, ui.max_rect().top() - range.start as f32 * cell.y, at / per_row, cell.y);
+                    self.scroll_to(ui, top, at / per_row, cell.y);
+                }
+                if let Some(band) = self.band_rect(ui, top) {
+                    // PAN-16: an item is its icon and its name, not its
+                    // whole cell; the name is taken as one line here.
+                    let left = ui.max_rect().left();
+                    let hits = (0..shown.len()).filter(|i| {
+                        let middle = pos2(left + (i % per_row) as f32 * cell.x + cell.x / 2.0, top + (i / per_row) as f32 * cell.y);
+                        let item = Rect::from_min_size(pos2(middle.x - icon / 2.0 - 7.0, middle.y), vec2(icon + 14.0, icon + 14.0 + line_h));
+                        band.intersects(item)
+                    });
+                    let kept = self.band.as_ref().map(|b| b.kept.clone()).unwrap_or_default();
+                    self.selection.band(&shown, &kept, hits);
                 }
                 for row in range {
                     let (band, _) = ui.allocate_exact_size(vec2(ui.available_width(), cell.y), Sense::hover());
@@ -3156,6 +3432,7 @@ impl App {
                         } else if resp.hovered() {
                             p.rect_filled(item, 3, alpha(t.accent, 28));
                         }
+                        self.current_mark(p, item, e);
                         self.file_icon(
                             p,
                             Rect::from_min_size(pos2(space.center().x - icon / 2.0, space.top() + 6.0), vec2(icon, icon)),
@@ -3199,6 +3476,14 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
     }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.take_dnd(ctx, raw);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_session(); // WIN-81
+    }
 }
 
 impl App {
@@ -3207,22 +3492,17 @@ impl App {
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.take_listings(&ctx);
+        self.each_other(|app| {
+            app.take_listings(&ctx);
+            app.refresh_when_due(&ctx);
+        });
         self.poll_jobs(&ctx);
         self.refresh_when_due(&ctx);
         self.keys(&ctx);
         self.renaming_drawn = false;
 
         // WIN-06: «<place> — Luna».
-        let place = if Some(&self.path) == self.home.as_ref() {
-            self.t("Carpeta personal").to_string()
-        } else if Some(&self.path) == self.trash.as_ref() {
-            self.t("Papelera").to_string()
-        } else {
-            self.path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| self.path.to_string_lossy().into_owned())
-        };
+        let place = self.place_name(&self.path.clone());
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{place} — Luna")));
 
         let t = self.theme.clone();
@@ -3241,6 +3521,17 @@ impl App {
             .show(ui, |ui| self.header(ui));
         let r = header.response.rect;
         ui.painter().hline(r.x_range(), r.bottom() - 0.5, line);
+
+        // WIN-02, WIN-41: the row of tabs, only with two or more.
+        if self.tab_count() >= 2 {
+            let tabs = egui::Panel::top("pestañas")
+                .frame(dark)
+                .show_separator_line(false)
+                .resizable(false)
+                .show(ui, |ui| self.tab_row(ui));
+            let r = tabs.response.rect;
+            ui.painter().hline(r.x_range(), r.bottom() - 0.5, line);
+        }
 
         let status = egui::Panel::bottom("estado")
             .frame(dark.inner_margin(egui::Margin {
@@ -3285,7 +3576,7 @@ impl App {
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(c(t.bg)))
-            .show(ui, |ui| self.view(ui));
+            .show(ui, |ui| self.panels(ui));
         if self.about_open {
             self.about(&ctx);
         }
@@ -3302,6 +3593,9 @@ impl App {
         self.run_acts(&ctx);
     }
 }
+
+#[path = "panes.rs"]
+mod panes;
 
 #[cfg(test)]
 #[path = "app_tests.rs"]

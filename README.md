@@ -243,7 +243,7 @@ con el Luna instalado. Está en desarrollo: **no lo uses todavía para trabajar.
 ```sh
 cargo run                 # abre luna-rs en la carpeta personal
 cargo run -- ~/Descargas  # o en la que le digas
-cargo test                # 80 pruebas
+cargo test                # 87 pruebas
 ```
 
 En Linux hacen falta las bibliotecas habituales de una ventana winit/glow (Wayland o
@@ -259,8 +259,8 @@ libres de siempre (Catppuccin, Nord, Tokyo Night, Gruvbox, Dracula, Solarized…
 paletas de Omarchy, además de seguir el tema del sistema. Los iconos salen del tema de
 iconos del escritorio y, si falta alguno, de los Yaru incluidos.
 
-**Qué falta:** casi todo lo demás de «Qué hace». Arrastrar desde y hacia otros programas
-(dentro de la ventana ya se puede), pestañas,
+**Qué falta:** casi todo lo demás de «Qué hace». Arrastrar hacia otros programas en Windows y macOS
+(en Wayland ya se puede en los dos sentidos), pestañas,
 vista dividida, terminal, vista previa, servidores, buscar, Recientes y Destacados, las
 vistas compacta, de árbol y de columnas, y la ventana de ajustes.
 Lo que ya se ve en la ventana pero aún no funciona aparece atenuado o avisa de ello.
@@ -274,6 +274,7 @@ ajustes, temas, iconos, nombres) y, sin pantalla, la ventana manejada con clics 
 |---|---|
 | `crates/luna-core` | Listar, ordenar, filtrar, formatos, ajustes y temas. No sabe nada de ventanas ni del sistema. |
 | `crates/luna-platform` | Lo que se pide al sistema: carpetas del usuario, volúmenes, papelera, abrir archivos. |
+| `crates/luna-dnd` | Arrastrar archivos desde y hacia otros programas (Wayland). El único con `unsafe`. |
 | `crates/luna-ui` | La ventana (egui). |
 | `crates/luna` | El ejecutable `luna-rs`. |
 

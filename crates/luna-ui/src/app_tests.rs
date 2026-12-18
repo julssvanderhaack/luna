@@ -22,8 +22,11 @@ fn window(test: &str, mode: i64, items: &[&str]) -> Window {
     let dir = base.join("carpeta");
     for item in items {
         match item.strip_suffix('/') {
-            Some(folder) => std::fs::create_dir(dir.join(folder)).unwrap(),
-            None => std::fs::write(dir.join(item), b"hola").unwrap(),
+            Some(folder) => std::fs::create_dir_all(dir.join(folder)).unwrap(),
+            None => {
+                std::fs::create_dir_all(dir.join(item).parent().unwrap()).unwrap();
+                std::fs::write(dir.join(item), b"hola").unwrap();
+            }
         }
     }
     let settings = base.join("luna.conf");
@@ -54,6 +57,10 @@ fn window(test: &str, mode: i64, items: &[&str]) -> Window {
 impl Window {
     fn app(&self) -> &App {
         self.h.state().as_ref().expect("the first frame makes the window")
+    }
+
+    fn app_mut(&mut self) -> &mut App {
+        self.h.state_mut().as_mut().expect("the first frame makes the window")
     }
 
     /// Draws frames until `done`, for what comes from other threads.
@@ -627,6 +634,155 @@ fn ops_32_links_from_the_menu_and_by_dragging() {
     w.until_jobs_end();
     assert_eq!(std::fs::read(w.dir.join("sub/a.txt")).unwrap(), b"hola");
     assert_eq!(w.on_disk(), "a.txt sub");
+}
+
+#[test]
+fn pan_15_the_rubber_band_and_ctrl_arrows() {
+    for mode in [2, 0] {
+        let mut w = window(&format!("band{mode}"), mode, &["a.txt", "b.txt", "c.txt", "d.txt"]);
+        // From the empty part under and right of everything, up to the
+        // second item: in the list it takes the rows it crosses, in the
+        // icons what it touches.
+        let b = w.h.get_by_label("b.txt").rect().center();
+        let d = w.h.get_by_label("d.txt").rect();
+        let from = egui::pos2(d.center().x, d.bottom() + 100.0);
+        w.h.hover_at(from);
+        w.h.step();
+        w.h.event(egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: NONE,
+        });
+        w.h.step();
+        for part in [0.3, 0.7, 1.0] {
+            w.h.hover_at(from + (b - from) * part);
+            w.h.step();
+        }
+        w.h.step();
+        assert!(w.app().band.is_some());
+        let expected = "b.txt c.txt d.txt";
+        assert_eq!(w.selected(), expected, "view {mode}");
+        w.h.event(egui::Event::PointerButton {
+            pos: b,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: NONE,
+        });
+        w.h.step();
+        w.h.step();
+        assert!(w.app().band.is_none());
+        assert_eq!(w.selected(), expected);
+        // KEY-46: Ctrl+arrow moves the current item only; Ctrl+Space takes it.
+        w.click("a.txt", NONE);
+        w.key(CTRL, Key::ArrowDown);
+        w.key(CTRL, Key::ArrowDown);
+        assert_eq!(w.selected(), "a.txt");
+        w.key(CTRL, Key::Space);
+        assert_eq!(w.selected(), if mode == 2 { "a.txt c.txt" } else { "a.txt d.txt" });
+    }
+}
+
+#[test]
+fn win_40_tabs() {
+    let mut w = window("tabs", 2, &["a.txt", "sub/dentro.txt", "otra/"]);
+    assert_eq!(w.app().tab_count(), 1);
+    // Ctrl+T: a new tab on the same folder, showing (WIN-42).
+    w.key(CTRL, Key::T);
+    w.settle();
+    assert_eq!((w.app().tab_count(), w.app().tab), (2, 1));
+    assert_eq!(w.shown(), "otra sub a.txt");
+    // Each tab goes its own way.
+    w.click("sub", NONE);
+    w.key(NONE, Key::Enter);
+    w.settle();
+    assert_eq!(w.shown(), "dentro.txt");
+    w.key(CTRL, Key::Tab);
+    w.settle();
+    assert_eq!((w.app().tab, w.shown().as_str()), (0, "otra sub a.txt"));
+    // What changes in a tab that is not showing is there when it comes back.
+    std::fs::write(w.dir.join("sub/nuevo.txt"), b"x").unwrap();
+    // (Frames go by while it waits, as in the window; the tab is listed
+    // again without being shown.)
+    for _ in 0..12 {
+        std::thread::sleep(Duration::from_millis(50));
+        w.h.step();
+    }
+    w.key(CTRL | SHIFT, Key::Tab);
+    w.settle();
+    assert_eq!((w.app().tab, w.shown().as_str()), (1, "dentro.txt nuevo.txt"));
+    // A click on the row of tabs; the middle button on a folder opens one
+    // in the background (KEY-61).
+    w.h.get_by_role_and_label(egui::accesskit::Role::Tab, &w.dir.file_name().unwrap().to_string_lossy())
+        .click();
+    w.settle();
+    assert_eq!(w.app().tab, 0);
+    w.h.get_by_label("otra").click_button(egui::PointerButton::Middle);
+    w.settle();
+    assert_eq!((w.app().tab_count(), w.app().tab), (3, 0));
+    // Ctrl+W closes the one showing; the last one would close the window.
+    w.key(CTRL, Key::W);
+    w.settle();
+    assert_eq!((w.app().tab_count(), w.app().tab, w.shown().as_str()), (2, 0, "dentro.txt nuevo.txt"));
+    // WIN-81: the session is the first panel of each tab.
+    w.app_mut().save_session();
+    let sub = w.dir.join("sub").to_string_lossy().into_owned();
+    let otra = w.dir.join("otra").to_string_lossy().into_owned();
+    assert_eq!(w.app().settings.list("session/tabs"), [sub, otra]);
+}
+
+#[test]
+fn win_50_the_split_view() {
+    let mut w = window("split", 2, &["a.txt", "sub/dentro.txt"]);
+    // F3: a second panel on the same folder, and it is the active one.
+    w.key(NONE, Key::F3);
+    w.settle();
+    assert!(w.app().is_split() && w.app().right_active);
+    // It goes into «sub»; the first one stays where it was.
+    let right = |w: &Window| {
+        w.h.get_all_by_label("sub")
+            .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+            .unwrap()
+            .rect()
+            .center()
+    };
+    let at = right(&w);
+    w.h.hover_at(at);
+    w.h.step();
+    w.h.drag_at(at);
+    w.h.drop_at(at);
+    w.settle();
+    w.key(NONE, Key::Enter);
+    w.settle();
+    assert_eq!(w.shown(), "dentro.txt");
+    assert_eq!(w.app().other_path(), Some(w.dir.as_path()));
+    // F6 passes to the other panel (KEY-29); so does a click on it (WIN-55).
+    w.key(NONE, Key::F6);
+    w.settle();
+    assert_eq!((w.shown().as_str(), w.app().right_active), ("sub a.txt", false));
+    w.h.get_by_label("dentro.txt").click();
+    w.settle();
+    assert_eq!((w.selected().as_str(), w.app().right_active), ("dentro.txt", true));
+    // Dragged from one panel onto the empty part of the other, it moves there (DND-04).
+    let from = w.h.get_by_label("dentro.txt").rect().center();
+    let to = w.h.get_by_label("a.txt").rect().center() + egui::vec2(0.0, 200.0);
+    w.h.hover_at(from);
+    w.h.step();
+    w.h.drag_at(from);
+    w.h.step();
+    for part in [0.3, 0.7, 1.0] {
+        w.h.hover_at(from + (to - from) * part);
+        w.h.step();
+    }
+    w.h.drop_at(to);
+    w.h.step();
+    w.until_jobs_end();
+    w.settle();
+    assert!(w.dir.join("dentro.txt").is_file() && !w.dir.join("sub/dentro.txt").exists());
+    // WIN-51: F3 again keeps the active panel, whichever it is.
+    w.key(NONE, Key::F3);
+    w.settle();
+    assert!(!w.app().is_split() && w.app().path == w.dir.join("sub"));
 }
 
 #[test]

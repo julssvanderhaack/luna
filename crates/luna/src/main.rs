@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 fn main() {
-    let mut start: Option<PathBuf> = None;
+    let mut start: Vec<PathBuf> = Vec::new();
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
             Some("--version") | Some("-V") => {
@@ -14,10 +14,10 @@ fn main() {
                 return;
             }
             Some("--help") | Some("-h") => {
-                println!("luna-rs [CARPETA]\n\n  --version   la versión\n  --help      esta ayuda");
+                println!("luna-rs [CARPETA…]\n\n  --version   la versión\n  --help      esta ayuda");
                 return;
             }
-            _ => start = Some(PathBuf::from(arg)),
+            _ => start.push(PathBuf::from(arg)),
         }
     }
     if let Err(e) = luna_ui::run(start) {
