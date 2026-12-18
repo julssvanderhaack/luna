@@ -81,9 +81,9 @@ impl App {
         let t = &self.theme;
         let p = ui.painter();
         if chosen {
-            p.rect_filled(rect, look::RADIUS_SMALL, look::selection(t));
+            p.rect_filled(rect, look::radius_small(), look::selection(t));
         } else if resp.hovered() {
-            p.rect_filled(rect, look::RADIUS_SMALL, look::hover(t));
+            p.rect_filled(rect, look::radius_small(), look::hover(t));
         }
         let icon = Rect::from_center_size(rect.left_center() + vec2(20.0, 0.0), vec2(28.0, 28.0));
         if app.2.is_empty() || !self.icons.paint(p, icon, &[&app.2], None) {
@@ -332,7 +332,7 @@ impl App {
                     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
                     let p = ui.painter();
                     if resp.hovered() {
-                        p.rect_filled(rect, look::RADIUS_SMALL, look::hover(&self.theme));
+                        p.rect_filled(rect, look::radius_small(), look::hover(&self.theme));
                     }
                     let icon = Rect::from_center_size(rect.left_center() + vec2(12.0, 0.0), vec2(16.0, 16.0));
                     if !self.icons.paint(p, icon, &["folder"], None) {

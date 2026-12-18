@@ -895,7 +895,7 @@ impl App {
         let t = &self.theme;
         let p = ui.painter();
         if resp.hovered() {
-            p.rect_filled(rect, look::RADIUS_SMALL, look::selection(t));
+            p.rect_filled(rect, look::radius_small(), look::selection(t));
         }
         self.ui_places_paint_dot(p, rect.left_center() + vec2(16.0, 0.0), 16.0 * 0.6 + 2.0, colour);
         self.text(p, rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, text, TEXT, c(t.fg), PLAIN);
@@ -1237,9 +1237,9 @@ impl App {
         let p = ui.painter();
         let mark_rect = Rect::from_min_max(rect.left_top() + vec2(5.0, 0.0), rect.right_bottom() - vec2(4.0, 0.0));
         if here {
-            p.rect_filled(mark_rect, look::RADIUS_SMALL, alpha(t.accent, 70));
+            p.rect_filled(mark_rect, look::radius_small(), alpha(t.accent, 70));
         } else if resp.hovered() {
-            p.rect_filled(mark_rect, look::RADIUS_SMALL, alpha(t.fg, 18));
+            p.rect_filled(mark_rect, look::radius_small(), alpha(t.fg, 18));
         }
         let middle = rect.top() + row / 2.0;
         let color = c(if dim { t.fg_dim } else { t.fg });
@@ -1270,7 +1270,7 @@ impl App {
             let tip = self.t("Expulsar");
             b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
             if b.hovered() {
-                ui.painter().rect_filled(button, look::RADIUS_SMALL, look::hover(t));
+                ui.painter().rect_filled(button, look::radius_small(), look::hover(t));
             }
             lineicons::paint(ui.painter(), Rect::from_center_size(button.center(), vec2(14.0, 14.0)), "eject", color);
             ejected = b.on_hover_text(tip).clicked();

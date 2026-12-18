@@ -184,6 +184,24 @@ fn win_24_the_styles_of_the_header() {
 }
 
 #[test]
+fn thm_26_the_roundness_of_the_corners() {
+    let mut w = window("ajustes-redondez", 2, &["a.txt"]);
+    let ctx = w.h.ctx.clone();
+    // The value is one for the whole program: this test sets it back.
+    let before = look::radius();
+    w.app_mut().settings.set("look/cornerRadius", 12);
+    w.app_mut().apply_settings(&ctx);
+    assert_eq!((look::radius(), look::radius_small()), (12, 4));
+    w.app_mut().settings.set("look/cornerRadius", 0);
+    w.app_mut().apply_settings(&ctx);
+    assert_eq!((look::radius(), look::radius_small()), (0, 0));
+    w.app_mut().settings.set("look/cornerRadius", 99);
+    w.app_mut().apply_settings(&ctx);
+    assert_eq!(look::radius(), 16);
+    look::set_radius(before as i64);
+}
+
+#[test]
 fn win_95_the_shortcuts() {
     let mut w = window("atajos", 2, &["a.txt"]);
     w.app_mut().open_shortcuts();

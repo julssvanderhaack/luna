@@ -11,9 +11,24 @@ pub fn alpha(rgb: Rgb, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, a)
 }
 
-/// THM-26: R, for fields and bars, and RS, for small things (buttons, rows).
-pub const RADIUS: u8 = 6;
-pub const RADIUS_SMALL: u8 = 4;
+static CORNER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(6);
+
+/// THM-26: R, for fields and bars: `look/cornerRadius`, from 0 to 16.
+pub fn radius() -> u8 {
+    CORNER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// THM-26: RS = min(R, 4), for small things (buttons, rows, entries of a
+/// menu), so that they do not end up as pills.
+pub fn radius_small() -> u8 {
+    radius().min(4)
+}
+
+/// Takes `look/cornerRadius`; [`apply`] must follow for the toolkit's own
+/// controls to have it.
+pub fn set_radius(value: i64) {
+    CORNER.store(value.clamp(0, 16) as u8, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// What is under the pointer: the button colour, a little lighter.
 pub fn hover(t: &Theme) -> Color32 {
@@ -28,7 +43,7 @@ pub fn selection(t: &Theme) -> Color32 {
 pub fn apply(ctx: &egui::Context, t: &Theme) {
     ctx.set_theme(if t.light { egui::Theme::Light } else { egui::Theme::Dark });
     let mut v = if t.light { egui::Visuals::light() } else { egui::Visuals::dark() };
-    let radius = CornerRadius::same(RADIUS_SMALL);
+    let radius = CornerRadius::same(radius_small());
     v.override_text_color = Some(c(t.fg));
     v.panel_fill = c(t.bg_dark);
     v.window_fill = c(t.bg_light);
@@ -41,7 +56,7 @@ pub fn apply(ctx: &egui::Context, t: &Theme) {
     v.text_cursor.stroke = Stroke::new(1.5, c(t.fg));
     v.warn_fg_color = c(t.yellow);
     v.error_fg_color = c(t.red);
-    v.window_corner_radius = CornerRadius::same(RADIUS);
+    v.window_corner_radius = CornerRadius::same(self::radius());
     v.menu_corner_radius = CornerRadius::ZERO;
     v.popup_shadow = egui::Shadow::NONE;
 

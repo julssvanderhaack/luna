@@ -236,9 +236,9 @@ impl App {
                 let resp = ui.interact(rect, ui.scope_id().with(("compacta", i)), Sense::click_and_drag());
                 let p = ui.painter();
                 if self.selection.contains(&e.path) {
-                    p.rect_filled(rect, look::RADIUS_SMALL, alpha(t.accent, 70));
+                    p.rect_filled(rect, look::radius_small(), alpha(t.accent, 70));
                 } else if resp.hovered() {
-                    p.rect_filled(rect, look::RADIUS_SMALL, alpha(t.fg, 18));
+                    p.rect_filled(rect, look::radius_small(), alpha(t.fg, 18));
                 }
                 self.current_mark(p, rect, e);
                 self.file_icon(
@@ -308,11 +308,11 @@ impl App {
                                 // The folder whose column is open stays marked, fainter.
                                 let open = self.chain.get(column) == Some(&e.path);
                                 if self.selection.contains(&e.path) {
-                                    p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.accent, 70));
+                                    p.rect_filled(mark, look::radius_small(), alpha(t.accent, 70));
                                 } else if open {
-                                    p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.accent, 30));
+                                    p.rect_filled(mark, look::radius_small(), alpha(t.accent, 30));
                                 } else if resp.hovered() {
-                                    p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.fg, 18));
+                                    p.rect_filled(mark, look::radius_small(), alpha(t.fg, 18));
                                 }
                                 self.current_mark(p, mark, e);
                                 self.file_icon(

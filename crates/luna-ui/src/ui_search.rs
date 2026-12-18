@@ -507,8 +507,8 @@ impl App {
 
         let field = Rect::from_min_max(pos2(rect.left() + 6.0, rect.top() + 4.0), pos2(right - 2.0, rect.bottom() - 4.0));
         let p = ui.painter();
-        p.rect_filled(field, look::RADIUS, c(self.theme.bg_dark));
-        p.rect_stroke(field, look::RADIUS, Stroke::new(1.0, c(self.theme.accent)), egui::StrokeKind::Inside);
+        p.rect_filled(field, look::radius(), c(self.theme.bg_dark));
+        p.rect_stroke(field, look::radius(), Stroke::new(1.0, c(self.theme.accent)), egui::StrokeKind::Inside);
         lineicons::paint(
             p,
             Rect::from_center_size(field.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0)),

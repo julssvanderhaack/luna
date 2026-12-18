@@ -457,7 +457,7 @@ impl App {
     fn panel(&mut self, ui: &mut egui::Ui, rect: Rect, side: usize, active: bool) {
         let t = self.theme.clone();
         let edge = c(if active { t.accent } else { t.muted });
-        ui.painter().rect_stroke(rect, look::RADIUS, Stroke::new(2.0, edge), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, look::radius(), Stroke::new(2.0, edge), egui::StrokeKind::Inside);
         let inner = rect.shrink(4.0);
         let title = Rect::from_min_size(inner.min, vec2(inner.width(), 20.0)).shrink2(vec2(8.0, 0.0));
         let p = ui.painter().with_clip_rect(title);

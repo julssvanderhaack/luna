@@ -597,8 +597,8 @@ impl App {
         let t = &self.theme;
         let side = (rect.height() * 0.94).min(rect.width());
         let page = Rect::from_center_size(rect.center(), vec2(side, side));
-        p.rect_filled(page, look::RADIUS_SMALL, alpha(t.fg, 15));
-        p.rect_stroke(page, look::RADIUS_SMALL, Stroke::new(1.0, alpha(t.fg, 23)), egui::StrokeKind::Inside);
+        p.rect_filled(page, look::radius_small(), alpha(t.fg, 15));
+        p.rect_stroke(page, look::radius_small(), Stroke::new(1.0, alpha(t.fg, 23)), egui::StrokeKind::Inside);
         let size = (side / 13.5).max(4.0);
         let inner = Rect::from_min_max(page.min + vec2(side * 0.08, side * 0.08), page.max - vec2(side * 0.048, side * 0.08));
         let clipped = p.with_clip_rect(inner.intersect(p.clip_rect()));

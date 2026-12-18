@@ -219,6 +219,7 @@ impl App {
         if let Some((r, g, b)) = accent {
             self.theme.accent = luna_core::Rgb(r, g, b);
         }
+        look::set_radius(setkeys::int(s, "look/cornerRadius")); // THM-26
         look::apply(ctx, &self.theme);
         if self.ui_settings.icon_theme.as_deref() != Some(icon_theme.as_str()) {
             if self.ui_settings.icon_theme.is_some() {
@@ -513,7 +514,7 @@ impl App {
             egui::Frame::NONE
                 .fill(c(self.theme.bg))
                 .stroke(Stroke::new(1.0, c(self.theme.muted)))
-                .corner_radius(look::RADIUS_SMALL)
+                .corner_radius(look::radius_small())
                 .inner_margin(6)
                 .show(ui, |ui| {
                     ui.set_min_size(vec2(360.0, 300.0));

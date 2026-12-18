@@ -1738,7 +1738,7 @@ impl App {
         let t = self.theme.clone();
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("arrastre")));
         if let Some((_, rect)) = &target {
-            painter.rect_stroke(rect.shrink(1.0), look::RADIUS_SMALL, Stroke::new(1.5, c(t.accent)), egui::StrokeKind::Inside);
+            painter.rect_stroke(rect.shrink(1.0), look::radius_small(), Stroke::new(1.5, c(t.accent)), egui::StrokeKind::Inside);
         }
         let Some(count) = self.dragging.as_ref().map(Vec::len) else { return };
         if let Some(pos) = ctx.pointer_latest_pos() {
@@ -1748,8 +1748,8 @@ impl App {
             };
             let galley = self.galley(&painter, &text, TEXT, c(t.fg), PLAIN);
             let label = Rect::from_min_size(pos + vec2(14.0, 10.0), galley.size() + vec2(12.0, 6.0));
-            painter.rect_filled(label, look::RADIUS_SMALL, c(t.bg_light));
-            painter.rect_stroke(label, look::RADIUS_SMALL, Stroke::new(1.0, c(t.muted)), egui::StrokeKind::Inside);
+            painter.rect_filled(label, look::radius_small(), c(t.bg_light));
+            painter.rect_stroke(label, look::radius_small(), Stroke::new(1.0, c(t.muted)), egui::StrokeKind::Inside);
             painter.galley(label.min + vec2(6.0, 3.0), galley, c(t.fg));
             ctx.set_cursor_icon(if target.is_some() {
                 egui::CursorIcon::Grabbing
@@ -1853,7 +1853,7 @@ impl App {
         egui::Frame::NONE
             .fill(c(t.bg_dark))
             .stroke(Stroke::new(1.0, c(t.muted)))
-            .corner_radius(look::RADIUS)
+            .corner_radius(look::radius())
             .inner_margin(16)
     }
 
@@ -2379,9 +2379,9 @@ impl App {
         );
         let p = ui.painter();
         if checked || (enabled && resp.is_pointer_button_down_on()) {
-            p.rect_filled(rect, look::RADIUS_SMALL, look::selection(&self.theme));
+            p.rect_filled(rect, look::radius_small(), look::selection(&self.theme));
         } else if enabled && resp.hovered() {
-            p.rect_filled(rect, look::RADIUS_SMALL, look::hover(&self.theme));
+            p.rect_filled(rect, look::radius_small(), look::hover(&self.theme));
         }
         // ICO-09: a disabled icon is the same one at 110/255.
         let color = if enabled { c(self.theme.fg) } else { alpha(self.theme.fg, 110) };
@@ -2410,7 +2410,7 @@ impl App {
         let t = &self.theme;
         let p = ui.painter();
         if enabled && resp.hovered() {
-            p.rect_filled(rect, look::RADIUS_SMALL, look::selection(t));
+            p.rect_filled(rect, look::radius_small(), look::selection(t));
         }
         let (fg, dim) = if enabled {
             (c(t.fg), c(t.fg_dim))
@@ -2668,7 +2668,7 @@ impl App {
                 let close = |run: &mut Option<Rect>| {
                     if let Some(r) = run.take() {
                         ui.painter()
-                            .rect_stroke(r.shrink2(vec2(0.0, 1.0)), look::RADIUS_SMALL, border, egui::StrokeKind::Inside);
+                            .rect_stroke(r.shrink2(vec2(0.0, 1.0)), look::radius_small(), border, egui::StrokeKind::Inside);
                     }
                 };
                 for (item, r) in &side {
@@ -2747,7 +2747,7 @@ impl App {
             .on_hover_text(self.t("Menú de Luna"));
         let p = ui.painter().clone();
         if resp.hovered() || resp.is_pointer_button_down_on() {
-            p.rect_filled(logo.shrink2(vec2(0.0, 2.0)), look::RADIUS_SMALL, look::hover(&t));
+            p.rect_filled(logo.shrink2(vec2(0.0, 2.0)), look::radius_small(), look::hover(&t));
         }
         self.icons
             .paint_logo(&p, Rect::from_center_size(logo.left_center() + vec2(17.0, 0.0), vec2(18.0, 18.0)));
@@ -2814,9 +2814,9 @@ impl App {
         let t = self.theme.clone();
         let typing = self.pathbar_text || self.path_typing;
         let p = ui.painter().clone();
-        p.rect_filled(bar, look::RADIUS, c(t.bg));
+        p.rect_filled(bar, look::radius(), c(t.bg));
         let border = if typing { t.accent } else { t.muted };
-        p.rect_stroke(bar, look::RADIUS, Stroke::new(1.0, c(border)), egui::StrokeKind::Inside);
+        p.rect_stroke(bar, look::radius(), Stroke::new(1.0, c(border)), egui::StrokeKind::Inside);
 
         // The buttons, from the right: text or buttons, and connect (hidden under 300 px).
         let mut right = bar.right() - 4.0;
@@ -2935,7 +2935,7 @@ impl App {
             let r = Rect::from_min_size(pos2(*x, bar.center().y - 13.0), vec2(w, 26.0));
             let resp = ui.interact(r, ui.scope_id().with(("miga", salt)), Sense::click());
             if resp.hovered() {
-                ui.painter().rect_filled(r, look::RADIUS_SMALL, look::hover(&t));
+                ui.painter().rect_filled(r, look::radius_small(), look::hover(&t));
             }
             *x += w;
             (r, resp.on_hover_text(tip).clicked())
@@ -3038,9 +3038,9 @@ impl App {
         let p = ui.painter();
         let mark = Rect::from_min_max(rect.left_top() + vec2(5.0, 0.0), rect.right_bottom() - vec2(4.0, 0.0));
         if here {
-            p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.accent, 70));
+            p.rect_filled(mark, look::radius_small(), alpha(t.accent, 70));
         } else if resp.hovered() {
-            p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.fg, 18));
+            p.rect_filled(mark, look::radius_small(), alpha(t.fg, 18));
         }
         let middle = rect.top() + row / 2.0;
         let color = c(if dim { t.fg_dim } else { t.fg });
@@ -3423,9 +3423,9 @@ impl App {
         let Some(mut r) = self.renaming.take() else { return };
         self.renaming_drawn = true;
         let t = &self.theme;
-        ui.painter().rect_filled(rect, look::RADIUS_SMALL, c(t.bg_dark));
+        ui.painter().rect_filled(rect, look::radius_small(), c(t.bg_dark));
         ui.painter()
-            .rect_stroke(rect, look::RADIUS_SMALL, Stroke::new(1.0, c(t.accent)), egui::StrokeKind::Inside);
+            .rect_stroke(rect, look::radius_small(), Stroke::new(1.0, c(t.accent)), egui::StrokeKind::Inside);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(vec2(4.0, 0.0)))
@@ -3488,7 +3488,7 @@ impl App {
     /// (KEY-46 with Ctrl), is told by a thin frame.
     fn current_mark(&self, p: &Painter, rect: Rect, e: &Entry) {
         if self.selection.current() == Some(e.path.as_path()) && !self.selection.contains(&e.path) {
-            p.rect_stroke(rect, look::RADIUS_SMALL, Stroke::new(1.0, c(self.theme.fg_dim)), egui::StrokeKind::Inside);
+            p.rect_stroke(rect, look::radius_small(), Stroke::new(1.0, c(self.theme.fg_dim)), egui::StrokeKind::Inside);
         }
     }
 
@@ -3670,9 +3670,9 @@ impl App {
                     let editing = self.renaming.as_ref().is_some_and(|r| r.path == e.path);
                     let mut field = None;
                     if self.selection.contains(&e.path) {
-                        p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.accent, 70));
+                        p.rect_filled(mark, look::radius_small(), alpha(t.accent, 70));
                     } else if resp.hovered() {
-                        p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.fg, 18));
+                        p.rect_filled(mark, look::radius_small(), alpha(t.fg, 18));
                     }
                     self.current_mark(p, mark, e);
                     // PAN-42: each level of the tree 16 px further in, after

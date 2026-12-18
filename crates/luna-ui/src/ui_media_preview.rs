@@ -745,7 +745,7 @@ impl App {
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Row, true, node.name.clone()));
                     let p = ui.painter();
                     if resp.hovered() {
-                        p.rect_filled(rect, look::RADIUS_SMALL, alpha(t.fg, 18));
+                        p.rect_filled(rect, look::radius_small(), alpha(t.fg, 18));
                     }
                     let indent = 16.0 * depth as f32;
                     if node.is_dir {
@@ -839,7 +839,7 @@ impl App {
             Block::Code { text, .. } => {
                 egui::Frame::NONE
                     .fill(alpha(t.fg, 14))
-                    .corner_radius(look::RADIUS_SMALL)
+                    .corner_radius(look::radius_small())
                     .inner_margin(8)
                     .show(ui, |ui| {
                         let code = RichText::new(text.trim_end_matches('\n'))

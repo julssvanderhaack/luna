@@ -341,8 +341,10 @@ pub fn paint(p: &Painter, rect: Rect, name: &str, color: Color32) {
     let stroke = Stroke::new((side * 0.068).clamp(1.4, 3.2), color);
     LINES.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let lines = cache.entry((name.to_string(), true)).or_insert_with(|| {
-            let d = path(name, true);
+        // ICO-18: with no roundness the boxes of the drawings are square too.
+        let rounded = crate::look::radius() > 0;
+        let lines = cache.entry((name.to_string(), rounded)).or_insert_with(|| {
+            let d = path(name, rounded);
             flatten(if d.is_empty() {
                 "M8 3H14L18 7V19Q18 21 16 21H8Q6 21 6 19V5Q6 3 8 3ZM14 3v4h4"
             } else {

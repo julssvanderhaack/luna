@@ -158,9 +158,9 @@ impl App {
                             row.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, i == jump.current, &text));
                             let p = ui.painter();
                             if i == jump.current {
-                                p.rect_filled(rect, look::RADIUS_SMALL, look::selection(&t));
+                                p.rect_filled(rect, look::radius_small(), look::selection(&t));
                             } else if row.hovered() {
-                                p.rect_filled(rect, look::RADIUS_SMALL, look::hover(&t));
+                                p.rect_filled(rect, look::radius_small(), look::hover(&t));
                             }
                             lineicons::paint(
                                 p,

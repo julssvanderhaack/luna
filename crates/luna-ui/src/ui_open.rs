@@ -432,7 +432,7 @@ impl App {
         let t = &self.theme;
         let p = ui.painter();
         if resp.hovered() {
-            p.rect_filled(rect, look::RADIUS_SMALL, look::selection(t));
+            p.rect_filled(rect, look::radius_small(), look::selection(t));
         }
         let icon = Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(16.0, 16.0));
         if app_icon.is_empty() || !self.icons.paint(p, icon, &[app_icon], None) {
@@ -453,7 +453,7 @@ impl App {
         let t = &self.theme;
         let p = ui.painter();
         if resp.hovered() {
-            p.rect_filled(rect, look::RADIUS_SMALL, look::selection(t));
+            p.rect_filled(rect, look::radius_small(), look::selection(t));
         }
         if !icon.is_empty() {
             lineicons::paint(p, Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(16.0, 16.0)), icon, c(t.fg));
