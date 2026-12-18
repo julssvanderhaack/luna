@@ -141,10 +141,51 @@ impl Col {
     }
 }
 
+/// PAN-39: the widths and the order the user gave the columns by hand. Not
+/// kept from one run to the next.
+#[derive(Clone, Debug, Default)]
+struct ColLayout {
+    widths: Vec<(Col, f32)>,
+    /// The columns after the name, in the order asked for; empty = as they come.
+    order: Vec<Col>,
+}
+
+impl ColLayout {
+    const ALL: [Col; 5] = [Col::Size, Col::Type, Col::Modified, Col::Perms, Col::Owner];
+
+    fn width(&self, col: Col) -> f32 {
+        self.widths.iter().find(|(c, _)| *c == col).map_or(col.width(), |(_, w)| *w)
+    }
+
+    /// The separator at the left of `col` dragged `by` pixels to the left:
+    /// the column grows and the name gives the room (`name_w` is what it has).
+    fn resize(&mut self, col: Col, by: f32, name_w: f32) {
+        let now = self.width(col);
+        let width = (now + by).clamp(40.0, (now + (name_w - 60.0).max(0.0)).max(40.0));
+        self.widths.retain(|(c, _)| *c != col);
+        self.widths.push((col, width));
+    }
+
+    /// `col` changes places with the column shown before it (−1) or after it (1).
+    fn shift(&mut self, shown: &[Col], col: Col, by: i32) {
+        let Some(at) = shown.iter().position(|c| *c == col) else { return };
+        let Some(other) = at.checked_add_signed(by as isize).and_then(|k| shown.get(k)) else {
+            return;
+        };
+        if self.order.is_empty() {
+            self.order = Self::ALL.to_vec();
+        }
+        let place = |order: &[Col], c: Col| order.iter().position(|o| *o == c);
+        if let (Some(a), Some(b)) = (place(&self.order, col), place(&self.order, *other)) {
+            self.order.swap(a, b);
+        }
+    }
+}
+
 /// PAN-40: which columns fit in `full` pixels, with their left edge and width.
 /// The name takes what is left and never gets under 200 px while another
 /// column can go.
-fn columns(detailed: bool, full: f32) -> Vec<(Col, f32, f32)> {
+fn columns(detailed: bool, full: f32, layout: &ColLayout) -> Vec<(Col, f32, f32)> {
     let mut cols: Vec<Col> = if detailed {
         vec![Col::Size, Col::Type, Col::Modified, Col::Perms, Col::Owner]
     } else {
@@ -153,23 +194,26 @@ fn columns(detailed: bool, full: f32) -> Vec<(Col, f32, f32)> {
     if !cfg!(unix) {
         cols.retain(|c| !matches!(c, Col::Perms | Col::Owner));
     }
+    if !layout.order.is_empty() {
+        cols.sort_by_key(|c| layout.order.iter().position(|o| o == c).unwrap_or(usize::MAX));
+    }
     let hide: &[Col] = if detailed {
         &[Col::Owner, Col::Perms, Col::Type, Col::Modified, Col::Size]
     } else {
         &[Col::Modified, Col::Size]
     };
     for h in hide {
-        if full - cols.iter().map(|c| c.width()).sum::<f32>() >= 200.0 {
+        if full - cols.iter().map(|c| layout.width(*c)).sum::<f32>() >= 200.0 {
             break;
         }
         cols.retain(|c| c != h);
     }
-    let name_w = (full - cols.iter().map(|c| c.width()).sum::<f32>()).max(60.0);
+    let name_w = (full - cols.iter().map(|c| layout.width(*c)).sum::<f32>()).max(60.0);
     let mut out = vec![(Col::Name, 0.0, name_w)];
     let mut x = name_w;
     for col in cols {
-        out.push((col, x, col.width()));
-        x += col.width();
+        out.push((col, x, layout.width(col)));
+        x += layout.width(col);
     }
     out
 }
@@ -482,6 +526,7 @@ pub struct App {
     icon_zoom: usize,
     /// KEY-63: what a touchpad has scrolled with Ctrl and is not a level yet.
     wheel_zoom: f32,
+    col_layout: ColLayout,
     list_zoom: usize,
     size_iec: bool,
     dates: DateStyle,
@@ -630,6 +675,7 @@ impl App {
             view: View::from_setting(settings.int("view/mode", 0)),
             icon_zoom: zoom("view/iconZoom", 2, ICON_SIZES.len() - 1),
             wheel_zoom: 0.0,
+            col_layout: ColLayout::default(),
             list_zoom: zoom("view/listZoom", 1, LIST_ICON_SIZES.len() - 1),
             size_iec: settings.bool("view/sizeIEC", false),
             dates: DateStyle::from_setting(settings.int("view/dateFormat", 0)),
@@ -3514,15 +3560,29 @@ impl App {
         let icon = LIST_ICON_SIZES[self.list_zoom];
         let row_h = (icon + 4.0).max(26.0);
         let full = ui.available_width();
-        let cols = columns(self.view == View::Detailed, full);
+        let cols = columns(self.view == View::Detailed, full, &self.col_layout);
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
 
         // The titles (THM-27): dimmed, a line under them.
         let (head, _) = ui.allocate_exact_size(vec2(full, 30.0), Sense::hover());
         let mut clicked_column = None;
+        let after_name: Vec<Col> = cols.iter().skip(1).map(|c| c.0).collect();
+        let middle_of = |col: Col| cols.iter().find(|c| c.0 == col).map(|&(_, x, w)| head.left() + x + w / 2.0);
+        let mut moved = None;
         for &(col, x, w) in &cols {
             let cell = Rect::from_min_size(pos2(head.left() + x, head.top()), vec2(w, head.height()));
-            let resp = ui.interact(cell, ui.scope_id().with(("columna", col.title())), Sense::click());
+            let sense = if col == Col::Name { Sense::click() } else { Sense::click_and_drag() };
+            let resp = ui.interact(cell, ui.scope_id().with(("columna", col.title())), sense);
+            // PAN-39: a title dragged past the middle of the one beside it
+            // changes places with it.
+            if let (true, Some(at), Some(k)) = (resp.dragged(), resp.interact_pointer_pos(), after_name.iter().position(|c| *c == col)) {
+                let beside = |by: isize| k.checked_add_signed(by).and_then(|n| after_name.get(n)).and_then(|c| middle_of(*c));
+                if beside(-1).is_some_and(|m| at.x < m) {
+                    moved = Some((col, -1));
+                } else if beside(1).is_some_and(|m| at.x > m) {
+                    moved = Some((col, 1));
+                }
+            }
             // PAN-70, VIRT-03: «Ubicación» among results and in virtual places.
             let title = if self.search.results.is_some() {
                 self.ui_search_column(col)
@@ -3548,6 +3608,20 @@ impl App {
             }
         }
         ui.painter().hline(head.x_range(), head.bottom() - 0.5, Stroke::new(1.0, c(t.muted)));
+        // PAN-39: the edge at the left of a column makes it wider or narrower.
+        for &(col, x, _) in cols.iter().skip(1) {
+            let grip = Rect::from_center_size(pos2(head.left() + x, head.center().y), vec2(8.0, head.height()));
+            let resp = ui
+                .interact(grip, ui.scope_id().with(("ancho", col.title())), Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            if resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                self.col_layout.resize(col, -resp.drag_delta().x, cols[0].2);
+            }
+        }
+        if let Some((col, by)) = moved {
+            self.col_layout.shift(&after_name, col, by);
+        }
         if let Some(column) = clicked_column {
             if self.order.column == column {
                 self.order.descending = !self.order.descending;
@@ -3995,12 +4069,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pan_39_columns_made_wider_and_moved() {
+        let mut layout = ColLayout::default();
+        let of = |layout: &ColLayout| columns(false, 900.0, layout);
+        assert_eq!(of(&layout), [(Col::Name, 0.0, 630.0), (Col::Size, 630.0, 130.0), (Col::Modified, 760.0, 140.0)]);
+        // The edge at the left of «Tamaño», 50 px to the left: it grows, the name gives.
+        layout.resize(Col::Size, 50.0, 630.0);
+        assert_eq!(of(&layout), [(Col::Name, 0.0, 580.0), (Col::Size, 580.0, 180.0), (Col::Modified, 760.0, 140.0)]);
+        // Never under 40 px, nor more than the name can give (it keeps 60).
+        layout.resize(Col::Size, -500.0, 580.0);
+        assert_eq!(layout.width(Col::Size), 40.0);
+        layout.resize(Col::Size, 5000.0, 720.0);
+        assert_eq!(layout.width(Col::Size), 700.0);
+        // «Modificado» before «Tamaño», and back; the ends go no further.
+        let mut layout = ColLayout::default();
+        let shown = [Col::Size, Col::Modified];
+        layout.shift(&shown, Col::Modified, -1);
+        assert_eq!(of(&layout).iter().map(|c| c.0).collect::<Vec<_>>(), [Col::Name, Col::Modified, Col::Size]);
+        layout.shift(&[Col::Modified, Col::Size], Col::Modified, -1);
+        layout.shift(&[Col::Modified, Col::Size], Col::Modified, 1);
+        assert_eq!(of(&layout).iter().map(|c| c.0).collect::<Vec<_>>(), [Col::Name, Col::Size, Col::Modified]);
+    }
+
+    #[test]
     fn pan_40_columns_go_as_the_view_narrows() {
-        let kinds = |detailed: bool, w: f32| columns(detailed, w).into_iter().map(|c| c.0).collect::<Vec<_>>();
+        let plain = ColLayout::default();
+        let kinds = |detailed: bool, w: f32| columns(detailed, w, &plain).into_iter().map(|c| c.0).collect::<Vec<_>>();
         if cfg!(unix) {
             assert_eq!(kinds(true, 940.0), [Col::Name, Col::Size, Col::Type, Col::Modified, Col::Perms, Col::Owner]);
             // 775 px, as in the screenshot of Luna 1.5.1: the owner goes, the name keeps 245.
-            let c = columns(true, 775.0);
+            let c = columns(true, 775.0, &plain);
             assert_eq!(
                 c.iter().map(|c| c.0).collect::<Vec<_>>(),
                 [Col::Name, Col::Size, Col::Type, Col::Modified, Col::Perms]

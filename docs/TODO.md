@@ -72,7 +72,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [x] Compact view (PAN-38)
 - [~] Tree view: folders open in their place with the arrow, a double click or →, and close with ←; what is inside can be selected and worked with (PAN-18, 42, MOD-21, KEY-47). Missing: the folders that are open are not watched, they are listed again when the panel's own folder changes or with F5
 - [~] Columns view: a column for each folder chosen, with the arrows going through them (PAN-18, 43). Missing: columns that resize; the rubber band
-- [~] Sorting by type, permissions and owner (PAN-41). Missing: columns that move and resize (PAN-39)
+- [x] Sorting by type, permissions and owner (PAN-41); columns made wider or narrower by their left edge and moved by dragging their title, not kept (PAN-39), tried with the mouse in a real window. The name stays first
 - [~] Typing to jump to a name (or to filter, as `behavior/typeToSearch` says); scroll kept per folder when going back and forward (PAN-61, «Desplazamiento»). Missing: the scroll is not kept in the compact and columns views
 - [x] MIME type from the system's database, not the extension (MOD-16 to 20): the Type column, the icons, sorting and grouping use it where the system has one. Files with no extension are told by their content in a second pass of the listing, 3 s at most (MOD-08, 09, 17); seen in a real window
 - [~] Open with: files open with the default application of their type, those of one application together; the «Abrir con» submenu, «Otra aplicación…» with «usar siempre» (APP). Missing: never tried against the real applications of a desktop, only a made-up list in the tests; nothing on Windows and macOS beyond the system's own opening

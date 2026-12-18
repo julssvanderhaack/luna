@@ -243,7 +243,7 @@ con el Luna instalado. Está en desarrollo: **no lo uses todavía para trabajar.
 ```sh
 cargo run                 # abre luna-rs en la carpeta personal
 cargo run -- ~/Descargas  # o en la que le digas
-cargo test                # 531 pruebas
+cargo test                # 532 pruebas
 ```
 
 En Linux hacen falta las bibliotecas habituales de una ventana winit/glow (Wayland o

@@ -90,3 +90,7 @@ looked over and corrected.
   100 and `behavior/touchSpeed` scales the touchpad from 250 (its starting
   value in Luna), so with Luna's starting values scrolling is the toolkit's
   own. SCR-03's exact pixel formula is not copied.
+- **Columns of the lists** (PAN-39): the edge at the left of a column resizes
+  that column and the name gives or takes the room, so the edge follows the
+  mouse; a title dragged past the middle of its neighbour changes places with
+  it. «Nombre» always stays first (in Luna 1.5.1 it can be moved too).
