@@ -10,6 +10,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 notify = "9"
 dirs = "6"
 open = "5"

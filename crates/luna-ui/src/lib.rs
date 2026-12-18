@@ -19,6 +19,10 @@ pub fn run(start: Option<PathBuf>) -> Result<(), String> {
         .with_min_inner_size([480.0, 320.0]);
     let options = eframe::NativeOptions {
         viewport,
+        // Ctrl+C, X and V come as keys, for Luna to decide: files in the
+        // views, text in a text field (see `App::keys`). Left to the toolkit
+        // they only work for text, and Ctrl+V with no text copied is lost.
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     eframe::run_native("luna-rs", options, Box::new(move |cc| Ok(Box::new(app::App::new(&cc.egui_ctx, start))))).map_err(|e| e.to_string())

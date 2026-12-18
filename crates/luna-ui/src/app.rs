@@ -285,6 +285,9 @@ struct Asking {
 struct Clip {
     paths: Vec<PathBuf>,
     cut: bool,
+    /// What the system's clipboard held right after: while it still does,
+    /// this is what Ctrl+V pastes.
+    published: Vec<PathBuf>,
 }
 
 /// A name being edited in its place (MOD-51).
@@ -336,6 +339,8 @@ pub struct App {
     shot_hook: bool,
     shot_hook_done: bool,
     clip: Option<Clip>,
+    /// The system's clipboard, which other programs share.
+    system_clip: Option<luna_platform::clipboard::Clipboard>,
     history: History,
     /// UND-07: a step is being undone or redone; no other until it ends.
     undo_busy: bool,
@@ -395,7 +400,10 @@ pub struct App {
 
 impl App {
     pub fn new(ctx: &egui::Context, start: Option<PathBuf>) -> App {
-        App::with_settings(ctx, start, luna_platform::config_file())
+        let mut app = App::with_settings(ctx, start, luna_platform::config_file());
+        // Only the real window: the tests must not touch the user's clipboard.
+        app.system_clip = luna_platform::clipboard::Clipboard::new();
+        app
     }
 
     /// The window with its settings in `settings_file`: the user's, or the
@@ -439,6 +447,7 @@ impl App {
             shot_hook: false,
             shot_hook_done: false,
             clip: None,
+            system_clip: None,
             history: History::default(),
             undo_busy: false,
             fake_bin: None,
@@ -773,6 +782,7 @@ impl App {
             self.clip = Some(Clip {
                 paths: vec![PathBuf::from(file)],
                 cut: false,
+                published: Vec::new(),
             });
             self.acts.push(Act::Paste);
         }
@@ -1107,7 +1117,30 @@ impl App {
     fn take_to_clip(&mut self, cut: bool) {
         let paths: Vec<PathBuf> = self.selected().into_iter().map(|e| e.path).collect();
         if !paths.is_empty() && !(cut && self.in_trash()) {
-            self.clip = Some(Clip { paths, cut });
+            let mut published = Vec::new();
+            if let Some(system) = &mut self.system_clip {
+                system.set_files(&paths);
+                published = system.files();
+            }
+            self.clip = Some(Clip { paths, cut, published });
+        }
+    }
+
+    /// What Ctrl+V would paste. What Luna itself took, if the system's
+    /// clipboard still holds it (and then it knows whether it was cut);
+    /// files copied in another program, as a copy; nothing if the clipboard
+    /// has moved on to something else.
+    fn pasting(&mut self) -> Option<(Vec<PathBuf>, bool)> {
+        let own = self.clip.as_ref().map(|clip| (clip.paths.clone(), clip.cut));
+        let Some(system) = &mut self.system_clip else { return own };
+        let files = system.files();
+        match &self.clip {
+            Some(clip) if luna_platform::clipboard::same_files(&clip.published, &files) => own,
+            _ if files.is_empty() => {
+                self.clip = None;
+                None
+            }
+            _ => Some((files, false)),
         }
     }
 
@@ -1115,10 +1148,10 @@ impl App {
         if self.in_trash() || self.error.is_some() {
             return;
         }
-        let Some(clip) = &self.clip else { return };
+        let Some((sources, cut)) = self.pasting() else { return };
         let request = Request {
-            kind: if clip.cut { Kind::Move } else { Kind::Copy },
-            sources: clip.paths.clone(),
+            kind: if cut { Kind::Move } else { Kind::Copy },
+            sources,
             dest: self.path.clone(),
             lang: self.lang,
             exact: Vec::new(),
@@ -1635,31 +1668,35 @@ impl App {
                 self.close_filter();
             }
         }
-        // The rest go to a text field while one has the focus.
+        // The rest go to a text field while one has the focus. Ctrl+C, X
+        // and V reach it as the «copy», «cut» and «paste» it listens for.
         if ctx.text_edit_focused() {
+            let event = if pressed(ctrl, Key::C) {
+                Some(egui::Event::Copy)
+            } else if pressed(ctrl, Key::X) {
+                Some(egui::Event::Cut)
+            } else if pressed(ctrl, Key::V) {
+                self.system_clip.as_mut().and_then(|clip| clip.text()).map(egui::Event::Paste)
+            } else {
+                None
+            };
+            if let Some(event) = event {
+                ctx.input_mut(|i| i.events.push(event));
+            }
             return;
         }
-        // OPS-84. The toolkit may give these as «copy», «cut» and «paste»
-        // instead of as keys.
-        let (copy, cut, paste) = ctx.input(|i| {
-            let any = |is: fn(&egui::Event) -> bool| i.events.iter().any(is);
-            (
-                any(|e| matches!(e, egui::Event::Copy)),
-                any(|e| matches!(e, egui::Event::Cut)),
-                any(|e| matches!(e, egui::Event::Paste(_))),
-            )
-        });
+        // OPS-84: the toolkit is told to leave these keys alone (`run`).
         // UND; with Shift first, or Ctrl+Z would take it.
         if pressed(ctrl | shift, Key::Z) || pressed(ctrl, Key::Y) {
             self.acts.push(Act::Redo);
         } else if pressed(ctrl, Key::Z) {
             self.acts.push(Act::Undo);
         }
-        if pressed(ctrl, Key::C) || copy {
+        if pressed(ctrl, Key::C) {
             self.acts.push(Act::Copy);
-        } else if pressed(ctrl, Key::X) || cut {
+        } else if pressed(ctrl, Key::X) {
             self.acts.push(Act::Cut);
-        } else if pressed(ctrl, Key::V) || paste {
+        } else if pressed(ctrl, Key::V) {
             self.acts.push(Act::Paste);
         }
         if pressed(alt, Key::ArrowLeft) {
@@ -2559,7 +2596,8 @@ impl App {
             if self.menu_row(ui, "file", self.t("Nuevo archivo vacío"), "", here) {
                 self.acts.push(Act::NewFile);
             }
-            if self.menu_row(ui, "paste", self.t("Pegar"), "Ctrl+V", here && self.clip.is_some()) {
+            let files = self.clip.is_some() || self.system_clip.as_mut().is_some_and(|clip| !clip.files().is_empty());
+            if self.menu_row(ui, "paste", self.t("Pegar"), "Ctrl+V", here && files) {
                 self.acts.push(Act::Paste);
             }
             self.menu_line(ui);

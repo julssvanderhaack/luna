@@ -169,6 +169,11 @@ text, and the text on the accent.
 - `luna-core::undo` and the window: undo and redo (UND-01 to 10) of rename,
   move, copy, trash and create, as exact pairs. A merge is not recorded
   (flaw 4 of part D). In the tests a folder stands in for the trash.
+- `luna-platform::clipboard`: files on the system's clipboard, through
+  `arboard`. eframe is told not to turn Ctrl+C, X and V into its own text
+  events (`clipboard_shortcuts: false`): with them, Ctrl+V was lost whenever
+  the clipboard held no text, and on Windows Shift+Supr came as «cut».
+  `App::keys` hands them to a text field when one has the focus.
 - Tests of the window itself (`crates/luna-ui/src/app_tests.rs`), with
   `egui_kittest`: each makes a folder, draws the window in memory and uses it
   with clicks and keys. Items and menu entries carry accessible names for
@@ -197,7 +202,7 @@ hang from «Ajustes» in the menu meanwhile).
 Tests are named after the requirement they check (`mod_40_order_in_spanish`).
 
 ```sh
-cargo test          # 75 tests
+cargo test          # 76 tests (two more, which use the real trash and clipboard, only with `-- --ignored`)
 cargo run           # opens luna-rs in your home folder
 ```
 

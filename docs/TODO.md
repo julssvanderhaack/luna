@@ -39,7 +39,8 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [x] Delete for good (Shift+Supr) with confirmation, «No» by default (OPS-30, 31)
 - [x] Undo and redo of rename, move, copy, trash and new, from Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y and the menus (UND-01 to 10). Undoing never deletes for good: copies and new items go to the trash. What a move or a copy put into a folder that was already there is not undone (it would take what the folder had before). On macOS a trip to the trash cannot be undone: the system gives programs no way to restore
 - [ ] Undo follows tags and starred items (UND-08), when there are tags
-- [ ] Clipboard shared with other programs (`text/uri-list`, `x-special/gnome-copied-files`; `CF_HDROP` on Windows)
+- [~] Clipboard shared with other programs: files copied in Luna can be pasted elsewhere and the other way round (`text/uri-list` through `arboard`; `CF_HDROP` on Windows and file URLs on macOS by the same crate, not tried). Missing: the cut mark for other programs (`x-special/gnome-copied-files`, `application/x-kde-cutselection`), so a cut crosses as a copy; a link goes out as the file it points to; not tried by hand against Nautilus or Dolphin
+- [ ] Ctrl+Shift+C copies the path (OPS-84); it copies the files for now
 - [ ] Drag and drop inside the window, to the sidebar and the path bar (DND)
 - [ ] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**
 - [ ] Menu of an item and menu of the folder, complete (MNU-01 to 41)
