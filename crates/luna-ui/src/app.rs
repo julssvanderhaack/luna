@@ -2294,6 +2294,12 @@ impl App {
     /// see-through, lighter under the pointer, marked when checked.
     #[allow(clippy::too_many_arguments)]
     fn tool(&self, ui: &mut egui::Ui, rect: Rect, icon: &str, icon_px: f32, enabled: bool, checked: bool, tip: &str) -> Response {
+        self.tool_text(ui, rect, icon, icon_px, enabled, checked, tip, None)
+    }
+
+    /// The same with its name after the icon (WIN-24).
+    #[allow(clippy::too_many_arguments)]
+    fn tool_text(&self, ui: &mut egui::Ui, rect: Rect, icon: &str, icon_px: f32, enabled: bool, checked: bool, tip: &str, label: Option<&str>) -> Response {
         let resp = ui.interact(
             rect,
             ui.scope_id().with(("boton", icon, rect.left() as i32)),
@@ -2307,7 +2313,19 @@ impl App {
         }
         // ICO-09: a disabled icon is the same one at 110/255.
         let color = if enabled { c(self.theme.fg) } else { alpha(self.theme.fg, 110) };
-        lineicons::paint(p, Rect::from_center_size(rect.center(), vec2(icon_px, icon_px)), icon, color);
+        let Some(label) = label else {
+            lineicons::paint(p, Rect::from_center_size(rect.center(), vec2(icon_px, icon_px)), icon, color);
+            return resp.on_hover_text(tip);
+        };
+        let square = rect.height() + 2.0;
+        lineicons::paint(
+            p,
+            Rect::from_center_size(pos2(rect.left() + square / 2.0, rect.center().y), vec2(icon_px, icon_px)),
+            icon,
+            color,
+        );
+        let text = self.galley(p, label, TEXT, color, PLAIN);
+        p.galley(pos2(rect.left() + square - 2.0, rect.center().y - text.size().y / 2.0), text, color);
         resp.on_hover_text(tip)
     }
 
@@ -2516,6 +2534,10 @@ impl App {
         let narrow = window_w < 560.0; // WIN-25, WIN-26
         let name = self.galley(ui.painter(), "Luna", TEXT, c(self.theme.fg), BOLD);
         let logo_w = if narrow { 38.0 } else { 8.0 + 18.0 + 5.0 + name.size().x + 5.0 + 7.0 + 8.0 };
+        // WIN-24: 0 only icons; 1 icon and text, while the window has 720 px;
+        // 2 together, each group in a pill with a border and nothing between.
+        let style = luna_core::setkeys::int(&self.settings, "toolbar/style");
+        let (with_text, joined) = (style == 1 && window_w >= 720.0, style == 2);
 
         let layout = luna_core::setkeys::toolbar::read(&self.settings);
         let shown: Vec<&str> = layout
@@ -2526,31 +2548,69 @@ impl App {
         let at_path = shown.iter().position(|item| *item == "path").unwrap_or(shown.len());
         let (before, after) = shown.split_at(at_path);
         let after = after.get(1..).unwrap_or_default();
+        let text_w = |item: &str| match Self::header_label(item) {
+            Some(label) if with_text => self.galley(ui.painter(), self.t(label), TEXT, c(self.theme.fg), PLAIN).size().x + 6.0,
+            _ => 0.0,
+        };
         // (Luna 1.5.1 leaves 18 px after the logo, not the 8 of WIN-22.)
         let width = |item: &str, next_to_logo: bool| match item {
             "menu" => logo_w,
             "|" if next_to_logo && !narrow => 18.0,
             "|" => 8.0,
-            _ => h + 4.0,
+            _ if joined => h,
+            _ => h + 4.0 + text_w(item),
         };
-        let mut x = rect.left();
-        for (k, item) in before.iter().enumerate() {
-            let w = width(item, k > 0 && before[k - 1] == "menu");
-            self.header_item(ui, item, Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height())), narrow);
-            x += w;
-        }
-        let tail: f32 = after.iter().enumerate().map(|(k, item)| width(item, k > 0 && after[k - 1] == "menu")).sum();
+        let place = |items: &[&'static str], mut x: f32| -> Vec<(&'static str, Rect)> {
+            let mut placed = Vec::new();
+            for (k, item) in items.iter().enumerate() {
+                let w = width(item, k > 0 && items[k - 1] == "menu");
+                placed.push((*item, Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height()))));
+                x += w;
+            }
+            placed
+        };
+        // The names of the layout live as long as the table they come from.
+        let known = |items: &[&str]| -> Vec<&'static str> {
+            items
+                .iter()
+                .filter_map(|item| ["menu", "|", "back", "forward", "up", "search"].into_iter().find(|k| k == item))
+                .collect()
+        };
+        let (before, after) = (known(before), known(after));
+        let left = place(&before, rect.left());
+        let x = left.last().map_or(rect.left(), |(_, r)| r.right());
+        let tail: f32 = place(&after, 0.0).iter().map(|(_, r)| r.width()).sum();
         // The last button ends at the edge: its 2 px of air are not needed there.
-        let ends_in_button = after.last().is_some_and(|item| !matches!(*item, "menu" | "|"));
-        let mut right = rect.right() - tail + if ends_in_button { 2.0 } else { 0.0 };
-        let bar = Rect::from_min_max(pos2(x + 5.0, rect.top()), pos2(right, rect.bottom()));
+        let ends_in_button = !joined && after.last().is_some_and(|item| !matches!(*item, "menu" | "|"));
+        let right = place(&after, rect.right() - tail + if ends_in_button { 2.0 } else { 0.0 });
+        let bar_end = right.first().map_or(rect.right(), |(_, r)| r.left());
+        let bar = Rect::from_min_max(pos2(x + 5.0, rect.top()), pos2(bar_end - if joined { 6.0 } else { 0.0 }, rect.bottom()));
         if bar.width() > 60.0 {
             self.path_bar(ui, bar);
         }
-        for (k, item) in after.iter().enumerate() {
-            let w = width(item, k > 0 && after[k - 1] == "menu");
-            self.header_item(ui, item, Rect::from_min_size(pos2(right, rect.top()), vec2(w, rect.height())), narrow);
-            right += w;
+        for side in [left, right] {
+            if joined {
+                // One pill around each run of buttons.
+                let mut run: Option<Rect> = None;
+                let border = Stroke::new(1.0, c(self.theme.muted));
+                let close = |run: &mut Option<Rect>| {
+                    if let Some(r) = run.take() {
+                        ui.painter()
+                            .rect_stroke(r.shrink2(vec2(0.0, 1.0)), look::RADIUS_SMALL, border, egui::StrokeKind::Inside);
+                    }
+                };
+                for (item, r) in &side {
+                    if matches!(*item, "menu" | "|") {
+                        close(&mut run);
+                    } else {
+                        run = Some(run.map_or(*r, |all| all.union(*r)));
+                    }
+                }
+                close(&mut run);
+            }
+            for (item, r) in side {
+                self.header_item(ui, item, r, narrow, with_text, joined);
+            }
         }
     }
 
@@ -2559,48 +2619,50 @@ impl App {
         [16.0, 20.0, 24.0][luna_core::setkeys::int(&self.settings, "toolbar/iconSize").clamp(0, 2) as usize]
     }
 
+    /// WIN-24: what a button of the header says with the style «icon and text».
+    fn header_label(item: &str) -> Option<&'static str> {
+        match item {
+            "back" => Some("Atrás"),
+            "forward" => Some("Adelante"),
+            "up" => Some("Subir"),
+            "search" => Some("Buscar"),
+            _ => None,
+        }
+    }
+
     /// One thing of the header in its place: the logo with the menu, or a button.
-    fn header_item(&mut self, ui: &mut egui::Ui, item: &str, place: Rect, narrow: bool) {
+    fn header_item(&mut self, ui: &mut egui::Ui, item: &str, place: Rect, narrow: bool, with_text: bool, joined: bool) {
+        if item == "menu" {
+            return self.header_logo(ui, place, narrow);
+        }
         let ctx = ui.ctx().clone();
         let icon = self.toolbar_icon();
-        let button = Rect::from_min_size(place.min, vec2(icon + 18.0, icon + 16.0));
+        // WIN-23: h+2 wide with 2 px of air; together, h wide and h−2 high.
+        let button = if joined {
+            place.shrink2(vec2(0.0, 1.0))
+        } else {
+            Rect::from_min_size(place.min, vec2(place.width() - 2.0, place.height()))
+        };
+        let (enabled, checked, tip) = match item {
+            "back" => (!self.back.is_empty(), false, "Atrás (Alt+←)"),
+            "forward" => (!self.forward.is_empty(), false, "Adelante (Alt+→)"),
+            "up" => (self.path.parent().is_some(), false, "Carpeta superior (Alt+↑)"),
+            "search" => (true, self.filter_open, "Buscar (Ctrl+F)"),
+            _ => return, // a separator: only air
+        };
+        let label = Self::header_label(item).filter(|_| with_text).map(|l| self.t(l));
+        if !self.tool_text(ui, button, item, icon, enabled, checked, self.t(tip), label).clicked() {
+            return;
+        }
         match item {
-            "menu" => self.header_logo(ui, place, narrow),
-            "back" => {
-                if self
-                    .tool(ui, button, "back", icon, !self.back.is_empty(), false, self.t("Atrás (Alt+←)"))
-                    .clicked()
-                {
-                    self.go_back(&ctx);
-                }
+            "back" => self.go_back(&ctx),
+            "forward" => self.go_forward(&ctx),
+            "up" => self.go_up(&ctx),
+            _ if self.filter_open => self.close_filter(), // WIN-29
+            _ => {
+                self.filter_open = true;
+                self.filter_focus = true;
             }
-            "forward" => {
-                if self
-                    .tool(ui, button, "forward", icon, !self.forward.is_empty(), false, self.t("Adelante (Alt+→)"))
-                    .clicked()
-                {
-                    self.go_forward(&ctx);
-                }
-            }
-            "up" => {
-                let can = self.path.parent().is_some();
-                if self.tool(ui, button, "up", icon, can, false, self.t("Carpeta superior (Alt+↑)")).clicked() {
-                    self.go_up(&ctx);
-                }
-            }
-            "search"
-                if self
-                    .tool(ui, button, "search", icon, true, self.filter_open, self.t("Buscar (Ctrl+F)"))
-                    .clicked() =>
-            {
-                if self.filter_open {
-                    self.close_filter(); // WIN-29
-                } else {
-                    self.filter_open = true;
-                    self.filter_focus = true;
-                }
-            }
-            _ => {} // a separator: only air
         }
     }
 

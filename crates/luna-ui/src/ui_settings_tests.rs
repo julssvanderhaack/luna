@@ -169,6 +169,21 @@ fn thm_14_the_theme_of_the_desktop_is_followed() {
 }
 
 #[test]
+fn win_24_the_styles_of_the_header() {
+    let mut w = window("ajustes-estilo", 2, &["a.txt"]);
+    let width = |w: &super::super::window_tests::Window| w.h.get_by_label("Buscar (Ctrl+F)").rect().width();
+    assert_eq!(width(&w), 38.0);
+    // With text the button is wider; together it is as wide as high.
+    w.app_mut().settings.set("toolbar/style", 1);
+    w.h.step();
+    assert!(width(&w) > 70.0, "{}", width(&w));
+    w.app_mut().settings.set("toolbar/style", 2);
+    w.h.step();
+    assert_eq!(width(&w), 36.0);
+    assert_eq!(w.h.get_by_label("Buscar (Ctrl+F)").rect().height(), 34.0);
+}
+
+#[test]
 fn win_95_the_shortcuts() {
     let mut w = window("atajos", 2, &["a.txt"]);
     w.app_mut().open_shortcuts();
