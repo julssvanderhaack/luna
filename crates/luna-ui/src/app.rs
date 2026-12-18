@@ -2089,8 +2089,16 @@ impl App {
         self.path_text = self.path.to_string_lossy().into_owned();
     }
 
+    /// KEY-08: another window, of its own, in the personal folder. Each
+    /// window being a program of its own, none answers for another's jobs
+    /// (FALLO-30).
     fn new_window(&mut self) {
-        let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(&self.path).spawn());
+        let folder = self.home.clone().unwrap_or_else(|| self.path.clone());
+        if self.fake_bin.is_some() {
+            self.opened.push(folder); // a test starts nothing
+            return;
+        }
+        let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(&folder).spawn());
         if let Err(e) = started {
             self.note = Some(format!("{}: {e}", self.t("Ventana nueva")));
         }

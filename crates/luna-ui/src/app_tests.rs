@@ -954,3 +954,37 @@ fn key_62_63_the_mouse_walks_the_history_and_zooms() {
     w.app_mut().take_mouse(&ctx, &mut raw);
     w.until("forward", move |a| a.path == sub);
 }
+
+/// FALLO-04: undoing a copy that went into a folder that was already there
+/// takes nothing of what that folder had.
+#[test]
+fn fallo_04_undoing_a_merged_copy_keeps_what_was_there() {
+    let mut w = window("undo-merge", 2, &["o/fotos/nueva.jpg", "fotos/vieja.jpg", "o/suelto.txt"]);
+    w.click("o", NONE);
+    w.key(NONE, Key::Enter);
+    w.settle();
+    w.click("fotos", NONE);
+    w.click("suelto.txt", CTRL);
+    w.key(CTRL, Key::C);
+    w.key(Modifiers::ALT, Key::ArrowUp);
+    w.settle();
+    w.key(CTRL, Key::V);
+    w.until_jobs_end();
+    let here = |name: &str| w.dir.join(name).exists();
+    assert!(here("fotos/nueva.jpg") && here("fotos/vieja.jpg") && here("suelto.txt"));
+    w.key(CTRL, Key::Z);
+    w.settle();
+    let here = |name: &str| w.dir.join(name).exists();
+    assert!(!here("suelto.txt"), "what was copied whole is taken back");
+    assert!(here("fotos/vieja.jpg"), "what the folder had stays");
+    assert!(here("o/fotos/nueva.jpg") && here("o/suelto.txt"), "and the originals");
+}
+
+/// KEY-08: Ctrl+N is a window in the personal folder (a test starts none).
+#[test]
+fn key_08_a_new_window_in_the_personal_folder() {
+    let mut w = window("ventana-nueva", 2, &["a.txt"]);
+    w.key(CTRL, Key::N);
+    let home = w.app().home.clone().unwrap();
+    assert_eq!(w.app().opened.last(), Some(&home));
+}

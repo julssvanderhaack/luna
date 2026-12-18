@@ -40,7 +40,6 @@ pub const KEYS: &[(&str, Kind)] = &[
     ("look/iconStyle", Kind::Int(0, 0, 2)),
     ("look/iconTheme", Kind::Text("")),
     ("look/uiFont", Kind::Int(0, 0, 1)),
-    ("look/omarchyColors", Kind::Bool(true)),
     ("look/accent", Kind::Text("")),
     ("look/cornerRadius", Kind::Int(6, 0, 16)),
     ("look/moduleGap", Kind::Int(0, 0, 1)),
@@ -85,7 +84,8 @@ pub const KEYS: &[(&str, Kind)] = &[
 ];
 
 /// SET-07: what older versions left behind.
-const LEFTOVERS: &[&str] = &["behavior/scrollSpeed", "toolbar/view", "toolbar/split", "toolbar/sidebar"];
+// (`look/omarchyColors` never did anything: Luna 1.5.1 removes it too, FALLO-41.)
+const LEFTOVERS: &[&str] = &["behavior/scrollSpeed", "toolbar/view", "toolbar/split", "toolbar/sidebar", "look/omarchyColors"];
 
 fn kind(key: &str) -> Kind {
     KEYS.iter().find(|(k, _)| *k == key).map(|(_, kind)| *kind).unwrap_or(Kind::Text(""))
