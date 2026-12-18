@@ -9,6 +9,7 @@
 
 use super::*;
 use luna_platform::apps::{self, Apps, Launch, Launcher, ProgramPolicy, XdgEnv};
+use std::ffi::OsString;
 
 #[path = "ui_open_dialogs.rs"]
 mod dialogs;
@@ -105,6 +106,10 @@ pub(super) enum Act {
     OtherApp { files: Vec<PathBuf>, always: bool },
     /// APP-13: a terminal of its own in that folder.
     Terminal(PathBuf),
+    /// MNU-06, MNU-45: these folders played in Sonata.
+    Sonata(Vec<PathBuf>),
+    /// MNU-07, MNU-46: julss.disk says what takes up the space of this folder.
+    DiskUsage(PathBuf),
     /// PRO-01.
     Properties(Vec<PathBuf>),
     /// MNU-31: into a folder.
@@ -122,6 +127,23 @@ impl App {
             Act::Terminal(dir) => {
                 let launch = self.ui_open_launcher().terminal_here(&dir);
                 self.ui_open_start(launch);
+            }
+            Act::Sonata(folders) => {
+                // APP-32: `[uwsm-app --] sonata --play folders…`
+                let launcher = self.ui_open_launcher();
+                let mut argv: Vec<OsString> = Vec::new();
+                if launcher.uwsm {
+                    argv.extend(["uwsm-app".into(), "--".into()]);
+                }
+                argv.extend(["sonata".into(), "--play".into()]);
+                argv.extend(folders.into_iter().map(PathBuf::into_os_string));
+                self.ui_open_start(Launch { argv, dir: launcher.home });
+            }
+            Act::DiskUsage(folder) => {
+                let ask = format!("{{\"path\":{},\"view\":\"treemap\"}}", json_text(&folder.to_string_lossy()));
+                let argv = ["omarchy-shell", "shell", "summon", "julss.disk", &ask].iter().map(OsString::from).collect();
+                let dir = self.ui_open_launcher().home;
+                self.ui_open_start(Launch { argv, dir });
             }
             Act::Properties(paths) => self.ui_open_properties(ctx, paths),
             Act::Transfer { copy, dest, sources } => self.ui_open_transfer(ctx, copy, dest, sources),
@@ -176,6 +198,45 @@ impl App {
             Some(env) => Launcher::new(env.home.clone(), env.find_program("uwsm-app").is_some(), &terminal),
             None if self.fake_bin.is_some() => Launcher::new(self.home.clone().unwrap_or_default(), false, &terminal),
             None => Launcher::system(&terminal),
+        }
+    }
+
+    /// Is this program installed? In a test, only what its own list has.
+    fn ui_open_program(&self, name: &str) -> bool {
+        match &self.ui_open.env {
+            Some(env) => env.find_program(name).is_some(),
+            None if self.fake_bin.is_some() => false,
+            None => luna_platform::run::find_program(name).is_some(),
+        }
+    }
+
+    /// APP-32: julss.disk is a plugin of Omarchy's shell.
+    fn ui_open_disk_plugin(&self) -> bool {
+        let Some(env) = &self.ui_open.env else { return false };
+        let config = env.config_home.clone().unwrap_or_else(|| env.home.join(".config"));
+        config.join("omarchy/plugins/julss.disk").exists() && self.ui_open_program("omarchy-shell")
+    }
+
+    /// MNU-06, MNU-07 and MNU-45, MNU-46: Sonata for `folders`, and
+    /// julss.disk when it is one. Nothing where they are not installed.
+    fn ui_open_omarchy_rows(&mut self, ui: &mut egui::Ui, folders: Vec<PathBuf>, of_this_folder: bool) {
+        if folders.is_empty() || self.ui_places_virtual_here() {
+            return;
+        }
+        if self.ui_open_program("sonata") {
+            let title = if of_this_folder {
+                "Reproducir la carpeta en Sonata"
+            } else {
+                "Reproducir en Sonata"
+            };
+            if self.menu_row(ui, "music", self.t(title), "", true) {
+                self.acts.push(super::Act::UiOpen(Act::Sonata(folders.clone())));
+            }
+        }
+        if let [one] = folders.as_slice() {
+            if self.ui_open_disk_plugin() && self.menu_row(ui, "drive", self.t("Ver qué ocupa espacio"), "", true) {
+                self.acts.push(super::Act::UiOpen(Act::DiskUsage(one.clone())));
+            }
         }
     }
 
@@ -485,6 +546,14 @@ impl App {
             let dir = self.ui_open_terminal_dir();
             self.acts.push(super::Act::UiOpen(Act::Terminal(dir)));
         }
+        self.ui_open_omarchy_rows(ui, sel.into_iter().map(|e| e.path).collect(), false);
+    }
+
+    /// MNU-45, MNU-46: after «Copiar la ruta de la carpeta».
+    pub(super) fn ui_open_folder_omarchy_rows(&mut self, ui: &mut egui::Ui) {
+        if !self.in_trash() && self.error.is_none() {
+            self.ui_open_omarchy_rows(ui, vec![self.path.clone()], true);
+        }
     }
 
     /// MNU-31: where «Mover a» and «Copiar a» offer to take `sources`, in
@@ -650,4 +719,22 @@ impl App {
         self.ui_open_with_dialog(ctx);
         self.ui_open_picker_dialog(ctx);
     }
+}
+
+/// A text as JSON writes it, quotes included.
+fn json_text(text: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }

@@ -526,7 +526,7 @@ impl App {
         Virtual::parse(&self.path.to_string_lossy())
     }
 
-    fn ui_places_virtual_here(&self) -> bool {
+    pub(super) fn ui_places_virtual_here(&self) -> bool {
         self.ui_places_virtual().is_some()
     }
 

@@ -125,7 +125,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [ ] Folders as administrator (ADM) — Linux; elevation on Windows
 - [ ] File chooser of the system, portal (CHO) — Linux only
 - [ ] Omarchy: open on another workspace, two-finger swipe back and forward
-- [ ] Sonata and julss.disk entries
+- [~] Sonata and julss.disk entries, in the menu of folders and of the folder shown, only where they are installed (MNU-06, 07, 45, 46, APP-32). Missing: never started for real (neither is on this machine)
 - [ ] «Files» look: line icons everywhere, cards, Omarchy's font (ICO-01 style 2, TILE, THM-21)
 - [ ] Nerd Font glyph style (ICO-01 style 1)
 

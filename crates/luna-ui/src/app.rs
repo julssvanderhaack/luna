@@ -3133,6 +3133,7 @@ impl App {
             if self.menu_row(ui, "copy", self.t("Copiar la ruta de la carpeta"), "", true) {
                 ui.ctx().copy_text(self.path.to_string_lossy().into_owned());
             }
+            self.ui_open_folder_omarchy_rows(ui);
             if self.menu_row(ui, "refresh", self.t("Actualizar"), "F5", true) {
                 self.acts.push(Act::Reload);
             }

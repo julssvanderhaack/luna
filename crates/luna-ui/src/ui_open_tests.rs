@@ -430,3 +430,45 @@ fn fill_leaves_what_it_puts_alone() {
     assert_eq!(fill("«%1» de %2", &["%2", "b"]), "«%2» de b");
     assert_eq!(fill("100%", &[]), "100%");
 }
+
+/// MNU-06, MNU-07, APP-32: Sonata and julss.disk only where they are installed.
+#[test]
+fn mnu_06_07_sonata_and_julss_disk_when_installed() {
+    let (mut bare, _) = with_apps("sonata-sin", &["musica/uno.ogg"]);
+    menu(&mut bare, "musica");
+    bare.h.get_by_label("Abrir terminal aquí");
+    assert!(bare.h.query_by_label("Reproducir en Sonata").is_none(), "not installed, not offered");
+    assert!(bare.h.query_by_label("Ver qué ocupa espacio").is_none());
+
+    let (mut w, mut env) = with_apps("sonata", &["musica/uno.ogg", "a.txt"]);
+
+    // Installed now: the two programs and the plugin of Omarchy's shell.
+    let bin = env.home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for program in ["sonata", "omarchy-shell"] {
+        std::fs::write(bin.join(program), "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(bin.join(program), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    std::fs::create_dir_all(env.home.join("config/omarchy/plugins/julss.disk")).unwrap();
+    env.path = Some(bin.into_os_string());
+    w.app_mut().ui_open.env = Some(env.clone());
+
+    let folder = w.dir.join("musica");
+    menu(&mut w, "musica");
+    pick(&mut w, "Reproducir en Sonata");
+    menu(&mut w, "musica");
+    pick(&mut w, "Ver qué ocupa espacio");
+    let ask = format!("{{\"path\":\"{}\",\"view\":\"treemap\"}}", folder.display());
+    assert_eq!(
+        launched(&w).iter().map(|l| l.argv.clone()).collect::<Vec<_>>(),
+        vec![
+            argv(&["sonata", "--play", folder.to_str().unwrap()]),
+            argv(&["omarchy-shell", "shell", "summon", "julss.disk", &ask]),
+        ]
+    );
+    assert_eq!(super::json_text("a\"b\\c\n"), "\"a\\\"b\\\\c\\n\"");
+}
