@@ -59,6 +59,9 @@ impl App {
                     shown.extend(children);
                 }
             }
+            // GRP-02 to 04: the groups of the icon view one after another,
+            // each item's group in `levels`.
+            View::Icons if self.ui_places_grouping() => (shown, levels) = self.ui_places_lay_out(top),
             _ => {
                 levels = vec![0; top.len()];
                 shown = top;

@@ -7,14 +7,14 @@ use egui::Modifiers;
 use egui_kittest::kittest::Queryable as _;
 use egui_kittest::Harness;
 
-struct Window {
-    h: Harness<'static, Option<App>>,
-    dir: PathBuf,
+pub(super) struct Window {
+    pub(super) h: Harness<'static, Option<App>>,
+    pub(super) dir: PathBuf,
 }
 
 /// A window on a new folder with `items` in it (a name ending in `/` is a
 /// folder). `mode` is `view/mode`. Its settings are a file of its own.
-fn window(test: &str, mode: i64, items: &[&str]) -> Window {
+pub(super) fn window(test: &str, mode: i64, items: &[&str]) -> Window {
     let base = std::env::temp_dir().join(format!("luna-rs-ui-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("carpeta")).unwrap();
@@ -55,16 +55,16 @@ fn window(test: &str, mode: i64, items: &[&str]) -> Window {
 }
 
 impl Window {
-    fn app(&self) -> &App {
+    pub(super) fn app(&self) -> &App {
         self.h.state().as_ref().expect("the first frame makes the window")
     }
 
-    fn app_mut(&mut self) -> &mut App {
+    pub(super) fn app_mut(&mut self) -> &mut App {
         self.h.state_mut().as_mut().expect("the first frame makes the window")
     }
 
     /// Draws frames until `done`, for what comes from other threads.
-    fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
+    pub(super) fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
         let end = Instant::now() + Duration::from_secs(10);
         loop {
             self.h.step();
@@ -78,30 +78,30 @@ impl Window {
     }
 
     /// Until the folder is listed and nothing is left to do.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         self.until("the listing", |a| !a.loading && !a.refreshing && a.acts.is_empty());
     }
 
-    fn key(&mut self, modifiers: Modifiers, key: Key) {
+    pub(super) fn key(&mut self, modifiers: Modifiers, key: Key) {
         self.h.key_press_modifiers(modifiers, key);
         self.h.step();
         self.h.step();
     }
 
-    fn click(&mut self, name: &str, modifiers: Modifiers) {
+    pub(super) fn click(&mut self, name: &str, modifiers: Modifiers) {
         self.h.get_by_label(name).click_modifiers(modifiers);
         self.h.step();
         self.h.step();
     }
 
-    fn button(&mut self, label: &str) {
+    pub(super) fn button(&mut self, label: &str) {
         self.h.get_by_label(label).click();
         self.h.step();
         self.h.step();
     }
 
     /// Until the jobs are over and the folder is listed again.
-    fn until_jobs_end(&mut self) {
+    pub(super) fn until_jobs_end(&mut self) {
         self.until("the jobs", |a| a.jobs.is_empty() && a.asking.is_none() && !a.loading && a.acts.is_empty());
     }
 
@@ -136,20 +136,20 @@ impl Window {
         self.h.step();
     }
 
-    fn type_text(&mut self, text: &str) {
+    pub(super) fn type_text(&mut self, text: &str) {
         self.h.event(egui::Event::Text(text.to_string()));
         self.h.step();
     }
 
-    fn shown(&self) -> String {
+    pub(super) fn shown(&self) -> String {
         self.app().shown.iter().map(|e| e.display_name()).collect::<Vec<_>>().join(" ")
     }
 
-    fn selected(&self) -> String {
+    pub(super) fn selected(&self) -> String {
         self.app().selected().iter().map(|e| e.display_name()).collect::<Vec<_>>().join(" ")
     }
 
-    fn on_disk(&self) -> String {
+    pub(super) fn on_disk(&self) -> String {
         let mut v: Vec<String> = std::fs::read_dir(&self.dir)
             .unwrap()
             .flatten()

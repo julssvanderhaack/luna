@@ -1,3 +1,36 @@
 //! English for the texts of `luna-ui/src/ui_places.rs` (see `i18n.rs`).
 
-pub(crate) const EN: &[(&str, &str)] = &[];
+pub(crate) const EN: &[(&str, &str)] = &[
+    ("Abrir la carpeta que lo contiene", "Open Containing Folder"),
+    ("Aceptar", "OK"),
+    ("Agrupar por", "Group by"),
+    ("Añadir a marcadores", "Add to Bookmarks"),
+    ("Destacar", "Star"),
+    ("Eliminado:", "Deleted:"),
+    (
+        "¿Eliminar definitivamente todo lo que hay en la papelera?",
+        "Permanently delete everything in the trash?",
+    ),
+    ("Etiqueta", "Label"),
+    ("Etiquetas", "Labels"),
+    ("Expulsar", "Eject"),
+    ("Montar", "Mount"),
+    ("Mostrar dispositivos", "Show Devices"),
+    ("Mostrar lugares", "Show Places"),
+    ("Mostrar marcadores", "Show Bookmarks"),
+    ("Nombre:", "Name:"),
+    (
+        "Papelera: los elementos se pueden restaurar a su ubicación original.",
+        "Trash: items can be restored to their original location.",
+    ),
+    ("Propiedades", "Properties"),
+    ("Quitar de destacados", "Remove from Starred"),
+    ("Quitar etiqueta", "Remove label"),
+    ("Quitar marcador", "Remove Bookmark"),
+    ("Renombrar marcador", "Rename Bookmark"),
+    ("Renombrar marcador…", "Rename Bookmark…"),
+    ("restaurar", "restore"),
+    ("Ubicación", "Location"),
+    ("Ubicación original", "Original location"),
+    ("Ubicación original:", "Original location:"),
+];

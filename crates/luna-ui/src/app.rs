@@ -252,7 +252,6 @@ enum Act {
     Unfold(PathBuf),
     #[allow(dead_code)] // until ui_open.rs asks for something
     UiOpen(ui_open::Act),
-    #[allow(dead_code)] // until ui_places.rs asks for something
     UiPlaces(ui_places::Act),
     #[allow(dead_code)] // until ui_search.rs asks for something
     UiSearch(ui_search::Act),
@@ -276,7 +275,8 @@ enum Purpose {
 }
 
 /// Stands in for the system's trash in the tests, which must not fill the
-/// real one: a folder things are moved into and back out of.
+/// real one: a trash folder of their own (`dir/files`, `dir/info`), which
+/// the trash place lists as it would the real one.
 struct FakeBin {
     dir: PathBuf,
     held: Vec<(PathBuf, PathBuf)>,
@@ -284,11 +284,11 @@ struct FakeBin {
 
 impl FakeBin {
     fn throw(&mut self, path: &Path) -> Result<(), String> {
-        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let kept = self.dir.join(format!("{}-{name}", self.held.len()));
-        std::fs::rename(path, &kept).map_err(|e| e.to_string())?;
-        self.held.push((path.to_owned(), kept));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let kept = luna_platform::trashbin::put(&luna_platform::trashbin::TrashDir::home(&self.dir), path, now).map_err(|e| e.to_string())?;
+        self.held.push((path.to_owned(), kept.path));
         Ok(())
     }
 
@@ -297,7 +297,9 @@ impl FakeBin {
         for original in originals {
             if let Some(at) = self.held.iter().rposition(|held| &held.0 == original) {
                 if std::fs::symlink_metadata(original).is_err() && std::fs::rename(&self.held[at].1, original).is_ok() {
-                    self.held.remove(at);
+                    let (_, kept) = self.held.remove(at);
+                    let bin = luna_platform::trashbin::TrashDir::home(&self.dir);
+                    let _ = std::fs::remove_file(bin.info_file(kept.file_name().unwrap_or_default()));
                     back.push(original.clone());
                 }
             }
@@ -800,6 +802,9 @@ impl App {
     fn request(&mut self, ctx: &egui::Context) {
         self.generation += 1;
         let path = self.path.clone();
+        if self.ui_places_request(ctx, &path) {
+            return; // a virtual place, or the trash
+        }
         self.free = luna_platform::free_space(&path);
         let (generation, tx, ctx) = (self.generation, self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -828,7 +833,7 @@ impl App {
 
     fn reload(&mut self, ctx: &egui::Context) {
         self.disks = luna_platform::disks();
-        self.bookmarks = luna_platform::bookmarks();
+        self.bookmarks = self.ui_places_bookmarks();
         let here = self.path.clone();
         self.load(ctx, here);
     }
@@ -1001,7 +1006,12 @@ impl App {
     }
 
     fn go_up(&mut self, ctx: &egui::Context) {
-        if let Some(parent) = self.path.parent().map(Path::to_owned) {
+        let up = if self.ui_places_up_home() {
+            self.home.clone()
+        } else {
+            self.path.parent().map(Path::to_owned)
+        };
+        if let Some(parent) = up {
             let from = self.path.clone();
             self.go(ctx, parent);
             self.selection.only(&from); // the folder we came from stays marked
@@ -1028,7 +1038,7 @@ impl App {
             self.note = Some(format!("{}: {err}", self.t("No se pudo mover a la papelera")));
         }
         self.history.record(Step::Trash(gone));
-        self.trash = luna_platform::trash_folder();
+        self.ui_places_trash_changed();
         self.reload(ctx);
     }
 
@@ -1109,6 +1119,7 @@ impl App {
         }
         let Some(step) = self.history.take_undo() else { return };
         let what = step.describe(self.lang);
+        let renamed = luna_core::marks::moves_of(&step, true);
         let error = match step {
             Step::Move(pairs) => {
                 let back = pairs.into_iter().map(|(from, to)| (to, from)).collect();
@@ -1160,7 +1171,13 @@ impl App {
                 self.history.undone(Step::Rename(done));
                 error
             }
+            Step::Restore(paths) => {
+                let (gone, error) = self.send_to_trash(&paths);
+                self.history.undone(Step::Restore(gone));
+                error
+            }
         };
+        self.ui_places_moved(renamed);
         self.said(false, &what, error);
         self.reload(ctx);
     }
@@ -1171,6 +1188,7 @@ impl App {
         }
         let Some(step) = self.history.take_redo() else { return };
         let what = step.describe(self.lang);
+        let renamed = luna_core::marks::moves_of(&step, false);
         let error = match step {
             Step::Move(pairs) => {
                 self.exact_job(ctx, Kind::Move, pairs, Purpose::Redo { what });
@@ -1233,7 +1251,13 @@ impl App {
                 self.history.redone(Step::Rename(done));
                 error
             }
+            Step::Restore(paths) => {
+                let (back, error) = self.take_from_trash(&paths);
+                self.history.redone(Step::Restore(back));
+                error
+            }
         };
+        self.ui_places_moved(renamed);
         self.said(true, &what, error);
         self.reload(ctx);
     }
@@ -1269,6 +1293,7 @@ impl App {
                     let picked = self.selected();
                     self.open_all(ctx, picked);
                 }
+                Act::TrashSelected if self.in_trash() => self.delete_for_good(ctx), // OPS-42
                 Act::TrashSelected => {
                     let paths = self.selected().into_iter().map(|e| e.path).collect();
                     self.trash(ctx, paths);
@@ -1354,14 +1379,14 @@ impl App {
     }
 
     fn paste(&mut self, ctx: &egui::Context) {
-        if !self.error.is_some() {
+        if !self.error.is_some() && !self.ui_places_no_new() {
             self.paste_into(ctx, self.path.clone());
         }
     }
 
     /// OPS-32: links to `sources` in `folder`. One step to undo.
     fn link(&mut self, ctx: &egui::Context, sources: Vec<PathBuf>, folder: &Path) {
-        if self.in_trash() {
+        if self.ui_places_no_new() {
             return;
         }
         let mut made = Vec::new();
@@ -1512,6 +1537,7 @@ impl App {
                 told = true;
             }
         }
+        self.ui_places_job_over(request, &out);
         // A cut is forgotten only for what did move.
         if request.kind == Kind::Move {
             if let Some(clip) = self.clip.as_mut().filter(|clip| clip.cut) {
@@ -1615,7 +1641,7 @@ impl App {
             if let Some((folder, _)) = &target {
                 self.dropped(ctx, dropped, folder.clone(), modifiers);
             }
-        } else if !dropped.is_empty() && !self.in_trash() && self.error.is_none() {
+        } else if !dropped.is_empty() && !self.ui_places_no_new() && self.error.is_none() {
             let folder = target.as_ref().map_or_else(|| self.path.clone(), |t| t.0.clone());
             // What is already in that folder stays as it is, as in DND-03.
             let new: Vec<PathBuf> = dropped.into_iter().filter(|p| p.parent() != Some(folder.as_path()) && *p != folder).collect();
@@ -1655,6 +1681,9 @@ impl App {
     /// DND-05, DND-06, DND-09: the keys held when letting go decide.
     fn dropped(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>, folder: PathBuf, modifiers: egui::Modifiers) {
         let Some(first) = paths.first() else { return };
+        if self.ui_places_dropped(&paths, &folder) {
+            return; // on Destacados, a tag, Recientes or the bookmarks
+        }
         if self.trash.as_deref().is_some_and(|t| folder.starts_with(t)) {
             self.trash(ctx, paths);
             return;
@@ -1880,6 +1909,8 @@ impl App {
     /// PAN-20: one item is opened or entered. Of several, the files are
     /// opened; the folders will go to tabs when there are tabs.
     fn open_all(&mut self, ctx: &egui::Context, picked: Vec<Entry>) {
+        let files: Vec<PathBuf> = picked.iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect();
+        self.ui_places_opened(&files);
         if let [one] = picked.as_slice() {
             self.activate(ctx, one);
             return;
@@ -1922,6 +1953,7 @@ impl App {
             Ok(Some(new)) => {
                 self.note = None;
                 self.history.record(Step::Rename(vec![(path.to_owned(), new.clone())]));
+                self.ui_places_moved(vec![(path.to_owned(), new.clone())]);
                 self.selection.renamed(path, &new);
                 if let Some(e) = self.listed.iter_mut().find(|e| e.path == path) {
                     let items = e.items;
@@ -1940,7 +1972,7 @@ impl App {
     /// OPS-33: a new folder or empty file, selected and with its name ready
     /// to be typed over.
     fn create(&mut self, folder: bool) {
-        if self.in_trash() || self.error.is_some() {
+        if self.ui_places_no_new() || self.error.is_some() {
             return;
         }
         let made = if folder {
@@ -1980,8 +2012,11 @@ impl App {
         if typed.is_empty() {
             return;
         }
+        if self.ui_places_typed(ctx, &typed) {
+            return; // VIRT-01: a virtual place
+        }
         if typed.contains("://") && !typed.starts_with("file://") {
-            self.not_yet(); // servers and virtual places
+            self.not_yet(); // servers
             return;
         }
         let typed = typed.strip_prefix("file://").unwrap_or(&typed);
@@ -2157,6 +2192,10 @@ impl App {
                 return;
             }
         }
+        if self.ui_places_group_keys(ctx) {
+            self.scroll_to_current = true; // GRP-07: up and down across the groups
+            return;
+        }
         let (row, page, across) = (self.per_row as i64, (self.per_row * self.page_rows.max(1)) as i64, self.across.max(1) as i64);
         let moves = [
             (Key::ArrowRight, across),
@@ -2288,7 +2327,7 @@ impl App {
         if self.menu_row(ui, "newtab", self.t("Pestaña nueva"), "Ctrl+T", true) {
             self.new_tab(&ctx, self.path.clone(), true);
         }
-        if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Shift+N", !self.in_trash()) {
+        if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Shift+N", !self.ui_places_no_new()) {
             self.acts.push(Act::NewFolder);
         }
         self.menu_line(ui);
@@ -2303,8 +2342,12 @@ impl App {
                 self.go(&ctx, t);
             }
         }
-        self.menu_row(ui, "refresh", self.t("Recientes"), "", false);
-        self.menu_row(ui, "star", self.t("Destacados"), "", false);
+        if self.menu_row(ui, "recent", self.t("Recientes"), "", true) {
+            self.go(&ctx, PathBuf::from("recent:///"));
+        }
+        if self.menu_row(ui, "star", self.t("Destacados"), "", true) {
+            self.go(&ctx, PathBuf::from("starred:///"));
+        }
         if self.menu_row(ui, "search", self.t("Ir a una carpeta…"), "Ctrl+L", true) {
             self.open_path_field();
         }
@@ -2422,6 +2465,7 @@ impl App {
         if self.menu_row(ui, hidden_icon, self.t("Mostrar archivos ocultos"), "Ctrl+H", true) {
             self.toggle_hidden();
         }
+        self.ui_places_group_menu(ui);
     }
 
     // ---- header ----
@@ -2518,6 +2562,9 @@ impl App {
     /// PATH-08: «Carpeta personal» and what hangs from it, or the disk and
     /// every folder down to here.
     fn crumbs(&self) -> Vec<Crumb> {
+        if let Some(place) = self.ui_places_crumb() {
+            return vec![place]; // VIRT-02: a virtual place or the trash, by its name
+        }
         let mut out = Vec::new();
         let mut rest: Vec<PathBuf> = Vec::new();
         let mut at = Some(self.path.as_path());
@@ -2822,8 +2869,11 @@ impl App {
         let mut dropping = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            self.side_header(ui, "Lugares");
-            for place in &self.places {
+            let places = self.ui_places_section("sidebar/places"); // SID-25
+            if places {
+                self.side_header(ui, "Lugares");
+            }
+            for place in self.places.clone().into_iter().filter(|_| places) {
                 let (symbolic, drawing) = match place.kind {
                     PlaceKind::Home => ("user-home-symbolic", "home"),
                     PlaceKind::Desktop => ("user-desktop-symbolic", "desktop"),
@@ -2834,91 +2884,25 @@ impl App {
                     PlaceKind::Videos => ("folder-videos-symbolic", "videos"),
                     PlaceKind::Computer => continue, // «Sistema de archivos», under Dispositivos
                 };
-                if self
-                    .dropping_on(
-                        self.side_row(ui, symbolic, drawing, tr(self.lang, place.name), self.path == place.path, false, None, ""),
-                        Some(&place.path),
-                        &mut dropping,
-                    )
-                    .clicked()
-                {
+                let row = self.dropping_on(
+                    self.side_row(ui, symbolic, drawing, tr(self.lang, place.name), self.path == place.path, false, None, ""),
+                    Some(&place.path),
+                    &mut dropping,
+                );
+                self.ui_places_side_menu(&row, Some(&place.path));
+                if row.clicked() {
                     target = Some(place.path.clone());
                 }
             }
-            // Virtual places: shown where Luna has them, not working yet.
-            soon |= self
-                .side_row(ui, "document-open-recent-symbolic", "recent", self.t("Recientes"), false, false, None, "")
-                .clicked();
-            soon |= self
-                .side_row(ui, "starred-symbolic", "starred", self.t("Destacados"), false, false, None, "")
-                .clicked();
-            let here = self.trash.as_ref() == Some(&self.path);
-            if self
-                .dropping_on(
-                    self.side_row(ui, "user-trash-symbolic", "trash", self.t("Papelera"), here, false, None, ""),
-                    self.trash.as_ref(),
-                    &mut dropping,
-                )
-                .clicked()
-            {
-                match &self.trash {
-                    Some(t) => target = Some(t.clone()),
-                    None => soon = true,
-                }
-            }
-
-            self.side_header(ui, "Marcadores");
-            for b in &self.bookmarks {
-                if self.places.iter().any(|p| p.path == b.path) {
-                    continue; // SID-04: already under Lugares
-                }
-                let missing = !b.path.is_dir();
-                let tip = b.path.to_string_lossy();
-                if self
-                    .dropping_on(
-                        self.side_row(ui, "folder-symbolic", "folder", &b.label, self.path == b.path, missing, None, &tip),
-                        Some(&b.path),
-                        &mut dropping,
-                    )
-                    .clicked()
-                    && !missing
-                {
-                    target = Some(b.path.clone());
-                }
-            }
-
-            self.side_header(ui, "Dispositivos");
-            for d in &self.disks {
-                let system = d.mount.parent().is_none();
-                let name = if d.name.is_empty() {
-                    self.t("Sistema de archivos").to_string()
-                } else {
-                    d.name.clone()
-                };
-                // SID-08: decimal GB with one decimal.
-                let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
-                let tip = format!("{} {} {}\n{}", gb(d.available), self.t("libres de"), gb(d.total), d.mount.display());
-                let (symbolic, drawing) = if system || !d.removable {
-                    ("drive-harddisk-symbolic", "drive")
-                } else {
-                    ("drive-removable-media-symbolic", "usb")
-                };
-                if self
-                    .dropping_on(
-                        self.side_row(ui, symbolic, drawing, &name, self.path == d.mount, false, Some(d.usage()), &tip),
-                        Some(&d.mount),
-                        &mut dropping,
-                    )
-                    .clicked()
-                {
-                    target = Some(d.mount.clone());
-                }
-            }
+            // Recientes, Destacados and Papelera; the bookmarks, the tags
+            // and the devices (ui_places.rs).
+            self.ui_places_sidebar(ui, &mut target, &mut dropping);
 
             self.side_header(ui, "Red");
             soon |= self
                 .side_row(ui, "list-add-symbolic", "add", self.t("Conectar a un servidor"), false, false, None, "")
                 .clicked();
+            self.ui_places_side_rest(ui, &mut dropping);
         });
         if dropping.is_some() {
             self.drop_target = dropping;
@@ -3038,6 +3022,7 @@ impl App {
         if self.filter_open {
             self.filter_bar(ui);
         }
+        self.ui_places_bar(ui); // VIRT-18
         if let Some(message) = self.central_message() {
             ui.centered_and_justified(|ui| ui.label(RichText::new(message).color(c(self.theme.fg_dim)).size(15.0)));
             return;
@@ -3071,15 +3056,18 @@ impl App {
             .dragging
             .as_ref()
             .is_some_and(|d| d.iter().any(|p| p.parent() != Some(self.path.as_path())));
-        if from_elsewhere && empty.contains_pointer() && !self.in_trash() {
+        if from_elsewhere && empty.contains_pointer() && !self.ui_places_no_new() {
             self.drop_target = Some((self.path.clone(), empty.rect));
         }
         // MNU-41, the part of it there is.
         egui::Popup::context_menu(&empty).show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            if self.ui_places_trash_folder_menu(ui) {
+                return; // OPS-80: in the trash, only «Vaciar papelera»
+            }
             self.undo_rows(ui);
             self.menu_line(ui);
-            let here = !self.in_trash();
+            let here = !self.ui_places_no_new();
             if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Shift+N", here) {
                 self.acts.push(Act::NewFolder);
             }
@@ -3122,6 +3110,9 @@ impl App {
             return Some(self.t("Cargando…").to_string());
         }
         if self.shown.is_empty() {
+            if let Some(text) = self.ui_places_empty_text().filter(|_| !self.filter.has_text()) {
+                return Some(text); // VIRT-05, VIRT-18
+            }
             let text = if self.filter.has_text() {
                 "Nada coincide con el filtro."
             } else {
@@ -3176,6 +3167,9 @@ impl App {
         }
         egui::Popup::context_menu(resp).show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            if self.ui_places_trash_item_menu(ui) {
+                return; // OPS-80: what the trash's items offer
+            }
             let one = self.selection.len() == 1;
             if self.menu_row(ui, "open", self.t("Abrir"), "Intro", true) {
                 self.acts.push(Act::OpenSelected);
@@ -3206,7 +3200,7 @@ impl App {
             if self.menu_row(ui, "crumbs", self.t("Copiar la ruta"), "Ctrl+Shift+C", true) {
                 self.acts.push(Act::CopyPaths);
             }
-            if self.menu_row(ui, "open", self.t("Crear enlace"), "", !self.in_trash()) {
+            if self.menu_row(ui, "open", self.t("Crear enlace"), "", !self.ui_places_no_new()) {
                 self.acts.push(Act::Link);
             }
             self.ui_open_item_menu(ui, e);
@@ -3324,6 +3318,7 @@ impl App {
         if !self.icons.paint(p, rect, &names, None) {
             draw::icon(p, rect, e, &self.theme);
         }
+        self.ui_places_dot(p, rect, e); // TAG-07
     }
 
     fn owner(&self, e: &Entry) -> String {
@@ -3342,7 +3337,7 @@ impl App {
             Col::Name => e.display_name(),
             Col::Size if e.is_dir => format::item_count(e.items, self.lang),
             Col::Size => e.size.map(|s| format::size(s, self.size_iec, self.lang)).unwrap_or_default(),
-            Col::Type => kind::description(e, self.lang),
+            Col::Type => self.ui_places_type(e).unwrap_or_else(|| kind::description(e, self.lang)),
             Col::Modified => format::date(e.mtime, self.dates, self.lang),
             Col::Perms => format::permissions(e.mode, e.is_link, e.is_dir),
             Col::Owner => self.owner(e),
@@ -3365,10 +3360,11 @@ impl App {
         for &(col, x, w) in &cols {
             let cell = Rect::from_min_size(pos2(head.left() + x, head.top()), vec2(w, head.height()));
             let resp = ui.interact(cell, ui.scope_id().with(("columna", col.title())), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColumnHeader, true, self.t(col.title())));
+            let title = self.ui_places_col_title(col); // VIRT-03: «Ubicación»
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColumnHeader, true, title));
             let p = ui.painter();
             let color = c(if resp.hovered() { t.fg } else { t.fg_dim });
-            self.text_in(p, cell.shrink2(vec2(6.0, 0.0)), false, self.t(col.title()), TEXT, color, PLAIN);
+            self.text_in(p, cell.shrink2(vec2(6.0, 0.0)), false, title, TEXT, color, PLAIN);
             if col.sorts() == Some(self.order.column) {
                 // The arrow at the right end of the title: down while ascending, as Qt draws it.
                 let m = pos2(cell.right() - 10.0, cell.center().y);
@@ -3495,6 +3491,9 @@ impl App {
 
     /// PAN-45: the whole path, and where a link leads.
     fn tip(&self, e: &Entry) -> String {
+        if let Some(tip) = self.ui_places_tip(e) {
+            return tip; // VIRT-20: where it came from, and when
+        }
         match &e.link_target {
             Some(target) => format!("{}\n→ {}", e.path.display(), target.display()),
             None => e.path.to_string_lossy().into_owned(),
@@ -3504,6 +3503,10 @@ impl App {
     /// PAN-33: a grid of cells max(icon + 60, 128) wide and icon + 3 lines +
     /// 22 high; the name centred under the icon, on up to three lines.
     fn icon_view(&mut self, ui: &mut egui::Ui) {
+        if self.ui_places_grouping() {
+            self.ui_places_icon_groups(ui); // GRP-05 on
+            return;
+        }
         let t = self.theme.clone();
         let icon = ICON_SIZES[self.icon_zoom];
         let line_h = self.galley(ui.painter(), "Ág", TEXT, Color32::WHITE, PLAIN).size().y.max((TEXT * 1.42).round());

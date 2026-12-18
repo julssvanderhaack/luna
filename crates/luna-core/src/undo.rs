@@ -20,13 +20,16 @@ pub enum Step {
     Link(Vec<Pair>),
     /// What was created, and whether it is a folder.
     Create(Vec<(PathBuf, bool)>),
+    /// Where each item taken out of the trash came back (UND-02, UND-04:
+    /// undoing sends it there again).
+    Restore(Vec<PathBuf>),
 }
 
 impl Step {
     pub fn is_empty(&self) -> bool {
         match self {
             Step::Copy(v) | Step::Move(v) | Step::Rename(v) | Step::Link(v) => v.is_empty(),
-            Step::Trash(v) => v.is_empty(),
+            Step::Trash(v) | Step::Restore(v) => v.is_empty(),
             Step::Create(v) => v.is_empty(),
         }
     }
@@ -41,6 +44,7 @@ impl Step {
             Step::Link(v) => ("crear enlace a", v.iter().map(|p| p.1.as_path()).collect()),
             Step::Trash(v) => ("mover a la papelera", v.iter().map(PathBuf::as_path).collect()),
             Step::Create(v) => ("crear", v.iter().map(|p| p.0.as_path()).collect()),
+            Step::Restore(v) => ("restaurar", v.iter().map(PathBuf::as_path).collect()),
         };
         let what = match names.as_slice() {
             [one] => format!("«{}»", one.file_name().unwrap_or(one.as_os_str()).to_string_lossy()),
@@ -129,6 +133,7 @@ mod tests {
         assert_eq!(h.undo_label(Lang::En).as_deref(), Some("Undo create «Nueva carpeta»"));
         assert_eq!(Step::Trash(vec![PathBuf::from("/a/b.txt")]).describe(Lang::Es), "mover a la papelera «b.txt»");
         assert_eq!(Step::Rename(vec![pair("/a/b", "/a/c")]).describe(Lang::Es), "renombrar «b»");
+        assert_eq!(Step::Restore(vec![PathBuf::from("/a/b.txt")]).describe(Lang::Es), "restaurar «b.txt»");
     }
 
     #[test]

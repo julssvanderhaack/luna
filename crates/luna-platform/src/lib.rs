@@ -284,10 +284,67 @@ pub struct Bookmark {
 /// The bookmarks shared with the GTK file managers (SID-03): one `URI[ label]`
 /// per line in `gtk-3.0/bookmarks`. Only local folders are read for now.
 pub fn bookmarks() -> Vec<Bookmark> {
-    let Some(file) = dirs::config_dir().map(|d| d.join("gtk-3.0").join("bookmarks")) else {
-        return Vec::new();
-    };
+    bookmarks_file().map(|file| bookmarks_in(&file)).unwrap_or_default()
+}
+
+/// SID-03: `gtk-3.0/bookmarks` in the user's configuration folder.
+pub fn bookmarks_file() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("gtk-3.0").join("bookmarks"))
+}
+
+/// The bookmarks of a given file (the tests use one of their own).
+pub fn bookmarks_in(file: &Path) -> Vec<Bookmark> {
     parse_bookmarks(&std::fs::read_to_string(file).unwrap_or_default())
+}
+
+/// SID-05: writes the whole file again, `file://` URI and, when the label
+/// is not just the folder's name, a space and the label. The folder is
+/// made if it is missing. The lines that are not local folders (servers,
+/// which Luna does not show yet) are kept after them, as they were.
+pub fn save_bookmarks(file: &Path, list: &[Bookmark]) -> std::io::Result<()> {
+    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let mut text = String::new();
+    for b in list {
+        text.push_str("file://");
+        text.push_str(&percent_encode(&b.path.to_string_lossy()));
+        let name = b.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if !b.label.is_empty() && b.label != name {
+            text.push(' ');
+            text.push_str(&b.label);
+        }
+        text.push('\n');
+    }
+    for line in old.lines().filter(|l| !l.trim().is_empty() && !l.trim().starts_with("file://")) {
+        text.push_str(line);
+        text.push('\n');
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    // Whole or not at all: other programs read this file too. A link (a
+    // file kept elsewhere, as home-manager does) is written where it points.
+    let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let mut temp = target.clone().into_os_string();
+    temp.push(format!(".luna-{}", std::process::id()));
+    let temp = PathBuf::from(temp);
+    std::fs::write(&temp, text)?;
+    std::fs::rename(&temp, &target).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })
+}
+
+/// The other way from [`percent_decode`]: all but letters, digits and
+/// `-_.~/` as `%XX`, as GTK writes a path in a URI.
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn parse_bookmarks(text: &str) -> Vec<Bookmark> {
@@ -444,6 +501,32 @@ mod tests {
         if !v.is_empty() {
             assert!(free_space(&root()).is_some());
         }
+    }
+
+    #[test]
+    fn sid_05_bookmarks_are_written_back() {
+        let d = std::env::temp_dir().join(format!("luna-rs-bookmarks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let file = d.join("gtk-3.0").join("bookmarks");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "file:///viejo\nsftp://servidor/casa Servidor\n").unwrap();
+        let list = [
+            Bookmark {
+                label: "Fotos".into(),
+                path: PathBuf::from("/home/ana/Mis fotos"),
+            },
+            Bookmark {
+                label: "proyectos".into(),
+                path: PathBuf::from("/srv/proyectos"),
+            },
+        ];
+        save_bookmarks(&file, &list).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "file:///home/ana/Mis%20fotos Fotos\nfile:///srv/proyectos\nsftp://servidor/casa Servidor\n"
+        );
+        assert_eq!(bookmarks_in(&file), list);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

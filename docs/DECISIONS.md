@@ -20,7 +20,7 @@ looked over and corrected.
     and `gitmenu.rs` make repositories of their own.
 - **Commits made while Jenny sleeps are unsigned** (Jenny allowed it for the
   night of 2026-12-18). Each says `Unsigned: made overnight` in its message.
-- **Helpers**: Opus 5.5, two at a time at most, each one's work reviewed before
+- **Helpers**: Opus 5.5, one at a time (first two, lowered the same night), each one's work reviewed before
   the next starts (Jenny). After a usage-limit stop, nothing restarts until
   the morning (Jenny).
 - **Types: the system's database first, the built-in table elsewhere** (Ditto).
@@ -34,3 +34,17 @@ looked over and corrected.
   after it (`back | path menu | -forward -up -search`).
 - **One zip library version** (Ditto): `luna-media` was moved from zip 2 to
   zip 9.10, the one `luna-core` uses.
+
+## 2026-12-18, night (Ditto alone)
+
+- **Bookmarks are GTK's own file** (`gtk-3.0/bookmarks` in the config folder),
+  as in Luna 1.5.1, and luna-rs now writes it (add, rename, remove, reorder).
+  It is written whole to a temporary file and renamed over the old one, and
+  lines that are not local folders are kept. This is the one file luna-rs
+  shares with other programs today. Undo: `ui_places_ready` in `ui_places.rs`.
+- **No star drawn on starred items** (helper's choice, kept): Luna 1.5.1 draws
+  none.
+- **The tag dot sits on the icon's corner in every view** (helper's choice,
+  kept for now); TAG-07 places it elsewhere in the lists.
+- **Deleting inside the trash is always for good**, and «Vaciar papelera»
+  always asks, whatever `behavior/confirmDelete` says.

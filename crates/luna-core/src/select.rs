@@ -180,6 +180,12 @@ impl Selection {
         }
     }
 
+    /// The paths selected, in no order: for when what is shown is not at
+    /// hand (a menu drawn while its view is being drawn).
+    pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.set.iter()
+    }
+
     /// The selected items, in the order shown.
     pub fn entries<'a>(&'a self, shown: &'a [Entry]) -> impl Iterator<Item = &'a Entry> {
         shown.iter().filter(|e| self.set.contains(&e.path))

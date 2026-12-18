@@ -56,7 +56,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [x] Conflicts: replace, skip, keep both, cancel, «the same for the rest»; folders merge without asking (OPS-20 to 25). Replace builds the new one under a temporary name first, so a failed copy leaves the old one (flaws 1 to 3 of part D are tests)
 - [x] Delete for good (Shift+Supr) with confirmation, «No» by default (OPS-30, 31)
 - [x] Undo and redo of rename, move, copy, trash and new, from Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y and the menus (UND-01 to 10). Undoing never deletes for good: copies and new items go to the trash. What a move or a copy put into a folder that was already there is not undone (it would take what the folder had before). On macOS a trip to the trash cannot be undone: the system gives programs no way to restore
-- [ ] Undo follows tags and starred items (UND-08), when there are tags
+- [x] Undo follows tags and starred items (UND-08)
 - [~] Clipboard shared with other programs: files copied in Luna can be pasted elsewhere and the other way round (`text/uri-list` through `arboard`; `CF_HDROP` on Windows and file URLs on macOS by the same crate, not tried). Missing: the cut mark for other programs (`x-special/gnome-copied-files`, `application/x-kde-cutselection`), so a cut crosses as a copy; a link goes out as the file it points to; not tried by hand against Nautilus or Dolphin
 - [x] Ctrl+Shift+C copies the path (OPS-84)
 - [~] Drag and drop inside the window (DND-01 to 06, 09): the selection onto a folder of the view or of the sidebar moves it, copies it with Ctrl or to another disk, links it with Ctrl+Shift, and sends it to the trash on the trash; Esc leaves it. Missing: the sidebar's drop was not tried (the tests drag inside the view)
@@ -81,16 +81,16 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [ ] Settings window with every setting of the table (SET-10 onwards)
 - [ ] Shortcuts window; «Barra superior…» (WIN-20 to 31, MNU-70)
 - [ ] Theme followed live; the desktop's font from gsettings (THM «cambio en vivo», THM-17)
-- [ ] Sidebar: add, rename, remove and reorder bookmarks; its menu (SID-21 to 33)
-- [ ] Devices: mount, unmount, eject (SID-08, 09, 22, 24)
+- [~] Sidebar: add (Ctrl+D, the menu, dropping a folder), rename, remove and reorder bookmarks; the menu of each row (SID-21 to 33). Missing: reordering and dropping were tried only through the tests, not with a real mouse
+- [~] Devices: partitions that are not mounted are listed, mounted with a click, unmounted and ejected (SID-08, 09, 22, 24), Linux only. Missing: never tried against a real disk (the tests only check the command asked for)
 - [~] Session: the tabs and the split are saved on closing and come back when started with no folders; several folders on the command line open as tabs (WIN-81 to 83). Missing: the rest of the command line (CLI); Ctrl+N opens another process, not another window of the same one (WIN-80)
 
 ## 3. Finding things
 
-- [ ] Recientes and Destacados (virtual places)
-- [ ] Trash as a place: restore, empty, expiry (virtual places, «Papelera»)
-- [ ] Colour tags (TAG)
-- [ ] Grouping the icon view by type or date (GRP)
+- [x] Recientes and Destacados (VIRT-01 to 16)
+- [~] Trash as a place: origin and date, restore (with undo), delete for good, empty, expiry (VIRT-17 to 20, OPS-40 to 47). Missing: the real trash of the system was not tried, only one of the tests' own; on macOS it cannot be listed
+- [~] Colour tags: the menu, the dot on the item, the sidebar section, `tag:///N`; they follow renames, moves and undo (TAG). Missing: in the list views the dot goes on the icon, not where TAG-07 puts it
+- [~] Grouping the icon view by type or date (GRP). Missing: a window test for grouping by date
 - [ ] Search by name, with date and size filters (SEA)
 - [ ] Search inside files (ripgrep)
 - [ ] Go to a folder, Ctrl+P (zoxide and bookmarks)
