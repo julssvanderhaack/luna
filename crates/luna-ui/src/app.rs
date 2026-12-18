@@ -439,6 +439,8 @@ pub struct App {
     asking: Option<Asking>,
     /// OPS-31: what is waiting for «Sí» to be deleted for good.
     confirm_delete: Option<Vec<PathBuf>>,
+    /// What is waiting for «¿Mover … a la papelera?» (PAN-85).
+    confirm_trash: Option<Vec<PathBuf>>,
     confirm_delete_setting: bool,
     /// OPS-08: what went wrong in the last job that had problems.
     problems: Vec<String>,
@@ -583,6 +585,7 @@ impl App {
             jobs: Vec::new(),
             asking: None,
             confirm_delete: None,
+            confirm_trash: None,
             confirm_delete_setting: settings.bool("behavior/confirmDelete", true),
             problems: Vec::new(),
             select_after: Vec::new(),
@@ -1307,8 +1310,13 @@ impl App {
                 }
                 Act::TrashSelected if self.in_trash() => self.delete_for_good(ctx), // OPS-42
                 Act::TrashSelected => {
-                    let paths = self.selected().into_iter().map(|e| e.path).collect();
-                    self.trash(ctx, paths);
+                    let paths: Vec<PathBuf> = self.selected().into_iter().map(|e| e.path).collect();
+                    // PAN-85: it only asks with `behavior/confirmTrash`.
+                    if luna_core::setkeys::flag(&self.settings, "behavior/confirmTrash") && !paths.is_empty() {
+                        self.confirm_trash = Some(paths);
+                    } else {
+                        self.trash(ctx, paths);
+                    }
                 }
                 Act::CopyPaths => {
                     let paths: Vec<String> = self.selected().iter().map(|e| e.path.to_string_lossy().into_owned()).collect();
@@ -1865,8 +1873,18 @@ impl App {
 
     /// OPS-31: «No» is the default.
     fn confirm_delete_dialog(&mut self, ctx: &egui::Context) {
-        let Some(paths) = self.confirm_delete.take() else { return };
+        let (paths, to_trash) = match (self.confirm_delete.take(), self.confirm_trash.take()) {
+            (Some(paths), _) => (paths, false),
+            (None, Some(paths)) => (paths, true),
+            (None, None) => return,
+        };
+        let title = if to_trash {
+            self.t("Mover a la papelera")
+        } else {
+            self.t("Eliminar definitivamente")
+        };
         let question = match paths.as_slice() {
+            many if to_trash => self.t("¿Mover %1 elemento(s) a la papelera?").replace("%1", &many.len().to_string()),
             [one] => {
                 let name = one.file_name().unwrap_or(one.as_os_str()).to_string_lossy();
                 format!("{} «{name}»? {}", self.t("¿Eliminar definitivamente"), self.t("No se puede deshacer."))
@@ -1883,7 +1901,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("eliminar")).frame(self.dialog_frame()).show(ctx, |ui| {
             self.dialog_style(ui);
             ui.set_width(400.0);
-            ui.label(RichText::new(self.t("Eliminar definitivamente")).size(15.0).strong());
+            ui.label(RichText::new(title).size(15.0).strong());
             ui.add_space(4.0);
             ui.label(question);
             ui.add_space(8.0);
@@ -1897,8 +1915,10 @@ impl App {
             });
         });
         match answer {
+            Some(true) if to_trash => self.trash(ctx, paths),
             Some(true) => self.start_delete(ctx, paths),
             Some(false) => {}
+            None if to_trash => self.confirm_trash = Some(paths),
             None => self.confirm_delete = Some(paths),
         }
     }
@@ -2076,7 +2096,7 @@ impl App {
 
     fn keys(&mut self, ctx: &egui::Context) {
         // A question on screen takes the keys.
-        if self.asking.is_some() || self.confirm_delete.is_some() {
+        if self.asking.is_some() || self.confirm_delete.is_some() || self.confirm_trash.is_some() {
             return;
         }
         if self.ui_settings_keys(ctx)
@@ -2486,7 +2506,8 @@ impl App {
     /// (WIN-23), groups 8 px apart (WIN-22). What comes after the path goes
     /// against the right edge; the path takes what is left.
     fn header(&mut self, ui: &mut egui::Ui) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+        let h = self.toolbar_icon() + 16.0; // WIN-23
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
         let window_w = rect.width() + 12.0;
         let narrow = window_w < 560.0; // WIN-25, WIN-26
         let name = self.galley(ui.painter(), "Luna", TEXT, c(self.theme.fg), BOLD);
@@ -2506,7 +2527,7 @@ impl App {
             "menu" => logo_w,
             "|" if next_to_logo && !narrow => 18.0,
             "|" => 8.0,
-            _ => 40.0,
+            _ => h + 4.0,
         };
         let mut x = rect.left();
         for (k, item) in before.iter().enumerate() {
@@ -2529,15 +2550,21 @@ impl App {
         }
     }
 
+    /// WIN-23: `toolbar/iconSize` 0, 1, 2 = icons of 16, 20, 24 px.
+    fn toolbar_icon(&self) -> f32 {
+        [16.0, 20.0, 24.0][luna_core::setkeys::int(&self.settings, "toolbar/iconSize").clamp(0, 2) as usize]
+    }
+
     /// One thing of the header in its place: the logo with the menu, or a button.
     fn header_item(&mut self, ui: &mut egui::Ui, item: &str, place: Rect, narrow: bool) {
         let ctx = ui.ctx().clone();
-        let button = Rect::from_min_size(place.min, vec2(38.0, 36.0));
+        let icon = self.toolbar_icon();
+        let button = Rect::from_min_size(place.min, vec2(icon + 18.0, icon + 16.0));
         match item {
             "menu" => self.header_logo(ui, place, narrow),
             "back" => {
                 if self
-                    .tool(ui, button, "back", 20.0, !self.back.is_empty(), false, self.t("Atrás (Alt+←)"))
+                    .tool(ui, button, "back", icon, !self.back.is_empty(), false, self.t("Atrás (Alt+←)"))
                     .clicked()
                 {
                     self.go_back(&ctx);
@@ -2545,7 +2572,7 @@ impl App {
             }
             "forward" => {
                 if self
-                    .tool(ui, button, "forward", 20.0, !self.forward.is_empty(), false, self.t("Adelante (Alt+→)"))
+                    .tool(ui, button, "forward", icon, !self.forward.is_empty(), false, self.t("Adelante (Alt+→)"))
                     .clicked()
                 {
                     self.go_forward(&ctx);
@@ -2553,13 +2580,13 @@ impl App {
             }
             "up" => {
                 let can = self.path.parent().is_some();
-                if self.tool(ui, button, "up", 20.0, can, false, self.t("Carpeta superior (Alt+↑)")).clicked() {
+                if self.tool(ui, button, "up", icon, can, false, self.t("Carpeta superior (Alt+↑)")).clicked() {
                     self.go_up(&ctx);
                 }
             }
             "search"
                 if self
-                    .tool(ui, button, "search", 20.0, true, self.filter_open, self.t("Buscar (Ctrl+F)"))
+                    .tool(ui, button, "search", icon, true, self.filter_open, self.t("Buscar (Ctrl+F)"))
                     .clicked() =>
             {
                 if self.filter_open {
@@ -2864,7 +2891,10 @@ impl App {
     /// for a disk's bar.
     #[allow(clippy::too_many_arguments)]
     fn side_row(&self, ui: &mut egui::Ui, symbolic: &str, drawing: &str, label: &str, here: bool, dim: bool, usage: Option<f32>, tip: &str) -> Response {
-        let height = if usage.is_some() { 32.0 } else { 26.0 };
+        // SID-14: icon + {4, 10, 16} by `sidebar/spacing`, never less than the text.
+        let icon_px = luna_core::setkeys::int(&self.settings, "sidebar/iconSize") as f32;
+        let row = (icon_px + [4.0, 10.0, 16.0][luna_core::setkeys::int(&self.settings, "sidebar/spacing").clamp(0, 2) as usize]).max(SIDE_TEXT + 6.0);
+        let height = if usage.is_some() { row + 6.0 } else { row };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
         let t = &self.theme;
         let p = ui.painter();
@@ -2874,22 +2904,22 @@ impl App {
         } else if resp.hovered() {
             p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.fg, 18));
         }
-        let middle = rect.top() + 13.0;
+        let middle = rect.top() + row / 2.0;
         let color = c(if dim { t.fg_dim } else { t.fg });
         self.side_icon(
             p,
-            Rect::from_center_size(pos2(rect.left() + 17.0, middle), vec2(16.0, 16.0)),
+            Rect::from_center_size(pos2(rect.left() + 9.0 + icon_px / 2.0, middle), vec2(icon_px, icon_px)),
             symbolic,
             drawing,
             color,
         );
-        let text = Rect::from_min_max(pos2(rect.left() + 30.0, rect.top()), pos2(rect.right() - 8.0, rect.top() + 26.0));
+        let text = Rect::from_min_max(pos2(rect.left() + 14.0 + icon_px, rect.top()), pos2(rect.right() - 8.0, rect.top() + row));
         self.text_in(p, text, false, label, SIDE_TEXT, color, PLAIN);
         if let Some(used) = usage {
             // SID-10: 3 px, from under the text to 36 px before the edge; red when over 90 %.
             let track = Rect::from_min_max(
-                pos2(rect.left() + 36.0, rect.top() + 23.0),
-                pos2((rect.right() - 36.0).max(rect.left() + 46.0), rect.top() + 26.0),
+                pos2(rect.left() + 20.0 + icon_px, rect.top() + row - 3.0),
+                pos2((rect.right() - 36.0).max(rect.left() + 30.0 + icon_px), rect.top() + row),
             );
             p.rect_filled(track, 1.5, c(t.muted));
             let mut fill = track;
@@ -3666,6 +3696,15 @@ impl eframe::App for App {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.take_dnd(ctx, raw);
+        // SCR-03: the wheel by `behavior/wheelSpeed`, the touchpad by
+        // `touchSpeed`; with the values Luna starts with, as the toolkit has them.
+        let wheel = luna_core::setkeys::int(&self.settings, "behavior/wheelSpeed") as f32 / 100.0;
+        let touch = luna_core::setkeys::int(&self.settings, "behavior/touchSpeed") as f32 / 250.0;
+        for event in &mut raw.events {
+            if let egui::Event::MouseWheel { unit, delta, .. } = event {
+                *delta *= if *unit == egui::MouseWheelUnit::Point { touch } else { wheel };
+            }
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

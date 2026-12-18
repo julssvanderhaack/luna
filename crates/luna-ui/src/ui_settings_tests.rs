@@ -113,6 +113,39 @@ fn set_06_the_header_follows_its_layout() {
 }
 
 #[test]
+fn pan_85_the_trash_asks_only_when_told_to() {
+    let mut w = window("ajustes-papelera", 2, &["a.txt", "b.txt"]);
+    w.app_mut().settings.set("behavior/confirmTrash", true);
+    w.click("a.txt", NONE);
+    w.key(NONE, Key::Delete);
+    w.h.step();
+    w.h.get_by_label("¿Mover 1 elemento(s) a la papelera?");
+    assert!(w.dir.join("a.txt").exists(), "nothing goes before the answer");
+    w.button("No");
+    w.h.step();
+    assert!(w.dir.join("a.txt").exists());
+    assert!(w.app().confirm_trash.is_none());
+    w.key(NONE, Key::Delete);
+    w.h.step();
+    w.button("Sí");
+    w.until("the file to go", |a| !a.shown.iter().any(|e| e.name == "a.txt"));
+}
+
+#[test]
+fn sid_14_win_23_sizes_from_the_settings() {
+    let mut w = window("ajustes-medidas", 2, &["a.txt"]);
+    let height = |w: &super::super::window_tests::Window, label: &str| w.h.get_by_label(label).rect().height();
+    assert_eq!(height(&w, "Recientes"), 26.0);
+    assert_eq!(height(&w, "Buscar (Ctrl+F)"), 36.0);
+    w.app_mut().settings.set("sidebar/iconSize", 24);
+    w.app_mut().settings.set("sidebar/spacing", 2);
+    w.app_mut().settings.set("toolbar/iconSize", 2);
+    w.h.step();
+    assert_eq!(height(&w, "Recientes"), 40.0);
+    assert_eq!(height(&w, "Buscar (Ctrl+F)"), 40.0);
+}
+
+#[test]
 fn win_95_the_shortcuts() {
     let mut w = window("atajos", 2, &["a.txt"]);
     w.app_mut().open_shortcuts();

@@ -86,3 +86,7 @@ looked over and corrected.
   build time, and it wins over the tables written for luna-rs where both
   have a text (so «New Folder», «Not grouped», as Luna says them).
   flake.nix: that one file was added to the package's source.
+- **Wheel and touchpad speed**: `behavior/wheelSpeed` scales the wheel from
+  100 and `behavior/touchSpeed` scales the touchpad from 250 (its starting
+  value in Luna), so with Luna's starting values scrolling is the toolkit's
+  own. SCR-03's exact pixel formula is not copied.

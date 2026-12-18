@@ -1226,7 +1226,10 @@ impl App {
         drag: bool,
         eject: Option<&str>,
     ) -> (Response, bool) {
-        let height = if usage.is_some() { 32.0 } else { 26.0 };
+        // SID-14: icon + {4, 10, 16} by `sidebar/spacing`, never less than the text.
+        let icon_px = luna_core::setkeys::int(&self.settings, "sidebar/iconSize") as f32;
+        let row = (icon_px + [4.0, 10.0, 16.0][luna_core::setkeys::int(&self.settings, "sidebar/spacing").clamp(0, 2) as usize]).max(SIDE_TEXT + 6.0);
+        let height = if usage.is_some() { row + 6.0 } else { row };
         let sense = if drag { Sense::click_and_drag() } else { Sense::click() };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
@@ -1238,21 +1241,21 @@ impl App {
         } else if resp.hovered() {
             p.rect_filled(mark_rect, look::RADIUS_SMALL, alpha(t.fg, 18));
         }
-        let middle = rect.top() + 13.0;
+        let middle = rect.top() + row / 2.0;
         let color = c(if dim { t.fg_dim } else { t.fg });
-        let icon = Rect::from_center_size(pos2(rect.left() + 17.0, middle), vec2(16.0, 16.0));
+        let icon = Rect::from_center_size(pos2(rect.left() + 9.0 + icon_px / 2.0, middle), vec2(icon_px, icon_px));
         match mark {
             Mark::Icon(symbolic, drawing) => self.side_icon(p, icon, symbolic, drawing, color),
-            Mark::Dot(colour) => self.ui_places_paint_dot(p, icon.center(), 16.0 * 0.6 + 2.0, colour),
+            Mark::Dot(colour) => self.ui_places_paint_dot(p, icon.center(), icon_px * 0.6 + 2.0, colour),
         }
         let right = if eject.is_some() { 34.0 } else { 8.0 };
-        let text = Rect::from_min_max(pos2(rect.left() + 30.0, rect.top()), pos2(rect.right() - right, rect.top() + 26.0));
+        let text = Rect::from_min_max(pos2(rect.left() + 14.0 + icon_px, rect.top()), pos2(rect.right() - right, rect.top() + row));
         self.text_in(p, text, false, label, SIDE_TEXT, color, PLAIN);
         if let Some(used) = usage {
             // SID-10: 3 px, from under the text to 36 px before the edge; red when over 90 %.
             let track = Rect::from_min_max(
-                pos2(rect.left() + 36.0, rect.top() + 23.0),
-                pos2((rect.right() - 36.0).max(rect.left() + 46.0), rect.top() + 26.0),
+                pos2(rect.left() + 20.0 + icon_px, rect.top() + row - 3.0),
+                pos2((rect.right() - 36.0).max(rect.left() + 30.0 + icon_px), rect.top() + row),
             );
             p.rect_filled(track, 1.5, c(t.muted));
             let mut fill = track;
