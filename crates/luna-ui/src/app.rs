@@ -342,6 +342,8 @@ pub struct App {
     /// would take it (found again in each frame) with where it is drawn.
     dragging: Option<Vec<PathBuf>>,
     drop_target: Option<(PathBuf, Rect)>,
+    /// Files of another program are over the window (DND-04).
+    foreign_drag: bool,
     clip: Option<Clip>,
     /// The system's clipboard, which other programs share.
     system_clip: Option<luna_platform::clipboard::Clipboard>,
@@ -452,6 +454,7 @@ impl App {
             shot_hook_done: false,
             dragging: None,
             drop_target: None,
+            foreign_drag: false,
             clip: None,
             system_clip: None,
             history: History::default(),
@@ -1310,6 +1313,21 @@ impl App {
     /// What is being dragged follows the pointer, and goes where it is let go.
     fn drag_and_drop(&mut self, ctx: &egui::Context) {
         let target = self.drop_target.take();
+        // DND-04, DND-10: files let go over the window by another program.
+        // They go into the folder under the pointer or, with none there,
+        // into the one the view shows (DND-02). What is not a local file
+        // has no path and is left out.
+        let (hovering, dropped, modifiers) = ctx.input(|i| {
+            let dropped: Vec<PathBuf> = i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| p.is_absolute()).collect();
+            (!i.raw.hovered_files.is_empty(), dropped, i.modifiers)
+        });
+        self.foreign_drag = hovering;
+        if !dropped.is_empty() && !self.in_trash() && self.error.is_none() {
+            let folder = target.as_ref().map_or_else(|| self.path.clone(), |t| t.0.clone());
+            // What is already in that folder stays as it is, as in DND-03.
+            let new: Vec<PathBuf> = dropped.into_iter().filter(|p| p.parent() != Some(folder.as_path())).collect();
+            self.dropped(ctx, new, folder, modifiers);
+        }
         let Some(count) = self.dragging.as_ref().map(Vec::len) else { return };
         let t = self.theme.clone();
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("arrastre")));
@@ -2404,8 +2422,9 @@ impl App {
     /// DND-09: a row of the sidebar that is a folder takes what is dragged
     /// over it.
     fn dropping_on(&self, row: Response, folder: Option<&PathBuf>, dropping: &mut Option<(PathBuf, Rect)>) -> Response {
-        if let (Some(dragged), Some(folder)) = (&self.dragging, folder) {
-            if row.contains_pointer() && !dragged.contains(folder) {
+        if let Some(folder) = folder {
+            let over = self.foreign_drag || self.dragging.as_ref().is_some_and(|d| !d.contains(folder));
+            if row.contains_pointer() && over {
                 *dropping = Some((folder.clone(), row.rect));
             }
         }
@@ -2762,7 +2781,8 @@ impl App {
         }
         // DND-02, DND-03: in its own view only a folder that is not being
         // dragged takes it.
-        if e.is_dir && resp.contains_pointer() && self.dragging.as_ref().is_some_and(|d| !d.contains(&e.path)) {
+        let over = self.foreign_drag || self.dragging.as_ref().is_some_and(|d| !d.contains(&e.path));
+        if e.is_dir && resp.contains_pointer() && over {
             self.drop_target = Some((e.path.clone(), resp.rect));
         }
         // The menu is for the selection; on an item outside it, for that one.

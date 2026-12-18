@@ -563,6 +563,38 @@ fn dnd_dragging_onto_a_folder() {
 }
 
 #[test]
+fn dnd_04_files_dropped_by_another_program() {
+    let mut w = window("foreign", 2, &["a.txt", "sub/"]);
+    let outside = w.dir.parent().unwrap().join("fuera");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("llega.txt"), b"de fuera").unwrap();
+    #[derive(Debug)]
+    struct File(PathBuf);
+    impl egui::DroppedFile for File {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+    let dropped = |path: PathBuf| -> Arc<dyn egui::DroppedFile + Send + Sync> { Arc::new(File(path)) };
+    // Let go over the empty part of the view: into the folder shown. On
+    // the same disk it moves (DND-05).
+    w.h.input_mut().dropped_files = vec![dropped(outside.join("llega.txt")), dropped(w.dir.join("a.txt"))];
+    w.h.step();
+    w.until_jobs_end();
+    assert_eq!(w.on_disk(), "a.txt llega.txt sub");
+    assert!(!outside.join("llega.txt").exists());
+    assert_eq!(w.selected(), "llega.txt");
+    // And it can be undone, back to where it came from.
+    w.key(CTRL, Key::Z);
+    w.until_jobs_end();
+    assert!(outside.join("llega.txt").is_file());
+    assert_eq!(w.on_disk(), "a.txt sub");
+}
+
+#[test]
 fn ops_08_what_went_wrong_is_told() {
     let mut w = window("problems", 2, &["a.txt", "sub/"]);
     w.click("a.txt", NONE);

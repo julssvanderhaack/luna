@@ -42,7 +42,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Clipboard shared with other programs: files copied in Luna can be pasted elsewhere and the other way round (`text/uri-list` through `arboard`; `CF_HDROP` on Windows and file URLs on macOS by the same crate, not tried). Missing: the cut mark for other programs (`x-special/gnome-copied-files`, `application/x-kde-cutselection`), so a cut crosses as a copy; a link goes out as the file it points to; not tried by hand against Nautilus or Dolphin
 - [ ] Ctrl+Shift+C copies the path (OPS-84); it copies the files for now
 - [~] Drag and drop inside the window (DND-01 to 06, 09): the selection onto a folder of the view or of the sidebar moves it, copies it with Ctrl or to another disk, and sends it to the trash on the trash; Esc leaves it. Missing: Ctrl+Shift for a link; the sidebar's drop was not tried (the test drags inside the view)
-- [ ] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**
+- [~] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**. Done: files another program lets go over the window are taken, where the toolkit tells of them (X11, Windows and macOS, by winit; a test feeds them in, no real drop was tried). Missing, and waiting for a decision: **receiving on Wayland** (winit 0.30 does not tell; cid does it itself with `wl_data_device`, which takes one `unsafe` call and the system's libwayland) and **dragging out** of the window on every system
 - [ ] Menu of an item and menu of the folder, complete (MNU-01 to 41)
 - [ ] All the shortcuts of the table (KEY-01 to 60)
 - [ ] Links: create, and «Abrir la carpeta del destino»
