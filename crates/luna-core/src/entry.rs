@@ -1,0 +1,174 @@
+//! One item of a folder and how a folder is listed (MOD-01 to MOD-04).
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+/// A file name is not text (GEN-08): it is kept as the system gave it and
+/// only turned into text to show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub name: OsString,
+    pub path: PathBuf,
+    /// A folder, or a link to one (MOD-02).
+    pub is_dir: bool,
+    pub is_link: bool,
+    /// A link whose target is not there, or an item that could not be read at all (MOD-03).
+    pub broken: bool,
+    pub hidden: bool,
+    /// Bytes of a file. A folder has none until its items are counted.
+    pub size: Option<u64>,
+    /// Seconds since 1970; 0 when unknown.
+    pub mtime: i64,
+    pub link_target: Option<PathBuf>,
+}
+
+impl Entry {
+    /// The name as text, for showing it.
+    pub fn display_name(&self) -> String {
+        self.name.to_string_lossy().into_owned()
+    }
+
+    /// What the Size column sorts by: bytes, and -1 for what has no size (MOD-43).
+    pub fn sort_size(&self) -> i64 {
+        self.size.map(|s| s.min(i64::MAX as u64) as i64).unwrap_or(-1)
+    }
+
+    /// Reads one item. It never fails: what cannot be read comes back `broken` (MOD-03).
+    pub fn read(path: &Path) -> Entry {
+        let name = path.file_name().map(OsString::from).unwrap_or_else(|| path.as_os_str().to_owned());
+        let mut e = Entry {
+            hidden: is_hidden_name(&name),
+            name,
+            path: path.to_owned(),
+            is_dir: false,
+            is_link: false,
+            broken: false,
+            size: None,
+            mtime: 0,
+            link_target: None,
+        };
+        let Ok(own) = std::fs::symlink_metadata(path) else {
+            e.broken = true;
+            return e;
+        };
+        e.hidden = e.hidden || hidden_attribute(&own);
+        let mut meta = own;
+        if meta.file_type().is_symlink() {
+            e.is_link = true;
+            e.link_target = std::fs::read_link(path).ok();
+            // Size, date and "is a folder" are the target's (MOD-02).
+            match std::fs::metadata(path) {
+                Ok(target) => meta = target,
+                Err(_) => e.broken = true,
+            }
+        }
+        e.is_dir = meta.is_dir();
+        if !e.is_dir {
+            e.size = Some(meta.len());
+        }
+        e.mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        e
+    }
+}
+
+/// Hidden by name: it starts with a dot (MOD-04).
+fn is_hidden_name(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().first() == Some(&b'.')
+}
+
+/// On Windows, hidden is also the file's attribute (WIN32-07).
+#[cfg(windows)]
+fn hidden_attribute(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
+}
+
+#[cfg(not(windows))]
+fn hidden_attribute(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// The items of a folder, in the order the system gives them. `.` and `..`
+/// are never listed. Fails only if the folder itself cannot be read.
+pub fn list_dir(dir: &Path) -> std::io::Result<Vec<Entry>> {
+    let mut out = Vec::new();
+    // One item that fails does not hide the rest.
+    for item in std::fs::read_dir(dir)?.flatten() {
+        out.push(Entry::read(&item.path()));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("luna-core-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn mod_04_lists_everything_but_dot_entries() {
+        let d = temp("list");
+        std::fs::write(d.join("a.txt"), b"hola").unwrap();
+        std::fs::write(d.join(".oculto"), b"").unwrap();
+        std::fs::write(d.join("con espacio y ñ.txt"), b"").unwrap();
+        std::fs::create_dir(d.join("sub")).unwrap();
+        let mut v = list_dir(&d).unwrap();
+        v.sort_by(|a, b| a.name.cmp(&b.name));
+        let names: Vec<String> = v.iter().map(Entry::display_name).collect();
+        assert_eq!(names, [".oculto", "a.txt", "con espacio y ñ.txt", "sub"]);
+        assert!(v[0].hidden && !v[1].hidden);
+        assert_eq!(v[1].size, Some(4));
+        assert!(v[3].is_dir && v[3].size.is_none());
+        assert!(v[1].mtime > 0);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mod_02_links_take_the_target_and_broken_ones_are_kept() {
+        let d = temp("links");
+        std::fs::create_dir(d.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", d.join("a-carpeta")).unwrap();
+        std::os::unix::fs::symlink("no-existe", d.join("roto")).unwrap();
+        let dir_link = Entry::read(&d.join("a-carpeta"));
+        assert!(dir_link.is_link && dir_link.is_dir && !dir_link.broken);
+        assert_eq!(dir_link.link_target.as_deref(), Some(Path::new("real")));
+        let broken = Entry::read(&d.join("roto"));
+        assert!(broken.is_link && broken.broken && !broken.is_dir);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gen_08_names_that_are_not_utf8_survive() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = temp("bytes");
+        let raw = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        if std::fs::write(d.join(raw), b"x").is_err() {
+            return; // a file system that refuses such names
+        }
+        let v = list_dir(&d).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].name.as_bytes(), b"caf\xe9.txt");
+        assert!(v[0].path.exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn mod_03_an_unreadable_item_is_listed_as_broken() {
+        let e = Entry::read(Path::new("/no/existe/de/ninguna/manera"));
+        assert!(e.broken && !e.is_dir && e.mtime == 0);
+    }
+}

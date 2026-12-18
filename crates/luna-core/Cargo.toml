@@ -1,0 +1,16 @@
+[package]
+name = "luna-core"
+description = "Luna's logic: listing, order, filters, formats, settings and themes. No interface, no system calls beyond std."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+icu_collator = "2"
+icu_locale_core = "2"
+unicode-normalization = "0.1"
