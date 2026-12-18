@@ -43,6 +43,7 @@ pub(super) struct Pane {
     filter_text: String,
     filter_open: bool,
     filter_focus: bool,
+    search: ui_search::Search,
     view: View,
 }
 
@@ -107,6 +108,7 @@ impl App {
             filter_text,
             filter_open,
             filter_focus,
+            search,
             view,
         );
     }
@@ -155,6 +157,7 @@ impl App {
             filter_text: String::new(),
             filter_open: false,
             filter_focus: false,
+            search: Default::default(),
             view: self.view,
         }
     }

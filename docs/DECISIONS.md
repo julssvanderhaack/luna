@@ -64,3 +64,9 @@ looked over and corrected.
   default for plain text).
 - **Recientes is kept in one place** (`ui_places_opened`); programs that are
   run are not recorded, files that are opened are.
+- **Going to another folder closes the filter bar** (helper's choice, kept;
+  PAN-01, 68). Before, it only emptied it.
+- **«Ir a una carpeta…» in the Luna menu is Ctrl+P** (the palette); Ctrl+L
+  stays the path field.
+- **Typing with `typeToSearch` off resets after 400 ms** (Qt's default, which
+  Luna 1.5.1 inherits).

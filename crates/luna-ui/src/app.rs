@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use ui_search::Restored as _;
 
 /// The interface text: 9 pt, what Luna 1.5.1 shows where the desktop names
 /// no font (THM-17). The sidebar's is one point less (SID-15).
@@ -252,7 +253,6 @@ enum Act {
     Unfold(PathBuf),
     UiOpen(ui_open::Act),
     UiPlaces(ui_places::Act),
-    #[allow(dead_code)] // until ui_search.rs asks for something
     UiSearch(ui_search::Act),
     #[allow(dead_code)] // until ui_media.rs asks for something
     UiMedia(ui_media::Act),
@@ -472,6 +472,8 @@ pub struct App {
     filter_text: String,
     filter_open: bool,
     filter_focus: bool,
+    /// The search of the active panel (ui_search.rs).
+    search: ui_search::Search,
     order: Order,
     names: NameOrder,
     view: View,
@@ -612,6 +614,7 @@ impl App {
             filter_text: String::new(),
             filter_open: false,
             filter_focus: false,
+            search: Default::default(),
             order: Order {
                 column: Column::from_setting(settings.int("view/sortColumn", 0)),
                 descending: settings.bool("view/sortDescending", false),
@@ -948,7 +951,13 @@ impl App {
 
     /// Filters and sorts what was listed.
     fn arrange(&mut self) {
-        let mut top: Vec<Entry> = self.listed.iter().filter(|e| self.filter.accepts(e)).cloned().collect();
+        let cut = self.ui_search_cut();
+        let mut top: Vec<Entry> = self
+            .ui_search_source()
+            .iter()
+            .filter(|e| self.filter.accepts(e) && cut.is_none_or(|cut| cut.accepts(e)))
+            .cloned()
+            .collect();
         sort::sort(&mut top, self.order, &self.names);
         self.lay_out(top);
         self.selection.retain_shown(&self.shown);
@@ -985,6 +994,7 @@ impl App {
         self.renaming = None;
         self.filter_text.clear();
         self.filter.set_text("");
+        self.ui_search_left(&path);
         self.listed.clear();
         self.shown.clear();
         self.levels.clear();
@@ -997,6 +1007,7 @@ impl App {
 
     fn go_back(&mut self, ctx: &egui::Context) {
         if let Some(p) = self.back.pop() {
+            self.ui_search_returning();
             self.forward.push(self.path.clone());
             self.enter(ctx, p);
         }
@@ -1004,6 +1015,7 @@ impl App {
 
     fn go_forward(&mut self, ctx: &egui::Context) {
         if let Some(p) = self.forward.pop() {
+            self.ui_search_returning();
             self.back.push(self.path.clone());
             self.enter(ctx, p);
         }
@@ -1945,7 +1957,7 @@ impl App {
                 });
                 self.scroll_to_current = true;
             }
-            _ => self.not_yet(), // renaming in batch
+            _ => self.ui_search_batch_rename(), // REN-01
         }
     }
 
@@ -1975,7 +1987,8 @@ impl App {
     /// OPS-33: a new folder or empty file, selected and with its name ready
     /// to be typed over.
     fn create(&mut self, folder: bool) {
-        if self.ui_places_no_new() || self.error.is_some() {
+        // PAN-70: not among the results of a search either.
+        if self.ui_places_no_new() || self.error.is_some() || self.search.results.is_some() {
             return;
         }
         let made = if folder {
@@ -2242,6 +2255,7 @@ impl App {
         self.filter_open = false;
         self.filter_text.clear();
         self.filter.set_text("");
+        self.ui_search_closed();
         self.arrange();
     }
 
@@ -2357,8 +2371,8 @@ impl App {
         if self.menu_row(ui, "star", self.t("Destacados"), "", true) {
             self.go(&ctx, PathBuf::from("starred:///"));
         }
-        if self.menu_row(ui, "search", self.t("Ir a una carpeta…"), "Ctrl+L", true) {
-            self.open_path_field();
+        if self.menu_row(ui, "search", self.t("Ir a una carpeta…"), "Ctrl+P", true) {
+            self.acts.push(Act::UiSearch(ui_search::Act::Jump)); // MNU-60, JMP-01
         }
         self.menu_row(ui, "network", self.t("Conectar a un servidor…"), "", false);
         self.menu_line(ui);
@@ -2916,6 +2930,9 @@ impl App {
         if self.loading {
             return self.t("Cargando…").to_string();
         }
+        if let Some(text) = self.ui_search_status() {
+            return text; // SRCH-13
+        }
         // STA-03.
         let picked = self.selected();
         let mut text = match picked.as_slice() {
@@ -2979,40 +2996,9 @@ impl App {
 
     // ---- the view ----
 
-    /// The bar that filters by name, over the view while it is open.
-    fn filter_bar(&mut self, ui: &mut egui::Ui) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-        let field = rect.shrink2(vec2(6.0, 4.0));
-        let p = ui.painter();
-        p.rect_filled(field, look::RADIUS, c(self.theme.bg_dark));
-        p.rect_stroke(field, look::RADIUS, Stroke::new(1.0, c(self.theme.accent)), egui::StrokeKind::Inside);
-        lineicons::paint(
-            p,
-            Rect::from_center_size(field.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0)),
-            "search",
-            c(self.theme.fg_dim),
-        );
-        let (hint, fg) = (self.t("Filtrar por nombre"), c(self.theme.fg));
-        let edit = egui::TextEdit::singleline(&mut self.filter_text)
-            .frame(egui::Frame::NONE)
-            .font(FontId::proportional(TEXT))
-            .text_color(fg)
-            .hint_text(hint);
-        let inner = Rect::from_min_max(field.left_top() + vec2(28.0, 0.0), field.right_bottom() - vec2(8.0, 0.0));
-        let resp = ui.put(Rect::from_center_size(inner.center(), vec2(inner.width(), 22.0)), edit);
-        if self.filter_focus {
-            resp.request_focus();
-            self.filter_focus = false;
-        }
-        if resp.changed() {
-            self.filter.set_text(&self.filter_text);
-            self.arrange();
-        }
-    }
-
     fn view(&mut self, ui: &mut egui::Ui) {
         if self.filter_open {
-            self.filter_bar(ui);
+            self.ui_search_bar(ui); // PAN-60
         }
         self.ui_places_bar(ui); // VIRT-18
         if let Some(message) = self.central_message() {
@@ -3099,6 +3085,9 @@ impl App {
         if let Some(e) = &self.error {
             return Some(format!("{}\n{e}", self.t("No se pudo abrir la carpeta")));
         }
+        if let Some(message) = self.ui_search_message() {
+            return message; // PAN-50
+        }
         if self.loading && self.shown.is_empty() {
             return Some(self.t("Cargando…").to_string());
         }
@@ -3176,7 +3165,9 @@ impl App {
                 }
             }
             self.ui_open_after_open(ui);
-            if self.menu_row(ui, "edit", self.t("Renombrar…"), "F2", one && !self.in_trash()) {
+            // MNU-22: several at once, in batch (REN-01).
+            let rename = if one { "Renombrar…" } else { "Renombrar en lote…" };
+            if self.menu_row(ui, "edit", self.t(rename), "F2", !self.in_trash()) {
                 self.acts.push(Act::Rename);
             }
             self.menu_line(ui);
@@ -3332,7 +3323,11 @@ impl App {
             Col::Name => e.display_name(),
             Col::Size if e.is_dir => format::item_count(e.items, self.lang),
             Col::Size => e.size.map(|s| format::size(s, self.size_iec, self.lang)).unwrap_or_default(),
-            Col::Type => self.ui_places_type(e).unwrap_or_else(|| kind::description(e, self.lang)),
+            // PAN-70, VIRT-03: the place of a result or of an item of a virtual place.
+            Col::Type => self
+                .ui_search_location(e)
+                .or_else(|| self.ui_places_type(e))
+                .unwrap_or_else(|| kind::description(e, self.lang)),
             Col::Modified => format::date(e.mtime, self.dates, self.lang),
             Col::Perms => format::permissions(e.mode, e.is_link, e.is_dir),
             Col::Owner => self.owner(e),
@@ -3355,7 +3350,12 @@ impl App {
         for &(col, x, w) in &cols {
             let cell = Rect::from_min_size(pos2(head.left() + x, head.top()), vec2(w, head.height()));
             let resp = ui.interact(cell, ui.scope_id().with(("columna", col.title())), Sense::click());
-            let title = self.ui_places_col_title(col); // VIRT-03: «Ubicación»
+            // PAN-70, VIRT-03: «Ubicación» among results and in virtual places.
+            let title = if self.search.results.is_some() {
+                self.ui_search_column(col)
+            } else {
+                self.ui_places_col_title(col)
+            };
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColumnHeader, true, title));
             let p = ui.painter();
             let color = c(if resp.hovered() { t.fg } else { t.fg_dim });
@@ -3393,9 +3393,11 @@ impl App {
         self.across = 1;
         self.page_rows = ((ui.available_height() / row_h) as usize).max(1);
         let current = self.selection.current().and_then(|c| shown.iter().position(|e| e.path == c));
+        let back = self.ui_search_scroll_back();
         // Only the rows in sight are built (UI-02).
-        egui::ScrollArea::vertical()
+        let scrolled = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
+            .restored(back)
             .show_rows(ui, row_h, shown.len(), |ui, range| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let top = ui.max_rect().top() - range.start as f32 * row_h;
@@ -3480,6 +3482,7 @@ impl App {
                     }
                 }
             });
+        self.ui_search_scrolled(scrolled.state.clamped_offset().y);
         self.shown = shown;
         self.levels = levels;
     }
@@ -3517,8 +3520,10 @@ impl App {
         self.across = 1;
         self.page_rows = ((ui.available_height() / cell.y) as usize).max(1);
         let current = self.selection.current().and_then(|c| shown.iter().position(|e| e.path == c));
-        egui::ScrollArea::vertical()
+        let back = self.ui_search_scroll_back();
+        let scrolled = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
+            .restored(back)
             .show_rows(ui, cell.y, rows, |ui, range| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let top = ui.max_rect().top() - range.start as f32 * cell.y;
@@ -3580,6 +3585,7 @@ impl App {
                     }
                 }
             });
+        self.ui_search_scrolled(scrolled.state.clamped_offset().y);
         self.shown = shown;
     }
 

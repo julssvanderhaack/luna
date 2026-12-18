@@ -688,6 +688,11 @@ impl Limits {
             size: self.size,
         }
     }
+
+    /// The limits as they stand now, in the local time (what the window uses).
+    pub fn now(&self) -> Cut {
+        self.at(&chrono::Local::now())
+    }
 }
 
 /// [`Limits`] with the date worked out.

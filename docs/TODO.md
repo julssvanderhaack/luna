@@ -73,7 +73,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Tree view: folders open in their place with the arrow, a double click or →, and close with ←; what is inside can be selected and worked with (PAN-18, 42, MOD-21, KEY-47). Missing: the folders that are open are not watched, they are listed again when the panel's own folder changes or with F5
 - [~] Columns view: a column for each folder chosen, with the arrows going through them (PAN-18, 43). Missing: columns that resize; the rubber band
 - [~] Sorting by type, permissions and owner (PAN-41). Missing: columns that move and resize (PAN-39)
-- [ ] Typing to jump to a name; scroll kept per folder (PAN «Navegación», «Desplazamiento»)
+- [~] Typing to jump to a name (or to filter, as `behavior/typeToSearch` says); scroll kept per folder when going back and forward (PAN-61, «Desplazamiento»). Missing: the scroll is not kept in the compact and columns views
 - [~] MIME type from the system's database, not the extension (MOD-16 to 20): the Type column, the icons, sorting and grouping use it where the system has one. Missing: looking inside files that have no extension (MOD-08, 09, 17), which needs the second pass of the lister
 - [~] Open with: files open with the default application of their type, those of one application together; the «Abrir con» submenu, «Otra aplicación…» with «usar siempre» (APP). Missing: never tried against the real applications of a desktop, only a made-up list in the tests; nothing on Windows and macOS beyond the system's own opening
 - [~] Programs and scripts: the question (run, run in a terminal, open, cancel) and `behavior/executableText`; «Abrir terminal aquí», Shift+F4 (PAN-23, APP-12, 13). Missing: tried only in the tests
@@ -91,10 +91,10 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Trash as a place: origin and date, restore (with undo), delete for good, empty, expiry (VIRT-17 to 20, OPS-40 to 47). Missing: the real trash of the system was not tried, only one of the tests' own; on macOS it cannot be listed
 - [~] Colour tags: the menu, the dot on the item, the sidebar section, `tag:///N`; they follow renames, moves and undo (TAG). Missing: in the list views the dot goes on the icon, not where TAG-07 puts it
 - [~] Grouping the icon view by type or date (GRP). Missing: a window test for grouping by date
-- [ ] Search by name, with date and size filters (SEA)
-- [ ] Search inside files (ripgrep)
-- [ ] Go to a folder, Ctrl+P (zoxide and bookmarks)
-- [ ] Find duplicates (DUP)
+- [~] Search by name below the folder, with date and size limits («Subcarpetas», «Filtros») (SRCH, PAN-60 to 70, MOD-47 to 49). Missing: sorting results by their place (MOD-43); searches in a split window were not tried
+- [~] Search inside files with ripgrep («Contenido») (SRCH-18, 19). Missing: the real `rg` was run only by the tests of the logic, the window's test uses a stand-in
+- [~] Go to a folder, Ctrl+P, with zoxide and the bookmarks; visits told to zoxide (JMP). Missing: the real zoxide was never run
+- [~] Find duplicates: the window with groups, ticks and «mover a la papelera», undoable (DUP). Missing: a double click on a row was not tested
 
 ## 4. Looking inside files
 
@@ -109,7 +109,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 ## 5. Tools
 
 - [ ] Compress and extract (ARC)
-- [ ] Batch rename (REN)
+- [~] Batch rename, F2 with several items: four modes, live preview, one undo step (REN). Missing: undoing a swap of two names fails as in Luna 1.5.1 (FALLO 16); only the template mode has a window test
 - [ ] Encrypt and decrypt with GnuPG (GPG)
 - [ ] git: colours in the list, summary in the status bar (GIT «Detección») — **with the fsmonitor protection RUST-PLAN.md asks for**
 - [ ] git: the menu (GIT «Submenú»)

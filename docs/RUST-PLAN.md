@@ -229,7 +229,7 @@ hang from «Ajustes» in the menu meanwhile).
 Tests are named after the requirement they check (`mod_40_order_in_spanish`).
 
 ```sh
-cargo test          # 491 tests (two more, which use the real trash and clipboard, only with `-- --ignored`)
+cargo test          # 502 tests (two more, which use the real trash and clipboard, only with `-- --ignored`)
 cargo run           # opens luna-rs in your home folder
 ```
 
