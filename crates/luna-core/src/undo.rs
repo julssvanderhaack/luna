@@ -16,6 +16,8 @@ pub enum Step {
     /// Where each item was before going to the trash.
     Trash(Vec<PathBuf>),
     Rename(Vec<Pair>),
+    /// `what it points to → the link`.
+    Link(Vec<Pair>),
     /// What was created, and whether it is a folder.
     Create(Vec<(PathBuf, bool)>),
 }
@@ -23,7 +25,7 @@ pub enum Step {
 impl Step {
     pub fn is_empty(&self) -> bool {
         match self {
-            Step::Copy(v) | Step::Move(v) | Step::Rename(v) => v.is_empty(),
+            Step::Copy(v) | Step::Move(v) | Step::Rename(v) | Step::Link(v) => v.is_empty(),
             Step::Trash(v) => v.is_empty(),
             Step::Create(v) => v.is_empty(),
         }
@@ -36,6 +38,7 @@ impl Step {
             Step::Copy(v) => ("copiar", v.iter().map(|p| p.0.as_path()).collect()),
             Step::Move(v) => ("mover", v.iter().map(|p| p.0.as_path()).collect()),
             Step::Rename(v) => ("renombrar", v.iter().map(|p| p.0.as_path()).collect()),
+            Step::Link(v) => ("crear enlace a", v.iter().map(|p| p.1.as_path()).collect()),
             Step::Trash(v) => ("mover a la papelera", v.iter().map(PathBuf::as_path).collect()),
             Step::Create(v) => ("crear", v.iter().map(|p| p.0.as_path()).collect()),
         };

@@ -34,18 +34,18 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [x] Rename in place with F2 or the menu (MOD-51, 52)
 - [x] Copy, cut and paste inside Luna, from the keyboard and the menus; what was pasted ends up selected; a cut is forgotten only for what did move (OPS-10, OPS-84)
 - [~] Copying and moving in another thread with progress, cancel, the list of jobs and the «Hubo problemas» notice (OPS-01 to 18). Missing: the other kinds of job (link, exact path, restore, empty the trash); renaming without replacing is one step only on Linux (elsewhere it looks first, then renames); deleting walks the tree by path, so a folder swapped for a link by another program while it is being deleted would be followed
-- [ ] Paste into a folder («Pegar dentro»), «Mover a…» and «Copiar a…» (MNU, OPS-83)
+- [~] Paste into a folder («Pegar dentro»). Missing: «Mover a…» and «Copiar a…» (MNU, OPS-83)
 - [x] Conflicts: replace, skip, keep both, cancel, «the same for the rest»; folders merge without asking (OPS-20 to 25). Replace builds the new one under a temporary name first, so a failed copy leaves the old one (flaws 1 to 3 of part D are tests)
 - [x] Delete for good (Shift+Supr) with confirmation, «No» by default (OPS-30, 31)
 - [x] Undo and redo of rename, move, copy, trash and new, from Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y and the menus (UND-01 to 10). Undoing never deletes for good: copies and new items go to the trash. What a move or a copy put into a folder that was already there is not undone (it would take what the folder had before). On macOS a trip to the trash cannot be undone: the system gives programs no way to restore
 - [ ] Undo follows tags and starred items (UND-08), when there are tags
 - [~] Clipboard shared with other programs: files copied in Luna can be pasted elsewhere and the other way round (`text/uri-list` through `arboard`; `CF_HDROP` on Windows and file URLs on macOS by the same crate, not tried). Missing: the cut mark for other programs (`x-special/gnome-copied-files`, `application/x-kde-cutselection`), so a cut crosses as a copy; a link goes out as the file it points to; not tried by hand against Nautilus or Dolphin
-- [ ] Ctrl+Shift+C copies the path (OPS-84); it copies the files for now
-- [~] Drag and drop inside the window (DND-01 to 06, 09): the selection onto a folder of the view or of the sidebar moves it, copies it with Ctrl or to another disk, and sends it to the trash on the trash; Esc leaves it. Missing: Ctrl+Shift for a link; the sidebar's drop was not tried (the test drags inside the view)
+- [x] Ctrl+Shift+C copies the path (OPS-84)
+- [~] Drag and drop inside the window (DND-01 to 06, 09): the selection onto a folder of the view or of the sidebar moves it, copies it with Ctrl or to another disk, links it with Ctrl+Shift, and sends it to the trash on the trash; Esc leaves it. Missing: the sidebar's drop was not tried (the tests drag inside the view)
 - [~] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**. Done: files another program lets go over the window are taken, where the toolkit tells of them (X11, Windows and macOS, by winit; a test feeds them in, no real drop was tried). Missing, and waiting for a decision: **receiving on Wayland** (winit 0.30 does not tell; cid does it itself with `wl_data_device`, which takes one `unsafe` call and the system's libwayland) and **dragging out** of the window on every system
 - [ ] Menu of an item and menu of the folder, complete (MNU-01 to 41)
 - [ ] All the shortcuts of the table (KEY-01 to 60)
-- [ ] Links: create, and «Abrir la carpeta del destino»
+- [~] Links: «Crear enlace» in the menu and Ctrl+Shift when dragging, with undo (OPS-32, UND). Missing: «Abrir la carpeta del destino»; on Windows making links asks for a privilege or developer mode (not tried)
 
 ## 2. The rest of the window
 

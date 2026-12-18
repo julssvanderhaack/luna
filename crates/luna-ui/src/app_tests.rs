@@ -594,6 +594,41 @@ fn dnd_04_files_dropped_by_another_program() {
     assert_eq!(w.on_disk(), "a.txt sub");
 }
 
+#[cfg(unix)]
+#[test]
+fn ops_32_links_from_the_menu_and_by_dragging() {
+    let mut w = window("links", 2, &["a.txt", "sub/"]);
+    w.h.get_by_label("a.txt").click_secondary();
+    w.h.step();
+    w.h.step();
+    w.button("Crear enlace");
+    w.settle();
+    assert_eq!(w.on_disk(), "a (copia).txt a.txt sub");
+    assert_eq!(std::fs::read_link(w.dir.join("a (copia).txt")).unwrap(), w.dir.join("a.txt"));
+    assert_eq!(w.selected(), "a (copia).txt");
+    // Undone: the link goes, the file stays.
+    w.key(CTRL, Key::Z);
+    w.settle();
+    assert_eq!(w.on_disk(), "a.txt sub");
+    assert_eq!(w.app().note.as_deref(), Some("Deshecho: crear enlace a «a (copia).txt»"));
+    // Dragged with Ctrl+Shift onto a folder (DND-05).
+    w.drag("a.txt", "sub", CTRL | SHIFT);
+    w.settle();
+    assert_eq!(w.on_disk(), "a.txt sub");
+    assert_eq!(std::fs::read_link(w.dir.join("sub/a.txt")).unwrap(), w.dir.join("a.txt"));
+    // «Pegar dentro» of the folder's menu.
+    w.click("a.txt", NONE);
+    w.key(CTRL, Key::C);
+    std::fs::remove_file(w.dir.join("sub/a.txt")).unwrap();
+    w.h.get_by_label("sub").click_secondary();
+    w.h.step();
+    w.h.step();
+    w.button("Pegar dentro");
+    w.until_jobs_end();
+    assert_eq!(std::fs::read(w.dir.join("sub/a.txt")).unwrap(), b"hola");
+    assert_eq!(w.on_disk(), "a.txt sub");
+}
+
 #[test]
 fn ops_08_what_went_wrong_is_told() {
     let mut w = window("problems", 2, &["a.txt", "sub/"]);

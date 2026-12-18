@@ -220,4 +220,9 @@ const EN: &[(&str, &str)] = &[
     ("Rehecho:", "Redone:"),
     ("con errores:", "with errors:"),
     ("No se pudo restaurar", "Could not restore"),
+    ("crear enlace a", "create link to"),
+    ("Crear enlace", "Create link"),
+    ("No se pudo crear el enlace a", "Could not create the link to"),
+    ("No se pudo quitar el enlace", "Could not remove the link"),
+    ("Pegar dentro", "Paste into"),
 ];

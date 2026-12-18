@@ -217,6 +217,9 @@ enum Act {
     DeleteForGood,
     Undo,
     Redo,
+    Link,
+    /// Into the one folder that is selected.
+    PasteInto,
 }
 
 /// What a job is for, which decides where its result is recorded.
@@ -991,6 +994,20 @@ impl App {
                 self.history.undone(Step::Trash(back));
                 error
             }
+            Step::Link(pairs) => {
+                let (mut done, mut error) = (Vec::new(), None);
+                for (source, at) in pairs {
+                    match ops::unlink(&at) {
+                        Ok(()) => done.push((source, at)),
+                        Err(e) => {
+                            let name = at.file_name().unwrap_or_default().to_string_lossy();
+                            error.get_or_insert(format!("{} «{name}»: {e}", self.t("No se pudo quitar el enlace")));
+                        }
+                    }
+                }
+                self.history.undone(Step::Link(done));
+                error
+            }
             Step::Rename(pairs) => {
                 let (mut done, mut error) = (Vec::new(), None);
                 for (from, to) in pairs {
@@ -1048,6 +1065,20 @@ impl App {
             Step::Trash(paths) => {
                 let (gone, error) = self.send_to_trash(&paths);
                 self.history.redone(Step::Trash(gone));
+                error
+            }
+            Step::Link(pairs) => {
+                let (mut done, mut error) = (Vec::new(), None);
+                for (source, at) in pairs {
+                    match ops::link_at(&source, &at) {
+                        Ok(()) => done.push((source, at)),
+                        Err(e) => {
+                            let name = source.file_name().unwrap_or_default().to_string_lossy();
+                            error.get_or_insert(format!("{} «{name}»: {e}", self.t("No se pudo crear el enlace a")));
+                        }
+                    }
+                }
+                self.history.redone(Step::Link(done));
                 error
             }
             Step::Rename(pairs) => {
@@ -1116,6 +1147,15 @@ impl App {
                 Act::Paste => self.paste(ctx),
                 Act::DeleteForGood => self.delete_for_good(ctx),
                 Act::Undo => self.undo(ctx),
+                Act::Link => {
+                    let (sources, folder) = (self.selected().into_iter().map(|e| e.path).collect(), self.path.clone());
+                    self.link(ctx, sources, &folder);
+                }
+                Act::PasteInto => {
+                    if let [folder] = self.selected().as_slice() {
+                        self.paste_into(ctx, folder.path.clone());
+                    }
+                }
                 Act::Redo => self.redo(ctx),
             }
         }
@@ -1154,14 +1194,40 @@ impl App {
     }
 
     fn paste(&mut self, ctx: &egui::Context) {
-        if self.in_trash() || self.error.is_some() {
+        if !self.error.is_some() {
+            self.paste_into(ctx, self.path.clone());
+        }
+    }
+
+    /// OPS-32: links to `sources` in `folder`. One step to undo.
+    fn link(&mut self, ctx: &egui::Context, sources: Vec<PathBuf>, folder: &Path) {
+        if self.in_trash() {
+            return;
+        }
+        let mut made = Vec::new();
+        for source in sources {
+            match ops::link(&source, folder, self.lang) {
+                Ok(at) => made.push((source, at)),
+                Err(e) => {
+                    let name = source.file_name().unwrap_or_default().to_string_lossy();
+                    self.note = Some(format!("{} «{name}»: {e}", self.t("No se pudo crear el enlace a")));
+                }
+            }
+        }
+        self.select_after = made.iter().map(|m| m.1.clone()).filter(|at| at.parent() == Some(self.path.as_path())).collect();
+        self.history.record(Step::Link(made));
+        self.reload(ctx);
+    }
+
+    fn paste_into(&mut self, ctx: &egui::Context, dest: PathBuf) {
+        if self.in_trash() {
             return;
         }
         let Some((sources, cut)) = self.pasting() else { return };
         let request = Request {
             kind: if cut { Kind::Move } else { Kind::Copy },
             sources,
-            dest: self.path.clone(),
+            dest,
             lang: self.lang,
             exact: Vec::new(),
         };
@@ -1367,7 +1433,7 @@ impl App {
             return;
         }
         let kind = if modifiers.command && modifiers.shift {
-            self.not_yet(); // a link
+            self.link(ctx, paths, &folder);
             return;
         } else if modifiers.command {
             Kind::Copy
@@ -1779,7 +1845,9 @@ impl App {
         } else if pressed(ctrl, Key::Z) {
             self.acts.push(Act::Undo);
         }
-        if pressed(ctrl, Key::C) {
+        if pressed(ctrl | shift, Key::C) {
+            self.acts.push(Act::CopyPaths); // OPS-84; before Ctrl+C, which it would also be
+        } else if pressed(ctrl, Key::C) {
             self.acts.push(Act::Copy);
         } else if pressed(ctrl, Key::X) {
             self.acts.push(Act::Cut);
@@ -2805,8 +2873,16 @@ impl App {
             if self.menu_row(ui, "copy", self.t("Copiar"), "Ctrl+C", true) {
                 self.acts.push(Act::Copy);
             }
-            if self.menu_row(ui, "crumbs", self.t("Copiar la ruta"), "", true) {
+            let folder = one && e.is_dir && !self.in_trash();
+            let files = self.clip.is_some() || self.system_clip.as_mut().is_some_and(|clip| !clip.files().is_empty());
+            if folder && self.menu_row(ui, "paste", self.t("Pegar dentro"), "", files) {
+                self.acts.push(Act::PasteInto);
+            }
+            if self.menu_row(ui, "crumbs", self.t("Copiar la ruta"), "Ctrl+Shift+C", true) {
                 self.acts.push(Act::CopyPaths);
+            }
+            if self.menu_row(ui, "open", self.t("Crear enlace"), "", !self.in_trash()) {
+                self.acts.push(Act::Link);
             }
             self.menu_line(ui);
             if self.menu_row(ui, "trash", self.t("Mover a la papelera"), "Supr", true) {

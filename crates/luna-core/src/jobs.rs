@@ -273,22 +273,28 @@ pub(crate) fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
 
 fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
     let target = fs::read_link(from)?;
+    symlink(&target, to, fs::metadata(from).is_ok_and(|m| m.is_dir()))
+}
+
+/// A symbolic link at `at` that says `target`. Windows tells links to
+/// folders from links to files, and asks for a privilege or developer mode.
+pub(crate) fn symlink(target: &Path, at: &Path, to_folder: bool) -> io::Result<()> {
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(target, to)
+        let _ = to_folder;
+        std::os::unix::fs::symlink(target, at)
     }
     #[cfg(windows)]
     {
-        // Windows tells links to folders from links to files.
-        if fs::metadata(from).is_ok_and(|m| m.is_dir()) {
-            std::os::windows::fs::symlink_dir(target, to)
+        if to_folder {
+            std::os::windows::fs::symlink_dir(target, at)
         } else {
-            std::os::windows::fs::symlink_file(target, to)
+            std::os::windows::fs::symlink_file(target, at)
         }
     }
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = (target, to);
+        let _ = (target, at, to_folder);
         Err(io::ErrorKind::Unsupported.into())
     }
 }

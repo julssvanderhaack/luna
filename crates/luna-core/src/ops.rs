@@ -156,6 +156,29 @@ pub fn rename_exact(from: &Path, to: &Path) -> Result<(), OpError> {
     })
 }
 
+/// OPS-32: a symbolic link to `source` in `folder`, with the absolute path
+/// of the source and a free name (beside the original, `name (copia).ext`).
+pub fn link(source: &Path, folder: &Path, lang: Lang) -> std::io::Result<PathBuf> {
+    let name = source.file_name().unwrap_or(source.as_os_str()).to_string_lossy();
+    let at = folder.join(unique_name(folder, &name, lang));
+    link_at(source, &at)?;
+    Ok(at)
+}
+
+/// The same at an exact path, which must be free: what redo uses.
+pub fn link_at(source: &Path, at: &Path) -> std::io::Result<()> {
+    crate::jobs::symlink(source, at, source.is_dir())
+}
+
+/// UND-04: takes a link away, only if it still is one.
+pub fn unlink(at: &Path) -> std::io::Result<()> {
+    if !std::fs::symlink_metadata(at)?.file_type().is_symlink() {
+        return Err(std::io::Error::other("ya no es un enlace"));
+    }
+    // A link to a folder is a folder to Windows, and goes as one.
+    std::fs::remove_file(at).or_else(|_| std::fs::remove_dir(at))
+}
+
 /// OPS-33: a new folder with a free name of «Nueva carpeta».
 pub fn new_folder(dir: &Path, lang: Lang) -> std::io::Result<PathBuf> {
     let path = dir.join(unique_name(dir, tr(lang, "Nueva carpeta"), lang));
@@ -240,6 +263,27 @@ mod tests {
         assert_eq!(rename(&d.join("a.txt"), " c.txt"), Ok(Some(d.join("c.txt"))));
         assert!(!d.join("a.txt").exists() && std::fs::read(d.join("c.txt")).unwrap() == b"a");
         assert!(matches!(rename(&d.join("no-existe"), "z"), Err(OpError::System(_))));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ops_32_links() {
+        let d = temp("link");
+        std::fs::write(d.join("a.txt"), b"hola").unwrap();
+        std::fs::create_dir(d.join("otra")).unwrap();
+        // Beside the original it takes the name of a copy; elsewhere, its own.
+        let beside = link(&d.join("a.txt"), &d, Lang::Es).unwrap();
+        let away = link(&d.join("a.txt"), &d.join("otra"), Lang::Es).unwrap();
+        assert_eq!((beside.clone(), away.clone()), (d.join("a (copia).txt"), d.join("otra/a.txt")));
+        // The absolute path of the source, so that it works from anywhere.
+        assert_eq!(std::fs::read_link(&away).unwrap(), d.join("a.txt"));
+        assert_eq!(std::fs::read(&away).unwrap(), b"hola");
+        assert!(link_at(&d.join("a.txt"), &away).is_err()); // taken
+                                                            // Only a link is taken away: never the file itself.
+        assert!(unlink(&d.join("a.txt")).is_err());
+        unlink(&away).unwrap();
+        assert!(d.join("a.txt").exists() && !away.exists() && beside.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
