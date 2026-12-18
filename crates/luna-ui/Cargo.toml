@@ -1,0 +1,17 @@
+[package]
+name = "luna-ui"
+description = "Luna's window: the only crate that knows about the toolkit (egui)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+luna-core = { path = "../luna-core" }
+luna-platform = { path = "../luna-platform" }
+# The same toolkit and version as Cid.
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+egui = "0.38"
