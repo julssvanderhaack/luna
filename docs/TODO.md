@@ -78,8 +78,8 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [ ] Open with…, and making an application the default (APP)
 - [ ] Programs and scripts: run, run in a terminal, open (PAN-23)
 - [ ] Properties: general, permissions (PRO)
-- [ ] Settings window with every setting of the table (SET-10 onwards)
-- [ ] Shortcuts window; «Barra superior…» (WIN-20 to 31, MNU-70)
+- [~] Settings window (Ctrl+,) with its seven pages and every key of the table, applied at once and saved half a second later with all keys (SET-02 to 21, `setkeys.rs`). Missing — keys that are kept but nothing obeys yet: `look/iconStyle`, `look/uiFont`, `look/cornerRadius`, `look/moduleGap`, `look/viewFontPt`, `sidebar/autoHide`, `sidebar/iconSize`, `sidebar/fontPt`, `sidebar/spacing`, `view/showItemCounts`, `behavior/singleClick`, `confirmTrash`, `middleClickNewTab`, `smoothScroll`, `wheelSpeed`, `touchSpeed`, `restoreSession`, `toolbar/*`, `terminal/*`; «Tema de iconos GTK» has no list; «Reiniciar ahora» (the language changes at once instead); the file chooser tick (SET-19); English for the new texts
+- [~] Shortcuts window (WIN-95) and «Barra superior…», which opens the editor of the header in Settings (SET-14, 15). Missing: the header does not follow `toolbar/layout`, style or size yet; rows are moved with buttons, not dragged; the menu of the header (MNU-70)
 - [ ] Theme followed live; the desktop's font from gsettings (THM «cambio en vivo», THM-17)
 - [~] Sidebar: add (Ctrl+D, the menu, dropping a folder), rename, remove and reorder bookmarks; the menu of each row (SID-21 to 33). Missing: reordering and dropping were tried only through the tests, not with a real mouse
 - [~] Devices: partitions that are not mounted are listed, mounted with a click, unmounted and ejected (SID-08, 09, 22, 24), Linux only. Missing: never tried against a real disk (the tests only check the command asked for)

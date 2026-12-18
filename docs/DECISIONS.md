@@ -48,3 +48,11 @@ looked over and corrected.
   kept for now); TAG-07 places it elsewhere in the lists.
 - **Deleting inside the trash is always for good**, and «Vaciar papelera»
   always asks, whatever `behavior/confirmDelete` says.
+- **The language changes at once** from Settings, with no restart (I18N-04
+  says it is fixed at start; SET-13's «Reiniciar ahora» is therefore not
+  there). «Del sistema» is not offered: the file always names a language.
+- **A «Tema:» row in Settings → Apariencia and a «Tema» submenu in the Luna
+  menu**: Luna 1.5.1 takes its colours from Omarchy; luna-rs lets one choose.
+- **Characters the bundled font lacks** (arrows, box lines) are written out
+  («Alt+Izquierda») where they would be drawn in a window of luna-rs's own;
+  the toolkit refuses to draw a character it has no shape for.

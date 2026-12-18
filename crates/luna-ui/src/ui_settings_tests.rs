@@ -1,0 +1,96 @@
+//! The settings window and the shortcuts, driven with no screen.
+
+use super::super::window_tests::window;
+use super::super::*;
+use super::PAGE_TOOLBAR;
+use egui::Modifiers;
+use egui_kittest::kittest::Queryable;
+use luna_core::setkeys;
+
+const NONE: Modifiers = Modifiers::NONE;
+
+#[test]
+fn set_10_11_the_window_its_pages_and_esc() {
+    let mut w = window("ajustes", 2, &["a.txt"]);
+    w.key(Modifiers::COMMAND, Key::Comma);
+    w.h.get_by_label("Ajustes");
+    w.h.get_by_label("Vista predeterminada:");
+    for page in ["Apariencia", "Barra superior", "Barra lateral", "Comportamiento", "Miniaturas", "Terminal"] {
+        w.h.get_by_label(page);
+    }
+    w.button("Comportamiento");
+    w.h.get_by_label("Abrir con un solo clic");
+    // Esc closes it, and nothing else.
+    w.key(NONE, Key::Escape);
+    assert!(w.h.query_by_label("Abrir con un solo clic").is_none());
+    assert_eq!(w.shown(), "a.txt");
+}
+
+#[test]
+fn set_02_03_a_change_is_applied_at_once_and_saved_in_a_moment() {
+    let mut w = window("ajustes-guardar", 2, &["b.txt", "a.txt", ".oculto"]);
+    w.key(Modifiers::COMMAND, Key::Comma);
+    assert_eq!(w.shown(), "a.txt b.txt");
+    w.button("Mostrar archivos ocultos");
+    // At once in the window…
+    assert_eq!(w.shown(), ".oculto a.txt b.txt");
+    w.button("Orden descendente");
+    assert_eq!(w.shown(), "b.txt a.txt .oculto");
+    // …and in the file half a second later, with every key (SET-03).
+    let file = w.app().settings_file.clone().unwrap();
+    w.until("the settings to be saved", |_| Ini::load(&file).bool("view/showHidden", false));
+    let saved = Ini::load(&file);
+    assert!(saved.bool("view/sortDescending", false));
+    for (key, _) in setkeys::KEYS {
+        assert!(saved.get(key).is_some(), "{key}");
+    }
+    assert_eq!(saved.get("toolbar/logoFirst"), Some("true"));
+}
+
+#[test]
+fn set_15_the_editor_of_the_header() {
+    let mut w = window("ajustes-barra", 2, &["a.txt"]);
+    w.app_mut().open_settings(PAGE_TOOLBAR);
+    w.h.step();
+    w.h.step(); // a new window is measured first and drawn on the next frame
+    let layout = |w: &super::super::window_tests::Window| setkeys::toolbar::read(&w.app().settings).join(" ");
+    assert_eq!(layout(&w), "menu | back forward up | path | search");
+    // «Luna (menú)» is the first row: down one place, it goes after the separator.
+    w.button("Luna (menú)");
+    w.button("Bajar");
+    assert_eq!(layout(&w), "menu back forward up | path | search", "a separator cannot come first (SET-06)");
+    w.button("Restablecer");
+    assert_eq!(layout(&w), "menu | back forward up | path | search");
+    w.button("Buscar");
+    w.button("Separar grupo");
+    assert_eq!(
+        layout(&w),
+        "menu | back forward up | path | search",
+        "a separator at the end is dropped (SET-06)"
+    );
+}
+
+#[test]
+fn win_95_the_shortcuts() {
+    let mut w = window("atajos", 2, &["a.txt"]);
+    w.app_mut().open_shortcuts();
+    w.h.step();
+    w.h.step(); // a new window is measured first and drawn on the next frame
+    w.h.get_by_label("Ctrl+Mayús+N");
+    w.h.get_by_label("Copiar / mover / enlazar");
+    w.key(NONE, Key::Escape);
+    assert!(w.h.query_by_label("Ctrl+Mayús+N").is_none());
+}
+
+#[test]
+fn set_13_an_accent_of_ones_own() {
+    let mut w = window("ajustes-acento", 2, &["a.txt"]);
+    let theme = w.app().theme.accent;
+    w.app_mut().settings.set("look/accent", "#102030");
+    let ctx = w.h.ctx.clone();
+    w.app_mut().apply_settings(&ctx);
+    assert_eq!(w.app().theme.accent, luna_core::Rgb(0x10, 0x20, 0x30));
+    w.app_mut().settings.set("look/accent", "");
+    w.app_mut().apply_settings(&ctx);
+    assert_eq!(w.app().theme.accent, theme);
+}

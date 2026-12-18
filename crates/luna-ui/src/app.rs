@@ -491,6 +491,7 @@ pub struct App {
     about_open: bool,
     /// A message for the status bar; it stays until the next change (STA-07).
     note: Option<String>,
+    ui_settings: ui_settings::State,
     ui_open: ui_open::State,
     ui_places: ui_places::State,
     ui_search: ui_search::State,
@@ -631,6 +632,7 @@ impl App {
             path_focus: false,
             about_open: false,
             note: None,
+            ui_settings: Default::default(),
             ui_open: Default::default(),
             ui_places: Default::default(),
             ui_search: Default::default(),
@@ -639,6 +641,7 @@ impl App {
             settings,
             settings_file,
         };
+        app.apply_settings(ctx); // the accent, and the limits of SET-04
         app.load(ctx, start);
         app
     }
@@ -737,6 +740,8 @@ impl App {
         s.set("view/pathbarText", self.pathbar_text);
         s.set("sidebar/right", self.sidebar_right);
         s.set("sidebar/visible", self.sidebar_visible);
+        // SET-03, SET-07: every key Luna manages is written.
+        luna_core::setkeys::complete(&mut self.settings);
         if let Some(file) = &self.settings_file {
             if let Err(e) = self.settings.save(file) {
                 self.note = Some(format!("{}: {e}", file.display()));
@@ -2058,7 +2063,13 @@ impl App {
         if self.asking.is_some() || self.confirm_delete.is_some() {
             return;
         }
-        if self.ui_open_keys(ctx) || self.ui_places_keys(ctx) || self.ui_search_keys(ctx) || self.ui_media_keys(ctx) || self.ui_tools_keys(ctx) {
+        if self.ui_settings_keys(ctx)
+            || self.ui_open_keys(ctx)
+            || self.ui_places_keys(ctx)
+            || self.ui_search_keys(ctx)
+            || self.ui_media_keys(ctx)
+            || self.ui_tools_keys(ctx)
+        {
             return;
         }
         let pressed = |m: egui::Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
@@ -2353,36 +2364,19 @@ impl App {
         }
         self.menu_row(ui, "network", self.t("Conectar a un servidor…"), "", false);
         self.menu_line(ui);
-        self.menu_row(ui, "icons", self.t("Barra superior…"), "", false);
-        // Until the settings window exists, its most used choices hang from here.
-        let (label, theme_label, lang_label, first_label) = (self.t("Ajustes"), self.t("Tema"), self.t("Idioma"), self.t("Carpetas primero"));
+        if self.menu_row(ui, "icons", self.t("Barra superior…"), "", true) {
+            self.open_settings(ui_settings::PAGE_TOOLBAR);
+        }
+        if self.menu_row(ui, "settings", self.t("Ajustes…"), "Ctrl+,", true) {
+            self.open_settings(0);
+        }
+        // The themes hang from here too: luna-rs has many to try.
+        let theme_label = self.t("Tema");
         ui.spacing_mut().button_padding = vec2(10.0, 6.0);
-        ui.menu_button(format!("       {label}"), |ui| {
-            ui.menu_button(theme_label, |ui| self.theme_menu(ui));
-            ui.menu_button(lang_label, |ui| {
-                for (lang, name) in [(Lang::Es, "Español"), (Lang::En, "English")] {
-                    if ui.radio(self.lang == lang, name).clicked() {
-                        self.lang = lang;
-                        self.names = NameOrder::new(lang);
-                        self.arrange_all();
-                        self.save_settings();
-                        ui.close();
-                    }
-                }
-            });
-            let mut first = self.order.folders_first;
-            if ui.checkbox(&mut first, first_label).changed() {
-                self.order.folders_first = first;
-                self.arrange_all();
-                self.save_settings();
-            }
-            let mut right = self.sidebar_right;
-            if ui.checkbox(&mut right, self.t("Barra lateral a la derecha")).changed() {
-                self.sidebar_right = right;
-                self.save_settings();
-            }
-        });
-        self.menu_row(ui, "info", self.t("Atajos de teclado"), "", false);
+        ui.menu_button(format!("       {theme_label}"), |ui| self.theme_menu(ui));
+        if self.menu_row(ui, "info", self.t("Atajos de teclado"), "", true) {
+            self.open_shortcuts();
+        }
         if self.menu_row(ui, "star", self.t("Acerca de Luna"), "", true) {
             self.about_open = true;
         }
@@ -3633,6 +3627,7 @@ impl App {
             app.refresh_when_due(&ctx);
         });
         self.poll_jobs(&ctx);
+        self.ui_settings_poll(&ctx);
         self.ui_open_poll(&ctx);
         self.ui_places_poll(&ctx);
         self.ui_search_poll(&ctx);
@@ -3727,6 +3722,7 @@ impl App {
         if !self.problems.is_empty() {
             self.problems_window(&ctx);
         }
+        self.ui_settings_windows(&ctx);
         self.ui_open_windows(&ctx);
         self.ui_places_windows(&ctx);
         self.ui_search_windows(&ctx);
@@ -3751,6 +3747,8 @@ mod ui_open;
 mod ui_places;
 #[path = "ui_search.rs"]
 mod ui_search;
+#[path = "ui_settings.rs"]
+mod ui_settings;
 #[path = "ui_tools.rs"]
 mod ui_tools;
 #[path = "views.rs"]
