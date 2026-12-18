@@ -61,6 +61,13 @@ pub(super) struct State {
     terminal: Option<String>,
     /// The icon theme in use, to load another only when it changes.
     icon_theme: Option<String>,
+    /// THM-12: the watch on the desktop's theme and what it last said.
+    theme_watch: Option<luna_platform::watch::Watcher>,
+    theme_touched: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// THM-13: when the folder of the theme last changed.
+    theme_changed: Option<Instant>,
+    /// THM-14: the state of the theme that is applied.
+    theme_print: String,
 }
 
 impl App {
@@ -101,7 +108,56 @@ impl App {
     }
 
     /// SET-02: what was changed is written 500 ms after the first change.
+    /// THM-12: starts watching the desktop's theme. Not in the tests.
+    pub(super) fn watch_theme(&mut self, ctx: &egui::Context) {
+        let Some(home) = luna_platform::home() else { return };
+        self.ui_settings.theme_print = theme::system_fingerprint(&home);
+        let Some(folder) = theme::system_watch_folder(&home) else { return };
+        let (touched, ctx) = (self.ui_settings.theme_touched.clone(), ctx.clone());
+        let mut watcher = luna_platform::watch::Watcher::of_contents(move || {
+            touched.store(true, std::sync::atomic::Ordering::Relaxed);
+            ctx.request_repaint();
+        });
+        if watcher.watch(&folder) {
+            self.ui_settings.theme_watch = Some(watcher);
+        }
+    }
+
+    /// THM-13, THM-14: 600 ms after the last change in the theme's folder,
+    /// and only if the theme itself is another, it is read and applied again.
+    fn poll_theme(&mut self, ctx: &egui::Context) {
+        let wait = Duration::from_millis(600);
+        if self.ui_settings.theme_touched.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.ui_settings.theme_changed = Some(Instant::now());
+        }
+        let Some(since) = self.ui_settings.theme_changed else { return };
+        if since.elapsed() < wait {
+            ctx.request_repaint_after(wait - since.elapsed());
+            return;
+        }
+        self.ui_settings.theme_changed = None;
+        let Some(home) = luna_platform::home() else { return };
+        // The folder may have been replaced: it is watched again.
+        if let (Some(watcher), Some(folder)) = (self.ui_settings.theme_watch.as_mut(), theme::system_watch_folder(&home)) {
+            watcher.watch(&folder);
+        }
+        self.reload_theme(ctx, &home);
+    }
+
+    /// Reads the themes again if the desktop's is another; says whether it did.
+    pub(super) fn reload_theme(&mut self, ctx: &egui::Context, home: &Path) -> bool {
+        let print = theme::system_fingerprint(home);
+        if print == self.ui_settings.theme_print {
+            return false;
+        }
+        self.ui_settings.theme_print = print;
+        self.themes = theme::all(Some(home));
+        self.apply_settings(ctx); // THM-15
+        true
+    }
+
     pub(super) fn ui_settings_poll(&mut self, ctx: &egui::Context) {
+        self.poll_theme(ctx);
         let Some(since) = self.ui_settings.pending else { return };
         let wait = Duration::from_millis(500);
         if since.elapsed() >= wait {

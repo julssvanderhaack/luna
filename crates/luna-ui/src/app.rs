@@ -516,6 +516,7 @@ impl App {
         }
         // Only the real window: the tests must not touch the user's clipboard.
         app.system_clip = luna_platform::clipboard::Clipboard::new();
+        app.watch_theme(ctx); // THM-12
         app
     }
 

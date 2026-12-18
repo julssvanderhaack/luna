@@ -381,6 +381,34 @@ pub fn system(home: &Path) -> Option<Theme> {
     })
 }
 
+/// THM-12: the folder to watch for a change of the desktop's theme.
+pub fn system_watch_folder(home: &Path) -> Option<PathBuf> {
+    system_theme_files(home)
+        .iter()
+        .filter_map(|f| Some(f.parent()?.parent()?.to_path_buf()))
+        .find(|d| d.is_dir())
+}
+
+/// THM-14: what tells one state of the desktop's theme from another: the
+/// name in `theme.name` and when `colors.toml` was written. Omarchy touches
+/// the same folder to change the wallpaper, and that must reload nothing.
+pub fn system_fingerprint(home: &Path) -> String {
+    let Some(colors) = system_theme_files(home).into_iter().find(|f| f.exists()) else {
+        return String::new();
+    };
+    let name = colors
+        .parent()
+        .and_then(Path::parent)
+        .and_then(|current| std::fs::read_to_string(current.join("theme.name")).ok())
+        .unwrap_or_default();
+    let written = std::fs::metadata(&colors)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis());
+    format!("{}\n{written}", name.trim())
+}
+
 /// «tokyo-night» → «Tokyo Night».
 fn pretty(dir: &str) -> String {
     dir.split(['-', '_'])

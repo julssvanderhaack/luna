@@ -19,8 +19,19 @@ pub struct Watcher {
 
 impl Watcher {
     pub fn new(changed: impl Fn() + Send + 'static) -> Watcher {
+        Watcher::telling(changed, false)
+    }
+
+    /// One that also tells when a file of the folder is written in place
+    /// (THM-12: `theme.name` is).
+    pub fn of_contents(changed: impl Fn() + Send + 'static) -> Watcher {
+        Watcher::telling(changed, true)
+    }
+
+    fn telling(changed: impl Fn() + Send + 'static, contents: bool) -> Watcher {
         let inner = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let tells = match &event {
+                Ok(e) if contents => !matches!(e.kind, EventKind::Access(_)),
                 Ok(e) => !matches!(e.kind, EventKind::Access(_) | EventKind::Modify(ModifyKind::Data(_))),
                 Err(_) => true, // events were lost: better to look again
             };
@@ -67,6 +78,20 @@ mod tests {
         let got = rx.recv_timeout(wait).is_ok();
         while rx.try_recv().is_ok() {} // one change may tell several times
         got
+    }
+
+    #[test]
+    fn thm_12_a_file_written_in_place_tells_the_one_that_asks_for_it() {
+        let d = temp("contents");
+        std::fs::write(d.join("theme.name"), "uno").unwrap();
+        let (tx, rx) = channel();
+        let mut w = Watcher::of_contents(move || {
+            let _ = tx.send(());
+        });
+        assert!(w.watch(&d));
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::write(d.join("theme.name"), "dos").unwrap();
+        assert!(told(&rx, Duration::from_secs(5)));
     }
 
     #[test]

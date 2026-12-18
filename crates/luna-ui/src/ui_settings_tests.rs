@@ -146,6 +146,29 @@ fn sid_14_win_23_sizes_from_the_settings() {
 }
 
 #[test]
+fn thm_14_the_theme_of_the_desktop_is_followed() {
+    let mut w = window("ajustes-tema-vivo", 2, &["a.txt"]);
+    let home = w.dir.join("casa");
+    let current = home.join(".local/state/omarchy/current");
+    std::fs::create_dir_all(current.join("theme")).unwrap();
+    let colors = |bg: &str| format!("background = \"{bg}\"\nforeground = \"#eeeeee\"\naccent = \"#88aaff\"\n");
+    std::fs::write(current.join("theme/colors.toml"), colors("#101010")).unwrap();
+    std::fs::write(current.join("theme.name"), "uno\n").unwrap();
+    let ctx = w.h.ctx.clone();
+    w.app_mut().settings.set("look/theme", theme::SYSTEM);
+    assert!(w.app_mut().reload_theme(&ctx, &home));
+    assert_eq!(w.app().theme.bg, luna_core::Rgb(0x10, 0x10, 0x10));
+    // The wallpaper changes, the theme does not: nothing is read again.
+    std::fs::write(current.join("fondo.jpg"), "x").unwrap();
+    assert!(!w.app_mut().reload_theme(&ctx, &home));
+    // Another theme.
+    std::fs::write(current.join("theme/colors.toml"), colors("#f0f0f0")).unwrap();
+    std::fs::write(current.join("theme.name"), "dos\n").unwrap();
+    assert!(w.app_mut().reload_theme(&ctx, &home));
+    assert_eq!(w.app().theme.bg, luna_core::Rgb(0xf0, 0xf0, 0xf0));
+}
+
+#[test]
 fn win_95_the_shortcuts() {
     let mut w = window("atajos", 2, &["a.txt"]);
     w.app_mut().open_shortcuts();
