@@ -1,0 +1,80 @@
+{
+  description = "Luna, a file manager: the Rust rewrite (branch luna-rs)";
+
+  # A GUI program loads the graphics drivers of the system it runs on, so its
+  # nixpkgs should be close to the system's. On NixOS, if the window does not
+  # open, run it with your own:  --override-input nixpkgs nixpkgs
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+
+  outputs = { self, nixpkgs }:
+    let
+      # Only Linux is built and tried so far.
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+
+      # Loaded at run time by the window toolkit (winit, glow), not linked.
+      windowLibs = pkgs: with pkgs; [
+        libGL
+        libxkbcommon
+        wayland
+        libx11
+        libxcursor
+        libxi
+        libxrandr
+      ];
+    in {
+      packages = forAll (pkgs: rec {
+        luna-rs = pkgs.rustPlatform.buildRustPackage {
+          pname = "luna-rs";
+          version = "2.0.0-dev";
+          src = pkgs.lib.cleanSourceWith {
+            src = ./.;
+            # The Rust workspace and the icons; not the C++ sources.
+            filter = path: type:
+              let rel = pkgs.lib.removePrefix (toString ./. + "/") (toString path);
+              in builtins.any (p: rel == p || pkgs.lib.hasPrefix (p + "/") rel || pkgs.lib.hasPrefix (rel + "/") (p + "/"))
+                [ "Cargo.toml" "Cargo.lock" "crates" "data/icons" "data/luna.svg" "data/luna.desktop" ];
+          };
+          cargoLock.lockFile = ./Cargo.lock;
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = windowLibs pkgs;
+          preCheck = "export HOME=$TMPDIR";
+          # The Yaru icons Luna ships: what the desktop's icon theme lacks is
+          # taken from them (looked up at <bin>/../share/luna/icons).
+          postInstall = ''
+            mkdir -p $out/share/luna
+            cp -r data/icons $out/share/luna/icons
+          '';
+          postFixup = ''
+            patchelf --add-rpath ${pkgs.lib.makeLibraryPath (windowLibs pkgs)} $out/bin/luna-rs
+          '';
+          meta = {
+            description = "Luna, a file manager: the Rust rewrite";
+            license = pkgs.lib.licenses.gpl3Plus;
+            mainProgram = "luna-rs";
+            platforms = systems;
+          };
+        };
+        default = luna-rs;
+      });
+
+      apps = forAll (pkgs: rec {
+        luna-rs = {
+          type = "app";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.luna-rs}/bin/luna-rs";
+          meta.description = "Luna, a file manager: the Rust rewrite";
+        };
+        default = luna-rs;
+      });
+
+      # nix develop: cargo, rustfmt and clippy, and `cargo run` finds the
+      # window libraries.
+      devShells = forAll (pkgs: {
+        default = pkgs.mkShell {
+          packages = with pkgs; [ cargo rustc rustfmt clippy pkg-config ];
+          buildInputs = windowLibs pkgs;
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (windowLibs pkgs);
+        };
+      });
+    };
+}

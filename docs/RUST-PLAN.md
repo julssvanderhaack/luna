@@ -178,6 +178,14 @@ cargo test          # 39 tests
 cargo run           # opens luna-rs in your home folder
 ```
 
+With Nix (Linux), from the flake at the root of this branch:
+
+```sh
+nix run 'git+ssh://git@marshtomp.panda-arctic.ts.net:2222/jenny/luna.git?ref=luna-rs'
+nix run github:OWNER/luna/luna-rs      # once the branch is on GitHub
+nix develop                            # cargo, rustfmt, clippy and the window libraries
+```
+
 Keep `target/` out of a folder that a `path:` flake copies (set
 `CARGO_TARGET_DIR`): every `nix build path:…` copies the whole folder, build
 products included, into the store.
