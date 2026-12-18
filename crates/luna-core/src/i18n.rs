@@ -49,6 +49,10 @@ pub fn tr(lang: Lang, es: &'static str) -> &'static str {
     if lang == Lang::Es {
         return es;
     }
+    // Luna's own translations first: they are the ones its users know.
+    if let Some(en) = from_luna(es) {
+        return en;
+    }
     EN.iter()
         .chain(crate::i18n_tools::EN)
         .chain(crate::i18n_ui_open::EN)
@@ -61,7 +65,83 @@ pub fn tr(lang: Lang, es: &'static str) -> &'static str {
         .unwrap_or(es)
 }
 
+/// The translations of Luna 1.5.1 (`i18n/luna_en_US.ts`), read once. What
+/// that file does not have is in the tables of this crate.
+fn luna_ts() -> &'static std::collections::HashMap<&'static str, &'static str> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<&'static str, &'static str>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| parse_ts(include_str!("../../../i18n/luna_en_US.ts")).into_iter().collect())
+}
+
+/// What Luna's own file says for a text, if it has it.
+pub fn from_luna(es: &str) -> Option<&'static str> {
+    luna_ts().get(es).copied()
+}
+
+/// The pairs (source, translation) of a Qt `.ts` file. Messages with no
+/// translation, or with one per number, are left out.
+fn parse_ts(ts: &'static str) -> Vec<(&'static str, &'static str)> {
+    // The texts of the file are kept for as long as the program runs.
+    fn text(raw: &'static str) -> &'static str {
+        if !raw.contains('&') {
+            return raw;
+        }
+        let plain = raw
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&");
+        plain.leak()
+    }
+    fn between(s: &'static str, open: &str, close: &str) -> Option<&'static str> {
+        let from = s.find(open)? + open.len();
+        let to = from + s[from..].find(close)?;
+        Some(&s[from..to])
+    }
+    let mut pairs = Vec::new();
+    for message in ts.split("<message").skip(1) {
+        let Some(source) = between(message, "<source>", "</source>") else { continue };
+        let Some(rest) = message.find("<translation").map(|at| &message[at..]) else {
+            continue;
+        };
+        let Some(translation) = between(rest, ">", "</translation>") else { continue };
+        if translation.is_empty() || translation.contains("<numerusform>") {
+            continue;
+        }
+        pairs.push((text(source), text(translation)));
+    }
+    pairs
+}
+
 const EN: &[(&str, &str)] = &[
+    // Texts of luna-rs that Luna 1.5.1 does not have.
+    ("Ajustes…", "Settings…"),
+    ("Tema:", "Theme:"),
+    ("Del sistema", "System"),
+    ("La de Omarchy, como Files", "Omarchy's, like Files"),
+    ("nuevo grupo", "new group"),
+    (
+        "De arriba abajo = de izquierda a derecha. Marca para mostrar y usa las separaciones para formar grupos (con el estilo «Iconos juntos» cada grupo va unido).",
+        "Top to bottom = left to right. Tick to show and use separators to form groups (with the “Grouped icons” style each group is joined).",
+    ),
+    (
+        "Acciones propias: los programas ejecutables de la carpeta de acciones salen en el menú contextual (Acciones) y reciben los archivos seleccionados. El ejemplo de esa carpeta explica cómo limitarlas a ciertos tipos.",
+        "Custom actions: the executable programs in the actions folder appear in the context menu (Actions) and receive the selected files. The example in that folder explains how to limit them to certain types.",
+    ),
+    (
+        "Las miniaturas se guardan en la caché de miniaturas del sistema (compartida con otros gestores de archivos) y se generan con pocos hilos para no cargar la CPU.",
+        "Thumbnails are kept in the system's thumbnail cache (shared with other file managers) and are made with few threads so as not to load the CPU.",
+    ),
+    ("Terminal aparte, en la carpeta actual (Mayús+F4).", "Separate terminal, in the current folder (Shift+F4)."),
+    ("Terminal aparte", "Separate terminal"),
+    ("Hace falta bsdtar (libarchive) para leer este formato.", "bsdtar (libarchive) is needed to read this format."),
+    ("\n\n… (solo los primeros 512 KB)", "\n\n… (only the first 512 KB)"),
+    ("automático", "automatic"),
+    ("desactivado", "off"),
+    ("forzado", "forced"),
+    ("manual", "manual"),
+    ("reducción de ojos rojos", "red-eye reduction"),
+    ("sin flash", "no flash"),
     ("Nombre", "Name"),
     ("Tamaño", "Size"),
     ("Modificado", "Modified"),
@@ -345,3 +425,21 @@ const EN: &[(&str, &str)] = &[
     ),
     ("no es un dispositivo.", "is not a device."),
 ];
+
+#[cfg(test)]
+mod ts_tests {
+    use super::{parse_ts, tr, Lang};
+
+    #[test]
+    fn the_translations_of_luna_are_read() {
+        let pairs = parse_ts(include_str!("../../../i18n/luna_en_US.ts"));
+        assert!(pairs.len() > 800, "{}", pairs.len());
+        assert_eq!(tr(Lang::En, "Mover a la papelera"), "Move to Trash");
+        // An entity of the file, written out; a message with nothing, left out.
+        let pairs = parse_ts(
+            "<message><source>a &amp; b &lt;c&gt;</source><translation>x &amp; y</translation></message>\
+             <message><source>sin</source><translation type=\"unfinished\"></translation></message>",
+        );
+        assert_eq!(pairs, vec![("a & b <c>", "x & y")]);
+    }
+}

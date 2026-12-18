@@ -478,7 +478,7 @@ mod tests {
             assert_eq!(GroupBy::from_setting(by.setting()), by);
         }
         assert_eq!(GroupBy::Date.name(Lang::Es), "Fecha de modificación");
-        assert_eq!(GroupBy::Nothing.name(Lang::En), "No grouping");
+        assert_eq!(GroupBy::Nothing.name(Lang::En), "Not grouped");
         // Without grouping: everything in one group with no title.
         let names = NameOrder::new(Lang::Es);
         let all = [entry("b.txt", false, 5), entry("a", true, 5)];
@@ -550,7 +550,7 @@ mod tests {
             ]
         );
         assert!(Class::ALL.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!((Class::Archives.title(Lang::En), Class::Other.title(Lang::En)), ("Archives", "Other"));
+        assert_eq!((Class::Archives.title(Lang::En), Class::Other.title(Lang::En)), ("Archives", "Others"));
         // Every name in the lists is spelt with one of the two families.
         assert!(BY_NAME
             .iter()

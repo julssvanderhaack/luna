@@ -82,3 +82,7 @@ looked over and corrected.
 - **Copies from «Comparar» behave like any copy** (they ask on conflicts and
   can be undone), though CMP-07 says replace without asking and no undo.
 - **Any change inside `.git` refreshes the git state** of the folder shown.
+- **English comes from Luna's own file** (`i18n/luna_en_US.ts`), read at
+  build time, and it wins over the tables written for luna-rs where both
+  have a text (so «New Folder», «Not grouped», as Luna says them).
+  flake.nix: that one file was added to the package's source.

@@ -94,7 +94,7 @@ mod tests {
         assert_eq!(Virtual::Starred.name(Lang::En), "Starred");
         assert_eq!(Virtual::Tag(Colour::Purple).name(Lang::Es), "Morado");
         assert_eq!(Virtual::Recent.empty_text(Lang::Es), "No has abierto archivos últimamente");
-        assert_eq!(Virtual::Starred.empty_text(Lang::En), "Nothing starred yet: right click → Star");
+        assert_eq!(Virtual::Starred.empty_text(Lang::En), "Nothing starred yet: right-click → Star");
         assert_eq!(
             Virtual::Tag(Colour::Red).empty_text(Lang::Es),
             "Nada lleva esta etiqueta: clic derecho → Etiqueta"

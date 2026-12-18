@@ -29,11 +29,11 @@
           version = "2.0.0-dev";
           src = pkgs.lib.cleanSourceWith {
             src = ./.;
-            # The Rust workspace and the icons; not the C++ sources.
+            # The Rust workspace, the icons and the translations; not the C++ sources.
             filter = path: type:
               let rel = pkgs.lib.removePrefix (toString ./. + "/") (toString path);
               in builtins.any (p: rel == p || pkgs.lib.hasPrefix (p + "/") rel || pkgs.lib.hasPrefix (rel + "/") (p + "/"))
-                [ "Cargo.toml" "Cargo.lock" "crates" "data/icons" "data/luna.svg" "data/luna.desktop" ];
+                [ "Cargo.toml" "Cargo.lock" "crates" "i18n/luna_en_US.ts" "data/icons" "data/luna.svg" "data/luna.desktop" ];
           };
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ pkgs.pkg-config ];

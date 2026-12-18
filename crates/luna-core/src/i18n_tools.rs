@@ -219,11 +219,10 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for (es, _) in EN {
             assert!(seen.insert(*es), "twice: {es}");
-            assert_eq!(
-                crate::i18n::tr(crate::i18n::Lang::En, es),
-                EN.iter().find(|(k, _)| k == es).unwrap().1,
-                "also in i18n.rs: {es}"
-            );
+            // Luna's own file may say it its way; otherwise it is this table's.
+            let said = crate::i18n::tr(crate::i18n::Lang::En, es);
+            let here = EN.iter().find(|(k, _)| k == es).unwrap().1;
+            assert!(said == here || crate::i18n::from_luna(es) == Some(said), "{es}");
         }
     }
 }

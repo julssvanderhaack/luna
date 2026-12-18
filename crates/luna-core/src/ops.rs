@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(new_folder(&d, Lang::Es).unwrap(), d.join("Nueva carpeta (copia 2)"));
         assert_eq!(new_file(&d, Lang::Es).unwrap(), d.join("Archivo nuevo.txt"));
         assert_eq!(new_file(&d, Lang::Es).unwrap(), d.join("Archivo nuevo (copia).txt"));
-        assert_eq!(new_folder(&d, Lang::En).unwrap(), d.join("New folder"));
+        assert_eq!(new_folder(&d, Lang::En).unwrap(), d.join("New Folder"));
         assert!(d.join("Nueva carpeta").is_dir() && d.join("Archivo nuevo.txt").is_file());
         assert!(new_folder(&d.join("no-existe"), Lang::Es).is_err());
         std::fs::remove_dir_all(&d).unwrap();
