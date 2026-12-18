@@ -510,7 +510,7 @@ impl App {
         for folder in folders.filter_map(|p| std::fs::canonicalize(p).ok()).filter(|p| p.is_dir()) {
             app.new_tab(ctx, folder, false);
         }
-        if restore {
+        if restore && luna_core::setkeys::flag(&app.settings, "behavior/restoreSession") {
             app.restore_session(ctx);
         }
         // Only the real window: the tests must not touch the user's clipboard.
@@ -3113,10 +3113,13 @@ impl App {
         let selected = self.selection.contains(&e.path);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, e.display_name()));
         let mods = resp.ctx.input(|i| i.modifiers);
-        if resp.middle_clicked() && e.is_dir {
+        let set = |key: &str| luna_core::setkeys::flag(&self.settings, key);
+        if resp.middle_clicked() && e.is_dir && set("behavior/middleClickNewTab") {
             self.acts.push(Act::NewTab(e.path.clone())); // KEY-61
         }
-        if resp.double_clicked() {
+        // KEY-60: a double click, or a plain one with `behavior/singleClick`.
+        let single = set("behavior/singleClick") && resp.clicked() && !mods.command && !mods.shift;
+        if resp.double_clicked() || single {
             self.acts.push(Act::Open(e.clone()));
         } else if resp.clicked() {
             if mods.command {
@@ -3326,6 +3329,7 @@ impl App {
     fn cell_text(&self, col: Col, e: &Entry) -> String {
         match col {
             Col::Name => e.display_name(),
+            Col::Size if e.is_dir && !luna_core::setkeys::flag(&self.settings, "view/showItemCounts") => String::new(),
             Col::Size if e.is_dir => format::item_count(e.items, self.lang),
             Col::Size => e.size.map(|s| format::size(s, self.size_iec, self.lang)).unwrap_or_default(),
             // PAN-70, VIRT-03: the place of a result or of an item of a virtual place.

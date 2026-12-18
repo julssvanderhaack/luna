@@ -71,6 +71,24 @@ fn set_15_the_editor_of_the_header() {
 }
 
 #[test]
+fn set_17_behaviour_that_is_obeyed() {
+    let mut w = window("ajustes-obedece", 3, &["sub/dentro.txt", "a.txt"]);
+    // `view/showItemCounts` off: a folder says nothing in the size column.
+    w.until("the count", |a| a.shown.iter().any(|e| e.is_dir && e.items.is_some()));
+    let sub = w.app().shown.iter().find(|e| e.is_dir).cloned().unwrap();
+    assert_eq!(w.app().cell_text(Col::Size, &sub), "1 elemento");
+    w.app_mut().settings.set("view/showItemCounts", false);
+    assert_eq!(w.app().cell_text(Col::Size, &sub), "");
+    // `behavior/singleClick`: one click on a folder goes in.
+    w.click("sub", NONE);
+    assert_eq!(w.app().path, w.dir, "a plain click only selects");
+    w.app_mut().settings.set("behavior/singleClick", true);
+    w.click("sub", NONE);
+    let sub = w.dir.join("sub");
+    w.until("the folder to open", move |a| a.path == sub);
+}
+
+#[test]
 fn win_95_the_shortcuts() {
     let mut w = window("atajos", 2, &["a.txt"]);
     w.app_mut().open_shortcuts();

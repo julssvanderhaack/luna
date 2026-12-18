@@ -145,6 +145,7 @@ impl App {
         self.sidebar_right = setkeys::flag(s, "sidebar/right");
         self.sidebar_visible = setkeys::flag(s, "sidebar/visible");
         self.pathbar_text = setkeys::flag(s, "view/pathbarText");
+        self.confirm_delete_setting = setkeys::flag(s, "behavior/confirmDelete");
         let lang = Lang::from_setting(&s.text("look/language"));
         let theme_name = s.text("look/theme");
         let accent = setkeys::accent(s);
