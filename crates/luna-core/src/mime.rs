@@ -1140,6 +1140,38 @@ mod tests {
         }
     }
 
+    /// MOD-08, MOD-17: the second step of a listing, as the window runs it.
+    #[test]
+    fn mod_08_the_second_step_types_the_files_with_no_extension() {
+        let (db, dir) = sample();
+        let db: &'static MimeDb = Box::leak(Box::new(db));
+        let files = dir.join("second");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join("guion"), b"#!/bin/sh\necho hola\n").unwrap();
+        std::fs::write(files.join("ruido"), [0u8, 1, 2, 3, 200, 201]).unwrap();
+        std::fs::write(files.join("guion.raro"), b"#!/bin/sh\n").unwrap();
+        let entries: Vec<Entry> = ["guion", "ruido", "guion.raro"].iter().map(|n| Entry::read(&files.join(n))).collect();
+        let long = std::time::Duration::from_secs(3);
+        assert!(crate::kind::look_inside_with(db, &entries, long));
+        assert_eq!(crate::kind::told_by_content(&files.join("guion")), Some("text/x-shellscript"));
+        // Nothing recognised, or a name with a dot: as the name left it.
+        assert_eq!(crate::kind::told_by_content(&files.join("ruido")), None);
+        assert_eq!(crate::kind::told_by_content(&files.join("guion.raro")), None);
+        // Again with nothing new: nothing changed.
+        assert!(!crate::kind::look_inside_with(db, &entries, long));
+        // The file is something else now.
+        std::fs::write(files.join("guion"), b"%PDF-1.7\n").unwrap();
+        assert!(crate::kind::look_inside_with(db, &entries, long));
+        assert_eq!(crate::kind::told_by_content(&files.join("guion")), Some("application/pdf"));
+        // MOD-09: with no time left, only the first is looked at.
+        std::fs::write(files.join("otro"), b"%PDF-1.7\n").unwrap();
+        std::fs::write(files.join("guion"), b"#!/bin/sh\n").unwrap();
+        let two: Vec<Entry> = ["guion", "otro"].iter().map(|n| Entry::read(&files.join(n))).collect();
+        assert!(crate::kind::look_inside_with(db, &two, std::time::Duration::ZERO));
+        assert_eq!(crate::kind::told_by_content(&files.join("otro")), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn mod_17_content_is_for_normal_files_and_unknown_is_not_an_answer() {
         let (db, dir) = sample();

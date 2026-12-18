@@ -7,7 +7,10 @@
 //! looks at the extension only.
 
 use std::cell::RefCell;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use crate::i18n::Lang;
 use crate::mime::{MimeDb, NameCache};
@@ -31,6 +34,56 @@ pub fn use_database(db: MimeDb) {
 /// The database in use, if the system has one.
 pub fn database() -> Option<&'static MimeDb> {
     SYSTEM.get()
+}
+
+/// MOD-17: what the content of files with no extension told, by path.
+/// [`look_inside`] fills it off the interface's thread; [`mime`] reads it.
+static INSIDE: RwLock<Option<HashMap<PathBuf, &'static str>>> = RwLock::new(None);
+
+/// What [`look_inside`] learnt of the file at `path`, if anything.
+pub(crate) fn told_by_content(path: &std::path::Path) -> Option<&'static str> {
+    let inside = INSIDE.read().unwrap_or_else(|e| e.into_inner());
+    inside.as_ref().and_then(|known| known.get(path)).copied()
+}
+
+/// Is this an item whose content is worth a look? A regular file (a link
+/// is typed by its own name) with no dot in its name that the names of the
+/// database do not know (MOD-16).
+fn unnamed(db: &MimeDb, e: &Entry) -> bool {
+    !e.is_dir && !e.is_link && !e.broken && NAMES.with(|names| db.listed(&mut names.borrow_mut(), e).look_inside)
+}
+
+/// MOD-08, the second step of a listing: looks at the content of the files
+/// of `entries` whose name tells nothing, for `budget` at most (MOD-09:
+/// checked after each one; what there is no time for stays as it was).
+/// Says whether any type was learnt or changed. **Not for the interface's
+/// thread**: it reads the disk.
+pub fn look_inside(entries: &[Entry], budget: Duration) -> bool {
+    database().is_some_and(|db| look_inside_with(db, entries, budget))
+}
+
+/// [`look_inside`] with a database given (the tests have their own).
+pub(crate) fn look_inside_with(db: &'static MimeDb, entries: &[Entry], budget: Duration) -> bool {
+    let started = Instant::now();
+    let mut changed = false;
+    for e in entries.iter().filter(|e| unnamed(db, e)) {
+        let found = db.by_content(&e.path);
+        let mut inside = INSIDE.write().unwrap_or_else(|e| e.into_inner());
+        let known = inside.get_or_insert_with(HashMap::new);
+        if known.len() > 50_000 {
+            known.clear(); // a long session: start again rather than grow for ever
+        }
+        let before = match found {
+            Some(mime) => known.insert(e.path.clone(), mime),
+            None => known.remove(&e.path),
+        };
+        changed |= before != found;
+        drop(inside);
+        if started.elapsed() >= budget {
+            break;
+        }
+    }
+    changed
 }
 
 /// (extensions, MIME type, description in Spanish, in English)
@@ -133,7 +186,14 @@ pub fn mime(e: &Entry) -> &'static str {
     }
     if let Some(db) = database() {
         let name = e.name.to_string_lossy();
-        return NAMES.with(|names| db.for_name_cached(&mut names.borrow_mut(), &name));
+        let by_name = NAMES.with(|names| db.for_name_cached(&mut names.borrow_mut(), &name));
+        if by_name == crate::mime::UNKNOWN && !name.contains('.') && !e.is_link {
+            // MOD-17: what its content told, once that is known.
+            if let Some(mime) = told_by_content(&e.path) {
+                return mime;
+            }
+        }
+        return by_name;
     }
     let ext = e.extension();
     KINDS

@@ -203,6 +203,8 @@ enum Msg {
     },
     /// How many items each folder of the listing has (MOD-30); they come later.
     Counted { generation: u64, counts: Vec<(PathBuf, u64)> },
+    /// MOD-08, step 2: the content of the files with no extension told their type.
+    Typed { generation: u64 },
     /// The watcher saw something change in the folder (MOD-22).
     Changed,
     /// MOD-21: what a folder under the panel's holds, for the tree and the
@@ -824,6 +826,12 @@ impl App {
             let result = luna_core::list_dir(&path).map_err(|e| e.to_string());
             let took = started.elapsed();
             let folders: Vec<PathBuf> = result.iter().flatten().filter(|e| e.is_dir).map(|e| e.path.clone()).collect();
+            let files: Vec<Entry> = result
+                .iter()
+                .flatten()
+                .filter(|e| !e.is_dir && !e.name.to_string_lossy().contains('.'))
+                .cloned()
+                .collect();
             if tx
                 .send(Msg::Listed {
                     generation,
@@ -836,6 +844,11 @@ impl App {
                 return;
             }
             ctx.request_repaint();
+            // MOD-08, MOD-09: the types by content, then the counts, with
+            // the folder already on screen and 3 s for each at most.
+            if kind::look_inside(&files, Duration::from_millis(3000)) && tx.send(Msg::Typed { generation }).is_ok() {
+                ctx.request_repaint();
+            }
             let counts = folders.into_iter().filter_map(|f| luna_core::count_items(&f).map(|n| (f, n))).collect();
             if tx.send(Msg::Counted { generation, counts }).is_ok() {
                 ctx.request_repaint();
@@ -911,6 +924,11 @@ impl App {
                     }
                     self.subs.insert(path, result.unwrap_or_default());
                     self.arrange();
+                }
+                Msg::Typed { generation } => {
+                    if generation == self.generation {
+                        self.arrange(); // the order and the groups may depend on the type
+                    }
                 }
                 Msg::Counted { generation, counts } => {
                     if generation != self.generation {
