@@ -11,16 +11,22 @@ use std::cmp::Ordering;
 pub enum Column {
     Name,
     Size,
+    Type,
     Modified,
+    Permissions,
+    Owner,
 }
 
 impl Column {
-    /// `view/sortColumn`. Type (2), permissions (4) and owner (5) are not
-    /// ported yet and sort by name.
+    /// `view/sortColumn`: the columns in the order of the detailed list
+    /// (PAN-41).
     pub fn from_setting(v: i64) -> Column {
         match v {
             1 => Column::Size,
+            2 => Column::Type,
             3 => Column::Modified,
+            4 => Column::Permissions,
+            5 => Column::Owner,
             _ => Column::Name,
         }
     }
@@ -29,7 +35,10 @@ impl Column {
         match self {
             Column::Name => 0,
             Column::Size => 1,
+            Column::Type => 2,
             Column::Modified => 3,
+            Column::Permissions => 4,
+            Column::Owner => 5,
         }
     }
 }
@@ -54,7 +63,7 @@ impl Default for Order {
 /// Compares names as people read them (MOD-40): Unicode collation of the
 /// application's language, numbers by value, capitals ignored, accents told
 /// apart, punctuation not ignored.
-pub struct NameOrder(CollatorBorrowed<'static>);
+pub struct NameOrder(CollatorBorrowed<'static>, Lang);
 
 impl NameOrder {
     pub fn new(lang: Lang) -> NameOrder {
@@ -66,7 +75,7 @@ impl NameOrder {
         let mut options = CollatorOptions::default();
         options.strength = Some(Strength::Secondary);
         let collator = Collator::try_new(prefs, options).expect("the collation data is compiled in");
-        NameOrder(collator)
+        NameOrder(collator, lang)
     }
 
     pub fn compare(&self, a: &str, b: &str) -> Ordering {
@@ -88,6 +97,10 @@ pub fn sort(entries: &mut [Entry], order: Order, names: &NameOrder) {
             Column::Name => Ordering::Equal,
             Column::Size => a.sort_size().cmp(&b.sort_size()),
             Column::Modified => a.mtime.cmp(&b.mtime),
+            // By what the column says, in the language it says it.
+            Column::Type => names.compare(crate::kind::description(a, names.1), crate::kind::description(b, names.1)),
+            Column::Permissions => crate::format::permissions(a.mode, a.is_link, a.is_dir).cmp(&crate::format::permissions(b.mode, b.is_link, b.is_dir)),
+            Column::Owner => a.uid.cmp(&b.uid),
         };
         let o = by_column.then_with(|| names.compare(an, bn));
         if order.descending {
@@ -161,6 +174,33 @@ mod tests {
         let mut shuffled: Vec<&str> = expected.iter().rev().copied().collect();
         shuffled.sort_by(|a, b| order.compare(a, b));
         assert_eq!(shuffled, expected);
+    }
+
+    #[test]
+    fn pan_41_by_type_permissions_and_owner() {
+        let order = NameOrder::new(Lang::Es);
+        let by = |column| Order {
+            column,
+            descending: false,
+            folders_first: true,
+        };
+        let mut v = vec![file("b.txt", 1, 0), file("a.png", 1, 0), file("a.txt", 1, 0), dir("z")];
+        v[0].mode = 0o600;
+        v[1].mode = 0o644;
+        v[2].mode = 0o644;
+        v[0].uid = Some(1000);
+        v[1].uid = Some(0);
+        v[2].uid = Some(1000);
+        // Ties go by name (PAN-41); folders first all the same.
+        sort(&mut v, by(Column::Type), &order);
+        assert_eq!(names(&v)[0], "z");
+        let kinds: Vec<&str> = v.iter().map(|e| crate::kind::description(e, Lang::Es)).collect();
+        assert!(kinds[1..].windows(2).all(|w| order.compare(w[0], w[1]) != Ordering::Greater), "{kinds:?}");
+        sort(&mut v, by(Column::Permissions), &order);
+        assert_eq!(names(&v), ["z", "b.txt", "a.png", "a.txt"]);
+        sort(&mut v, by(Column::Owner), &order);
+        assert_eq!(names(&v), ["z", "a.png", "a.txt", "b.txt"]);
+        assert!((0..6).all(|k| Column::from_setting(k).setting() == k));
     }
 
     #[test]

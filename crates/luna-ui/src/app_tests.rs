@@ -684,6 +684,99 @@ fn pan_15_the_rubber_band_and_ctrl_arrows() {
 }
 
 #[test]
+fn pan_42_the_tree() {
+    let mut w = window("tree", 4, &["a.txt", "sub/dentro.txt", "sub/mas/hondo.txt", "otra/"]);
+    assert_eq!(w.shown(), "otra sub a.txt");
+    // KEY-47: → opens the folder where it is, and again goes in.
+    w.click("sub", NONE);
+    w.key(NONE, Key::ArrowRight);
+    w.until("the folder to open", |a| a.shown.len() == 5);
+    assert_eq!(w.shown(), "otra sub mas dentro.txt a.txt");
+    assert_eq!(w.app().levels, [0, 0, 1, 1, 0]);
+    w.key(NONE, Key::ArrowRight);
+    assert_eq!(w.selected(), "mas");
+    w.key(NONE, Key::ArrowRight);
+    w.until("the folder to open", |a| a.shown.len() == 6);
+    assert_eq!(w.shown(), "otra sub mas hondo.txt dentro.txt a.txt");
+    // What is inside can be worked with like anything else: it is deleted.
+    w.click("hondo.txt", NONE);
+    w.key(NONE, Key::Delete);
+    w.until("the trash", |a| a.shown.len() == 5);
+    assert!(!w.dir.join("sub/mas/hondo.txt").exists());
+    // ← goes to the folder it is in, and again closes it.
+    w.click("dentro.txt", NONE);
+    w.key(NONE, Key::ArrowLeft);
+    assert_eq!(w.selected(), "sub");
+    w.key(NONE, Key::ArrowLeft);
+    assert_eq!(w.shown(), "otra sub a.txt");
+    // PAN-18: a double click opens it in its place too; Intro goes in.
+    // (What a double click asks for; the harness has no double click.)
+    let sub = w.app().shown.iter().find(|e| e.display_name() == "sub").cloned().unwrap();
+    w.app_mut().acts.push(Act::Open(sub));
+    w.h.step();
+    w.until("the folder to open", |a| a.shown.len() == 5);
+    assert_eq!(w.app().path, w.dir);
+    w.click("sub", NONE);
+    w.key(NONE, Key::Enter);
+    w.settle();
+    assert_eq!(w.app().path, w.dir.join("sub"));
+}
+
+#[test]
+fn pan_43_the_columns() {
+    let mut w = window("columns", 5, &["a.txt", "sub/dentro.txt", "sub/mas/hondo.txt", "otra/z.txt"]);
+    // A click on a folder shows what it holds in the next column.
+    w.click("sub", NONE);
+    w.until("the column", |a| a.shown.len() == 5);
+    assert_eq!(w.shown(), "otra sub a.txt mas dentro.txt");
+    assert_eq!(w.app().levels, [0, 0, 0, 1, 1]);
+    // → goes into it; ↓ stays in its column; ← comes back.
+    w.key(NONE, Key::ArrowRight);
+    w.until("the column", |a| a.shown.len() == 6);
+    assert_eq!((w.selected().as_str(), w.shown().as_str()), ("mas", "otra sub a.txt mas dentro.txt hondo.txt"));
+    w.key(NONE, Key::ArrowDown);
+    assert_eq!((w.selected().as_str(), w.shown().as_str()), ("dentro.txt", "otra sub a.txt mas dentro.txt"));
+    w.key(NONE, Key::ArrowDown);
+    assert_eq!(w.selected(), "dentro.txt");
+    w.key(NONE, Key::ArrowLeft);
+    assert_eq!(w.selected(), "sub");
+    // Another folder of the first column takes the place of that one.
+    w.key(NONE, Key::ArrowUp);
+    w.until("the column", |a| a.shown.len() == 4);
+    assert_eq!((w.selected().as_str(), w.shown().as_str()), ("otra", "otra sub a.txt z.txt"));
+    // PAN-43: the folder of the panel is still the first column's.
+    assert_eq!(w.app().path, w.dir);
+}
+
+#[test]
+fn pan_38_the_compact_view_and_pan_41_sorting() {
+    let names: Vec<String> = (0..60).map(|i| format!("f{i:02}.txt")).collect();
+    let items: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut w = window("compact", 1, &items);
+    w.click("f00.txt", NONE);
+    // Columns from top to bottom: ↓ is the next one, → the one beside.
+    w.key(NONE, Key::ArrowDown);
+    assert_eq!(w.selected(), "f01.txt");
+    let rows = w.app().across;
+    assert!(rows > 3, "{rows}");
+    w.key(NONE, Key::ArrowRight);
+    assert_eq!(w.selected(), format!("f{:02}.txt", rows + 1));
+    // The view scrolls sideways to the last one.
+    w.key(NONE, Key::End);
+    w.h.step();
+    w.h.step();
+    assert!(w.h.query_by_label("f59.txt").is_some() && w.h.query_by_label("f00.txt").is_none());
+    // PAN-41: the titles of the detailed list sort by type too.
+    let mut w = window("bytype", 3, &["b.txt", "a.png", "c.txt", "z/"]);
+    w.button("Tipo");
+    assert_eq!(w.app().order.column, Column::Type);
+    // («Archivo de texto» comes before «Imagen PNG».)
+    assert_eq!(w.shown(), "z b.txt c.txt a.png");
+    w.button("Tipo");
+    assert_eq!(w.shown(), "z a.png c.txt b.txt");
+}
+
+#[test]
 fn win_40_tabs() {
     let mut w = window("tabs", 2, &["a.txt", "sub/dentro.txt", "otra/"]);
     assert_eq!(w.app().tab_count(), 1);

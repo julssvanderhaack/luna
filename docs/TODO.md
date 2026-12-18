@@ -51,10 +51,10 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 
 - [x] Tabs: Ctrl+T, Ctrl+W, Ctrl+Tab and Ctrl+PageUp/Down, the row with two or more, the cross on the current one, the middle button on a tab or on a folder, «Abrir en pestaña nueva», Ctrl+Enter, several folders opened at once; tabs that are not showing keep following their folders (WIN-40 to 44, KEY-04 to 07, 41, 61)
 - [x] Split view: F3 and its button, F6, a click makes a panel the active one, cards with a title, «Abrir en el otro panel», dragging from one panel to the other (WIN-50 to 56, KEY-28, 29). Missing: right click on a panel's title
-- [ ] Compact view (PAN-38)
-- [ ] Tree view (PAN-42, MOD-21)
-- [ ] Columns view (PAN-43)
-- [ ] Sorting by type, permissions and owner; columns that move and resize (PAN-39, 41)
+- [x] Compact view (PAN-38)
+- [~] Tree view: folders open in their place with the arrow, a double click or →, and close with ←; what is inside can be selected and worked with (PAN-18, 42, MOD-21, KEY-47). Missing: the folders that are open are not watched, they are listed again when the panel's own folder changes or with F5
+- [~] Columns view: a column for each folder chosen, with the arrows going through them (PAN-18, 43). Missing: columns that resize; the rubber band
+- [~] Sorting by type, permissions and owner (PAN-41). Missing: columns that move and resize (PAN-39)
 - [ ] Typing to jump to a name; scroll kept per folder (PAN «Navegación», «Desplazamiento»)
 - [ ] MIME type from the system's database, not the extension (MOD-17 to 20)
 - [ ] Open with…, and making an application the default (APP)

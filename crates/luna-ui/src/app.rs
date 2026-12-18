@@ -35,20 +35,25 @@ const SIDE_TEXT: f32 = 10.67;
 const ICON_SIZES: [f32; 6] = [32.0, 48.0, 64.0, 96.0, 128.0, 192.0];
 const LIST_ICON_SIZES: [f32; 4] = [16.0, 22.0, 32.0, 48.0];
 
-/// `view/mode` (PAN-30). Compact (1), tree (4) and columns (5) are not ported
-/// yet and open as the plain list.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// `view/mode` (PAN-30).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum View {
     Icons,
+    Compact,
     List,
     Detailed,
+    Tree,
+    Columns,
 }
 
 impl View {
     fn from_setting(v: i64) -> View {
         match v {
             0 => View::Icons,
+            1 => View::Compact,
             3 => View::Detailed,
+            4 => View::Tree,
+            5 => View::Columns,
             _ => View::List,
         }
     }
@@ -56,8 +61,11 @@ impl View {
     fn setting(self) -> i64 {
         match self {
             View::Icons => 0,
+            View::Compact => 1,
             View::List => 2,
             View::Detailed => 3,
+            View::Tree => 4,
+            View::Columns => 5,
         }
     }
 
@@ -65,8 +73,11 @@ impl View {
     fn icon(self) -> &'static str {
         match self {
             View::Icons => "icons",
+            View::Compact => "compact",
             View::List => "list",
             View::Detailed => "details",
+            View::Tree => "tree",
+            View::Columns => "columns",
         }
     }
 }
@@ -75,11 +86,11 @@ impl View {
 /// of them exists here.
 const VIEWS: [(&str, &str, Option<View>); 6] = [
     ("icons", "Iconos", Some(View::Icons)),
-    ("compact", "Compacta", None),
+    ("compact", "Compacta", Some(View::Compact)),
     ("list", "Lista", Some(View::List)),
     ("details", "Lista detallada", Some(View::Detailed)),
-    ("tree", "Árbol", None),
-    ("columns", "Columnas", None),
+    ("tree", "Árbol", Some(View::Tree)),
+    ("columns", "Columnas", Some(View::Columns)),
 ];
 
 /// The columns of the list views (PAN-39).
@@ -116,14 +127,16 @@ impl Col {
         }
     }
 
-    /// What a click on its title sorts by; the others are not ported yet.
+    /// What a click on its title sorts by (PAN-41).
     fn sorts(self) -> Option<Column> {
-        match self {
-            Col::Name => Some(Column::Name),
-            Col::Size => Some(Column::Size),
-            Col::Modified => Some(Column::Modified),
-            _ => None,
-        }
+        Some(match self {
+            Col::Name => Column::Name,
+            Col::Size => Column::Size,
+            Col::Type => Column::Type,
+            Col::Modified => Column::Modified,
+            Col::Perms => Column::Permissions,
+            Col::Owner => Column::Owner,
+        })
     }
 }
 
@@ -191,6 +204,13 @@ enum Msg {
     Counted { generation: u64, counts: Vec<(PathBuf, u64)> },
     /// The watcher saw something change in the folder (MOD-22).
     Changed,
+    /// MOD-21: what a folder under the panel's holds, for the tree and the
+    /// columns.
+    Sub {
+        generation: u64,
+        path: PathBuf,
+        result: Result<Vec<Entry>, String>,
+    },
 }
 
 /// What a click, a menu or a key asks for. They are done together once the
@@ -226,6 +246,10 @@ enum Act {
     NewTab(PathBuf),
     /// WIN-56.
     OpenInOther(PathBuf),
+    /// PAN-43: the item of a column that was clicked.
+    Choose(PathBuf),
+    /// PAN-18, PAN-42: a folder of the tree opens or closes in its place.
+    Unfold(PathBuf),
 }
 
 /// What a job is for, which decides where its result is recorded.
@@ -360,6 +384,13 @@ pub struct App {
     /// The folder as listed, and what is shown of it, in order.
     listed: Vec<Entry>,
     shown: Vec<Entry>,
+    /// Of each item shown, its depth in the tree or its column (views.rs).
+    levels: Vec<u16>,
+    /// MOD-21: the folders under this one that were listed, the ones the
+    /// tree has open, and the ones the columns go through.
+    subs: HashMap<PathBuf, Vec<Entry>>,
+    expanded: std::collections::HashSet<PathBuf>,
+    chain: Vec<PathBuf>,
     selection: Selection,
     renaming: Option<Renaming>,
     /// The field of `renaming` was drawn in this frame; if its row scrolls
@@ -393,6 +424,8 @@ pub struct App {
     /// UND-07: a step is being undone or redone; no other until it ends.
     undo_busy: bool,
     fake_bin: Option<FakeBin>,
+    /// What the tests «opened», instead of starting a program for each.
+    opened: Vec<PathBuf>,
     jobs: Vec<Running>,
     asking: Option<Asking>,
     /// OPS-31: what is waiting for «Sí» to be deleted for good.
@@ -406,6 +439,8 @@ pub struct App {
     /// How many items a row of the view holds and how many rows fit, for
     /// the arrows and the page keys.
     per_row: usize,
+    /// How many places ← and → move: one, or a column of the compact view.
+    across: usize,
     page_rows: usize,
     /// The keyboard moved the current item: the view scrolls to it.
     scroll_to_current: bool,
@@ -504,6 +539,10 @@ impl App {
             tab: 0,
             listed: Vec::new(),
             shown: Vec::new(),
+            levels: Vec::new(),
+            subs: HashMap::new(),
+            expanded: Default::default(),
+            chain: Vec::new(),
             selection: Selection::default(),
             renaming: None,
             renaming_drawn: false,
@@ -523,6 +562,7 @@ impl App {
             history: History::default(),
             undo_busy: false,
             fake_bin: None,
+            opened: Vec::new(),
             jobs: Vec::new(),
             asking: None,
             confirm_delete: None,
@@ -531,6 +571,7 @@ impl App {
             select_after: Vec::new(),
             acts: Vec::new(),
             per_row: 1,
+            across: 1,
             page_rows: 10,
             scroll_to_current: false,
             watcher: {
@@ -689,6 +730,8 @@ impl App {
 
     fn set_view(&mut self, view: View) {
         self.view = view;
+        self.across = 1;
+        self.arrange(); // the tree and the columns show more than the list
         self.save_settings();
     }
 
@@ -805,6 +848,7 @@ impl App {
                                 e.items = known.get(e.path.as_path()).copied();
                             }
                             self.listed = v;
+                            self.refresh_subs(ctx);
                             self.shot_hook = cfg!(debug_assertions) && !self.shot_hook_done;
                         }
                         Err(e) => {
@@ -823,6 +867,13 @@ impl App {
                         self.shot_hook_done = true;
                         self.for_the_picture();
                     }
+                }
+                Msg::Sub { generation, path, result } => {
+                    if generation != self.generation {
+                        continue;
+                    }
+                    self.subs.insert(path, result.unwrap_or_default());
+                    self.arrange();
                 }
                 Msg::Counted { generation, counts } => {
                     if generation != self.generation {
@@ -868,8 +919,9 @@ impl App {
 
     /// Filters and sorts what was listed.
     fn arrange(&mut self) {
-        self.shown = self.listed.iter().filter(|e| self.filter.accepts(e)).cloned().collect();
-        sort::sort(&mut self.shown, self.order, &self.names);
+        let mut top: Vec<Entry> = self.listed.iter().filter(|e| self.filter.accepts(e)).cloned().collect();
+        sort::sort(&mut top, self.order, &self.names);
+        self.lay_out(top);
         self.selection.retain_shown(&self.shown);
     }
 
@@ -906,6 +958,10 @@ impl App {
         self.filter.set_text("");
         self.listed.clear();
         self.shown.clear();
+        self.levels.clear();
+        self.subs.clear();
+        self.expanded.clear();
+        self.chain.clear();
         self.note = None;
         self.load(ctx, path);
     }
@@ -936,6 +992,8 @@ impl App {
     fn activate(&mut self, ctx: &egui::Context, e: &Entry) {
         if e.is_dir {
             self.go(ctx, e.path.clone());
+        } else if self.fake_bin.is_some() {
+            self.opened.push(e.path.clone()); // a test: no program is started
         } else if let Err(err) = luna_platform::open(&e.path) {
             self.note = Some(format!("{} «{}»: {err}", self.t("No se pudo abrir"), e.display_name()));
         }
@@ -1176,7 +1234,11 @@ impl App {
                 Act::Open(e) => {
                     // PAN-19: opening a file of the selection opens every
                     // selected file; a folder is entered.
-                    if e.is_dir || !self.selection.contains(&e.path) {
+                    if e.is_dir && self.view == View::Tree {
+                        self.toggle_expanded(ctx, &e.path); // PAN-18
+                    } else if e.is_dir && self.view == View::Columns {
+                        // PAN-18: the columns already show it.
+                    } else if e.is_dir || !self.selection.contains(&e.path) {
                         self.activate(ctx, &e);
                     } else {
                         let files = self.selected().into_iter().filter(|e| !e.is_dir).collect();
@@ -1216,6 +1278,8 @@ impl App {
                         }
                     }
                 }
+                Act::Choose(path) => self.choose(ctx, &path),
+                Act::Unfold(path) => self.toggle_expanded(ctx, &path),
                 Act::NewTab(path) => self.new_tab(ctx, path, false),
                 Act::OpenInOther(path) => self.open_in_other(ctx, path),
                 Act::Link => {
@@ -2049,18 +2113,26 @@ impl App {
         }
         for (k, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6].into_iter().enumerate() {
             if pressed(ctrl, key) {
-                match VIEWS[k].2 {
-                    Some(v) => self.set_view(v),
-                    None => self.not_yet(),
+                if let Some(v) = VIEWS[k].2 {
+                    self.set_view(v);
                 }
             }
         }
         // KEY-46: the arrows move the current item, a row at a time up and
         // down; with Shift they stretch the selection.
-        let (row, page) = (self.per_row as i64, (self.per_row * self.page_rows.max(1)) as i64);
+        // The tree and the columns have keys of their own (KEY-47).
+        for key in [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown, Key::Home, Key::End] {
+            let theirs = matches!((self.view, key), (View::Tree, Key::ArrowLeft | Key::ArrowRight) | (View::Columns, _));
+            if theirs && pressed(none, key) {
+                self.step_in_levels(ctx, key);
+                self.scroll_to_current = true;
+                return;
+            }
+        }
+        let (row, page, across) = (self.per_row as i64, (self.per_row * self.page_rows.max(1)) as i64, self.across.max(1) as i64);
         let moves = [
-            (Key::ArrowRight, 1),
-            (Key::ArrowLeft, -1),
+            (Key::ArrowRight, across),
+            (Key::ArrowLeft, -across),
             (Key::ArrowDown, row),
             (Key::ArrowUp, -row),
             (Key::PageDown, page),
@@ -3003,7 +3075,9 @@ impl App {
         });
         match self.view {
             View::Icons => self.icon_view(ui),
-            View::List | View::Detailed => self.list_view(ui),
+            View::Compact => self.compact_view(ui),
+            View::List | View::Detailed | View::Tree => self.list_view(ui),
+            View::Columns => self.columns_view(ui),
         }
     }
 
@@ -3253,6 +3327,7 @@ impl App {
         for &(col, x, w) in &cols {
             let cell = Rect::from_min_size(pos2(head.left() + x, head.top()), vec2(w, head.height()));
             let resp = ui.interact(cell, ui.scope_id().with(("columna", col.title())), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColumnHeader, true, self.t(col.title())));
             let p = ui.painter();
             let color = c(if resp.hovered() { t.fg } else { t.fg_dim });
             self.text_in(p, cell.shrink2(vec2(6.0, 0.0)), false, self.t(col.title()), TEXT, color, PLAIN);
@@ -3283,7 +3358,10 @@ impl App {
         }
 
         let shown = std::mem::take(&mut self.shown);
+        let levels = std::mem::take(&mut self.levels);
+        let tree = self.view == View::Tree;
         self.per_row = 1;
+        self.across = 1;
         self.page_rows = ((ui.available_height() / row_h) as usize).max(1);
         let current = self.selection.current().and_then(|c| shown.iter().position(|e| e.path == c));
         // Only the rows in sight are built (UI-02).
@@ -3319,9 +3397,24 @@ impl App {
                         p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.fg, 18));
                     }
                     self.current_mark(p, mark, e);
+                    // PAN-42: each level of the tree 16 px further in, after
+                    // the arrow of a folder.
+                    let indent = if tree {
+                        16.0 * (levels.get(i).copied().unwrap_or(0) as f32 + 1.0)
+                    } else {
+                        0.0
+                    };
+                    if tree && e.is_dir {
+                        let arrow = Rect::from_center_size(pos2(rect.left() + indent - 6.0, rect.center().y), vec2(16.0, row_h.min(20.0)));
+                        let hit = ui.interact(arrow, ui.scope_id().with(("flecha", i)), Sense::click());
+                        self.tree_arrow(ui, arrow, self.expanded.contains(&e.path), hit.hovered());
+                        if hit.clicked() {
+                            self.acts.push(Act::Unfold(e.path.clone()));
+                        }
+                    }
                     self.file_icon(
                         p,
-                        Rect::from_center_size(pos2(rect.left() + 4.0 + icon / 2.0, rect.center().y), vec2(icon, icon)),
+                        Rect::from_center_size(pos2(rect.left() + indent + 4.0 + icon / 2.0, rect.center().y), vec2(icon, icon)),
                         e,
                     );
                     for &(col, x, w) in &cols {
@@ -3332,13 +3425,13 @@ impl App {
                             mono: col == Col::Perms,
                             ..PLAIN
                         };
-                        let room = if col == Col::Name { w - icon - 16.0 } else { w - 8.0 };
+                        let room = if col == Col::Name { w - icon - 16.0 - indent } else { w - 8.0 };
                         let text = self.elide_middle(p, &self.cell_text(col, e), room, size, face);
                         // PAN-45: the name in its colour, the rest dimmed; a broken link, all red.
                         let color = if col == Col::Name || e.broken { self.name_color(e) } else { c(t.fg_dim) };
                         match col {
                             Col::Name => {
-                                let r = Rect::from_min_max(pos2(cell.left() + icon + 10.0, cell.top()), pos2(cell.right() - 6.0, cell.bottom()));
+                                let r = Rect::from_min_max(pos2(cell.left() + indent + icon + 10.0, cell.top()), pos2(cell.right() - 6.0, cell.bottom()));
                                 if editing {
                                     field = Some(r.expand2(vec2(4.0, -2.0)));
                                 } else {
@@ -3359,6 +3452,7 @@ impl App {
                 }
             });
         self.shown = shown;
+        self.levels = levels;
     }
 
     /// PAN-45: the whole path, and where a link leads.
@@ -3384,6 +3478,7 @@ impl App {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         ui.add_space(2.0);
         self.per_row = per_row;
+        self.across = 1;
         self.page_rows = ((ui.available_height() / cell.y) as usize).max(1);
         let current = self.selection.current().and_then(|c| shown.iter().position(|e| e.path == c));
         egui::ScrollArea::vertical()
@@ -3596,6 +3691,8 @@ impl App {
 
 #[path = "panes.rs"]
 mod panes;
+#[path = "views.rs"]
+mod views;
 
 #[cfg(test)]
 #[path = "app_tests.rs"]
@@ -3628,7 +3725,8 @@ mod tests {
     fn view_mode_setting() {
         assert!(View::from_setting(0) == View::Icons && View::from_setting(3) == View::Detailed);
         // Views that are not ported yet open as the list.
-        assert!([1, 2, 4, 5, 9].into_iter().all(|v| View::from_setting(v) == View::List));
+        assert!([2, 9, -1].into_iter().all(|v| View::from_setting(v) == View::List));
+        assert!((0..6).all(|v| View::from_setting(v).setting() == v));
         assert_eq!(View::Detailed.setting(), 3);
     }
 }
