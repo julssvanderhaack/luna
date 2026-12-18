@@ -1,0 +1,118 @@
+# luna-rs: the road to Luna 1.5.1
+
+Everything Luna 1.5.1 does (README, «Qué hace») against what the Rust version
+does, in the order it will be built. Each line names the part of
+[REQUISITOS-RUST.md](REQUISITOS-RUST.md) it comes from. One item at a time:
+it is ticked only when it works, has its tests where logic is involved, and
+was tried in the window.
+
+`[x]` done · `[~]` partly, what is missing is said · `[ ]` not started
+
+**Rule for every item:** nothing that needs Linux only goes into `luna-core`
+or `luna-ui`; what the system does differently goes behind `luna-platform`,
+and where Windows or macOS cannot do it the entry is hidden there, not broken.
+
+## 0. Already there
+
+- [x] Listing in another thread, stale answers dropped (MOD-01 to 04, GEN-02, GEN-03)
+- [x] Order with ICU collation, folders first (MOD-40 to 43)
+- [x] Sizes, dates, permissions and owner as text (MOD-30 to 34)
+- [x] Settings file compatible with Qt's (SET-01, SET-03)
+- [x] 56 themes and the system's (THM-01 to 16 in part: read at start only)
+- [x] Window: header, path bar, sidebar, status bar (WIN-20 to 28, PATH-01 to 10, SID-01 to 20, STA-01 to 03)
+- [x] Icons, list and detailed list views (PAN-33, 34, 39 to 41, 45)
+- [x] Icons from the desktop's theme, Yaru as fallback (ICO-02 to 07)
+- [x] Open with the default application, move to trash, copy the path
+
+## 1. What a file manager cannot be without
+
+- [x] Extended selection: click, Ctrl+click, Shift+click, Ctrl+A, Ctrl+Shift+I, arrows, Home, End and page keys, with Shift to stretch; the same in every view; the status bar counts it (PAN-15, 16, 95, KEY-46, STA-03)
+- [ ] Rubber band on the empty part of a view (PAN-15)
+- [x] Watching the folder: changes show by themselves 180 ms later, keeping selection and scroll (MOD-22 to 27)
+- [ ] Ctrl+arrows move the current item without selecting (KEY-46)
+- [x] New folder (Ctrl+Shift+N) and new empty file, selected and with the name being edited (OPS-33, PAN-81)
+- [~] Rename in place with F2 or the menu (MOD-51, 52). Missing: it is not undone yet, and Windows only allows a change of case on paper (not tried there)
+- [x] Copy, cut and paste inside Luna, from the keyboard and the menus; what was pasted ends up selected; a cut is forgotten only for what did move (OPS-10, OPS-84)
+- [~] Copying and moving in another thread with progress, cancel, the list of jobs and the «Hubo problemas» notice (OPS-01 to 18). Missing: the other kinds of job (link, exact path, restore, empty the trash); renaming without replacing is one step only on Linux (elsewhere it looks first, then renames); deleting walks the tree by path, so a folder swapped for a link by another program while it is being deleted would be followed
+- [ ] Paste into a folder («Pegar dentro»), «Mover a…» and «Copiar a…» (MNU, OPS-83)
+- [x] Conflicts: replace, skip, keep both, cancel, «the same for the rest»; folders merge without asking (OPS-20 to 25). Replace builds the new one under a temporary name first, so a failed copy leaves the old one (flaws 1 to 3 of part D are tests)
+- [x] Delete for good (Shift+Supr) with confirmation, «No» by default (OPS-30, 31)
+- [ ] Undo and redo of rename, move, copy, trash, new (UND)
+- [ ] Clipboard shared with other programs (`text/uri-list`, `x-special/gnome-copied-files`; `CF_HDROP` on Windows)
+- [ ] Drag and drop inside the window, to the sidebar and the path bar (DND)
+- [ ] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**
+- [ ] Menu of an item and menu of the folder, complete (MNU-01 to 41)
+- [ ] All the shortcuts of the table (KEY-01 to 60)
+- [ ] Links: create, and «Abrir la carpeta del destino»
+
+## 2. The rest of the window
+
+- [ ] Tabs (WIN «Pestañas»)
+- [ ] Split view, F3 (WIN «Vista dividida»)
+- [ ] Compact view (PAN-38)
+- [ ] Tree view (PAN-42, MOD-21)
+- [ ] Columns view (PAN-43)
+- [ ] Sorting by type, permissions and owner; columns that move and resize (PAN-39, 41)
+- [ ] Typing to jump to a name; scroll kept per folder (PAN «Navegación», «Desplazamiento»)
+- [ ] MIME type from the system's database, not the extension (MOD-17 to 20)
+- [ ] Open with…, and making an application the default (APP)
+- [ ] Programs and scripts: run, run in a terminal, open (PAN-23)
+- [ ] Properties: general, permissions (PRO)
+- [ ] Settings window with every setting of the table (SET-10 onwards)
+- [ ] Shortcuts window; «Barra superior…» (WIN-20 to 31, MNU-70)
+- [ ] Theme followed live; the desktop's font from gsettings (THM «cambio en vivo», THM-17)
+- [ ] Sidebar: add, rename, remove and reorder bookmarks; its menu (SID-21 to 33)
+- [ ] Devices: mount, unmount, eject (SID-08, 09, 22, 24)
+- [ ] Session: windows and tabs remembered; command line (WIN «Ventanas y sesión», CLI)
+
+## 3. Finding things
+
+- [ ] Recientes and Destacados (virtual places)
+- [ ] Trash as a place: restore, empty, expiry (virtual places, «Papelera»)
+- [ ] Colour tags (TAG)
+- [ ] Grouping the icon view by type or date (GRP)
+- [ ] Search by name, with date and size filters (SEA)
+- [ ] Search inside files (ripgrep)
+- [ ] Go to a folder, Ctrl+P (zoxide and bookmarks)
+- [ ] Find duplicates (DUP)
+
+## 4. Looking inside files
+
+- [ ] Thumbnails of images, in the shared freedesktop cache (THU)
+- [ ] Thumbnails of video, PDF, EPUB, comics and fonts
+- [ ] Preview with the space bar: images, text, Markdown (PRV)
+- [ ] Preview of PDF and office documents
+- [ ] Preview of audio and video, with the 30 seconds of a song (CLP)
+- [ ] Archives shown as a tree in the preview; open one file of it (ARC, PRV «Comprimidos»)
+- [ ] Media data in the status bar (STA-04, 05) and in Properties: EXIF, GPS, audio, video (PRO «Metadatos»)
+
+## 5. Tools
+
+- [ ] Compress and extract (ARC)
+- [ ] Batch rename (REN)
+- [ ] Encrypt and decrypt with GnuPG (GPG)
+- [ ] git: colours in the list, summary in the status bar (GIT «Detección») — **with the fsmonitor protection RUST-PLAN.md asks for**
+- [ ] git: the menu (GIT «Submenú»)
+- [ ] Images: rotate, resize, convert
+- [ ] Compare the two panels (CMP)
+- [ ] Own actions from scripts (ACT)
+
+## 6. The system around
+
+- [ ] Integrated terminal, F4 (TER)
+- [ ] Connect to a server: SFTP, FTP, SMB, NFS (REM)
+- [ ] Servers found on the network (DSC)
+- [ ] Folders as administrator (ADM) — Linux; elevation on Windows
+- [ ] File chooser of the system, portal (CHO) — Linux only
+- [ ] Omarchy: open on another workspace, two-finger swipe back and forward
+- [ ] Sonata and julss.disk entries
+- [ ] «Files» look: line icons everywhere, cards, Omarchy's font (ICO-01 style 2, TILE, THM-21)
+- [ ] Nerd Font glyph style (ICO-01 style 1)
+
+## 7. Before calling it Luna 2.0
+
+- [ ] Builds and passes its tests on Linux, Windows and macOS in CI
+- [~] Tests that drive the window with clicks and keys and no screen (egui_kittest, `crates/luna-ui/src/app_tests.rs`): there are for selection, rename, new folder, watching, Enter, copy and paste, conflicts and deleting. One more with each item
+- [ ] Every FALLO-xx of part H checked not to come back
+- [ ] Reads the settings of an installed Luna 1.5.1 and takes its place (`luna.conf`, binary name)
+- [ ] Translations loaded from `i18n/` like Luna's

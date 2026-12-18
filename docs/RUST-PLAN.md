@@ -150,9 +150,30 @@ text, and the text on the accent.
     (THM-17 in part: gsettings' `font-name` is not read yet).
   Listing runs in another thread and stale answers are dropped (GEN-02,
   GEN-03).
+  - selection of several items with the mouse and the keyboard (PAN-15,
+    KEY-46), kept by path so that it survives sorting and a folder that
+    changes; renaming in place (MOD-51), new folder and new empty file
+    (OPS-33); the menu of an item and of the folder, the part there is;
+  - the folder is watched and listed again 180 ms after a change (MOD-22 to
+    27), through the `notify` crate. A write to an existing file is not
+    taken for a change, as in Luna (MOD-24), and a folder slow to list
+    waits four times what its last listing took.
+- `luna-core::jobs`: copying, moving and deleting for good (OPS-01 to 30),
+  with the corrections listed above already in: Replace through a temporary
+  name, «the same folder» and «inside itself» decided by device and inode,
+  no replacing a folder that holds the source, a direct rename only onto a
+  free name (`renameat2` on Linux). Each of the three ways Luna 1.5.1 could
+  lose data is a test. The window gives each job a thread, shows a row with
+  its bar and a button to stop it, asks about conflicts and tells what went
+  wrong (OPS-07, 08, 23); Ctrl+C, Ctrl+X, Ctrl+V and Shift+Supr use it.
+- Tests of the window itself (`crates/luna-ui/src/app_tests.rs`), with
+  `egui_kittest`: each makes a folder, draws the window in memory and uses it
+  with clicks and keys. Items and menu entries carry accessible names for
+  that, which is also what a screen reader reads.
 
 **In the window but not working yet** (greyed, or they answer «Esto todavía
-no está en la versión en Rust»): tabs, new folder, undo and redo, Recientes,
+no está en la versión en Rust»): tabs, undo and redo, renaming several at
+once, Recientes,
 Destacados, connecting to a server, the split view, the terminal, the
 compact, tree and columns views, «Barra superior…», the shortcuts window and
 the settings window (theme, language, folders first and the sidebar's side
@@ -174,7 +195,7 @@ hang from «Ajustes» in the menu meanwhile).
 Tests are named after the requirement they check (`mod_40_order_in_spanish`).
 
 ```sh
-cargo test          # 39 tests
+cargo test          # 70 tests
 cargo run           # opens luna-rs in your home folder
 ```
 
@@ -196,19 +217,18 @@ On Linux the build needs the usual libraries for a winit/glow window
 **Only checked so far on Linux (NixOS, Wayland, niri), in Spanish, with the
 Tokyo Night fallback palette and the Breeze icon theme.** Nothing has been
 compiled or run on Windows or macOS yet; ARQ-01 asks for that in CI from
-phase 1. The menus, the text field of the path bar, the filter bar and the
-keyboard were not tried by hand after this rewrite of the window.
+phase 1. The window menu, the text field of the path bar and the filter bar
+were not tried by hand after this rewrite of the window.
+
+In development builds only (HOOK-14), `LUNA_SHOT_SELECT=<n>` starts with the
+first n items selected, `LUNA_SHOT_RENAME` with a name being edited and
+`LUNA_SHOT_PASTE=<file>` pasting that file, for the pictures.
 
 ## Next
 
-1. **Phase 0, the gate:** drag files out of and into the window on Wayland,
-   Windows and macOS. Decide after it whether egui stays.
-2. CI on Linux, Windows and macOS (build and `luna-core` tests).
-3. Finish phase 1: watching for changes (inotify / ReadDirectoryChangesW /
-   FSEvents), MIME types from the system's database, sorting by the remaining
-   columns, the compact, tree and columns views, Qt's list and escape syntax
-   in the settings file.
-4. Phase 2: copy, move, conflicts and undo, written from the 1.5.1 code with
-   the corrections above, with tests for cancelling halfway and a full disk.
-5. Decide what is left out (decision 4 of part K) before porting the long
-   list of exact pixel sizes and Omarchy-only features.
+[TODO.md](TODO.md) lists everything Luna 1.5.1 does and the Rust version does
+not yet, in the order it is being built, one item at a time. The gate of
+phase 0 — dragging files out of and into the window on Wayland, Windows and
+macOS, to decide whether egui stays — is the item marked there as the open
+risk; and decision 4 of part K (what is left out) is still to be taken with
+Julio before the long list of Omarchy-only features.

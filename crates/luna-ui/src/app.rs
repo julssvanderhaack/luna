@@ -10,16 +10,21 @@ use egui::{pos2, vec2, Align, Align2, Color32, FontFamily, FontId, Galley, Key, 
 use luna_core::filter::Filter;
 use luna_core::format::{self, DateStyle};
 use luna_core::i18n::tr;
+use luna_core::jobs::{self, Answer, Choice, Conflict, Control, Kind, Outcome, Request};
+use luna_core::ops::{self, OpError};
+use luna_core::select::Selection;
 use luna_core::settings::Ini;
 use luna_core::sort::{self, Column, NameOrder, Order};
 use luna_core::theme::{self, Family};
 use luna_core::{kind, Entry, Lang, Theme};
+use luna_platform::watch::Watcher;
 use luna_platform::{Bookmark, Disk, Place, PlaceKind};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The interface text: 9 pt, what Luna 1.5.1 shows where the desktop names
 /// no font (THM-17). The sidebar's is one point less (SID-15).
@@ -179,9 +184,69 @@ enum Msg {
         generation: u64,
         path: PathBuf,
         result: Result<Vec<Entry>, String>,
+        took: Duration,
     },
     /// How many items each folder of the listing has (MOD-30); they come later.
     Counted { generation: u64, counts: Vec<(PathBuf, u64)> },
+    /// The watcher saw something change in the folder (MOD-22).
+    Changed,
+}
+
+/// What a click, a menu or a key asks for. They are done together once the
+/// frame is drawn, when the list of items is back in its place.
+enum Act {
+    /// A double click on this item.
+    Open(Entry),
+    OpenSelected,
+    TrashSelected,
+    CopyPaths,
+    Rename,
+    RenameTo {
+        path: PathBuf,
+        name: String,
+    },
+    NewFolder,
+    NewFile,
+    SelectAll,
+    Invert,
+    Reload,
+    Copy,
+    Cut,
+    Paste,
+    DeleteForGood,
+}
+
+/// A job on its own thread (OPS-02).
+struct Running {
+    request: Request,
+    control: Arc<Control>,
+    started: Instant,
+    /// Its conflicts, each with where the answer goes; the job waits for it.
+    asks: Receiver<(Conflict, Sender<Answer>)>,
+    over: Receiver<Outcome>,
+}
+
+/// The conflict on screen (OPS-23).
+struct Asking {
+    conflict: Conflict,
+    reply: Sender<Answer>,
+    for_all: bool,
+}
+
+/// What Ctrl+C or Ctrl+X took, for Ctrl+V.
+struct Clip {
+    paths: Vec<PathBuf>,
+    cut: bool,
+}
+
+/// A name being edited in its place (MOD-51).
+struct Renaming {
+    path: PathBuf,
+    /// The name as it was shown, to tell whether it was changed at all.
+    original: String,
+    text: String,
+    /// The field has just appeared: it takes the focus and selects its text.
+    fresh: bool,
 }
 
 /// One step of the path bar (PATH-08).
@@ -215,7 +280,35 @@ pub struct App {
     /// The folder as listed, and what is shown of it, in order.
     listed: Vec<Entry>,
     shown: Vec<Entry>,
-    selected: Option<PathBuf>,
+    selection: Selection,
+    renaming: Option<Renaming>,
+    /// The field of `renaming` was drawn in this frame; if its row scrolls
+    /// out of sight the edit is dropped.
+    renaming_drawn: bool,
+    shot_hook: bool,
+    shot_hook_done: bool,
+    clip: Option<Clip>,
+    jobs: Vec<Running>,
+    asking: Option<Asking>,
+    /// OPS-31: what is waiting for «Sí» to be deleted for good.
+    confirm_delete: Option<Vec<PathBuf>>,
+    confirm_delete_setting: bool,
+    /// OPS-08: what went wrong in the last job that had problems.
+    problems: Vec<String>,
+    /// What a job left in this folder, to be selected once it is listed.
+    select_after: Vec<PathBuf>,
+    acts: Vec<Act>,
+    /// How many items a row of the view holds and how many rows fit, for
+    /// the arrows and the page keys.
+    per_row: usize,
+    page_rows: usize,
+    /// The keyboard moved the current item: the view scrolls to it.
+    scroll_to_current: bool,
+    watcher: Watcher,
+    /// When the folder is listed again after a change (MOD-23).
+    refresh_at: Option<Instant>,
+    refreshing: bool,
+    listing_took: Duration,
     loading: bool,
     error: Option<String>,
     /// Each request has a number; an answer with an old one is dropped (GEN-03).
@@ -250,7 +343,12 @@ pub struct App {
 
 impl App {
     pub fn new(ctx: &egui::Context, start: Option<PathBuf>) -> App {
-        let settings_file = luna_platform::config_file();
+        App::with_settings(ctx, start, luna_platform::config_file())
+    }
+
+    /// The window with its settings in `settings_file`: the user's, or the
+    /// one a test gives so as not to touch them.
+    pub fn with_settings(ctx: &egui::Context, start: Option<PathBuf>, settings_file: Option<PathBuf>) -> App {
         let settings = settings_file.as_deref().map(Ini::load).unwrap_or_default();
         let lang = Lang::from_setting(&settings.text("look/language"));
         let home = luna_platform::home();
@@ -283,7 +381,33 @@ impl App {
             forward: Vec::new(),
             listed: Vec::new(),
             shown: Vec::new(),
-            selected: None,
+            selection: Selection::default(),
+            renaming: None,
+            renaming_drawn: false,
+            shot_hook: false,
+            shot_hook_done: false,
+            clip: None,
+            jobs: Vec::new(),
+            asking: None,
+            confirm_delete: None,
+            confirm_delete_setting: settings.bool("behavior/confirmDelete", true),
+            problems: Vec::new(),
+            select_after: Vec::new(),
+            acts: Vec::new(),
+            per_row: 1,
+            page_rows: 10,
+            scroll_to_current: false,
+            watcher: {
+                let (tx, ctx) = (tx.clone(), ctx.clone());
+                Watcher::new(move || {
+                    if tx.send(Msg::Changed).is_ok() {
+                        ctx.request_repaint();
+                    }
+                })
+            },
+            refresh_at: None,
+            refreshing: false,
+            listing_took: Duration::ZERO,
             loading: false,
             error: None,
             generation: 0,
@@ -457,16 +581,42 @@ impl App {
 
     /// Asks for a folder's items in another thread (GEN-02): the window never waits.
     fn load(&mut self, ctx: &egui::Context, path: PathBuf) {
-        self.generation += 1;
         self.loading = true;
         self.error = None;
-        self.path = path.clone();
+        // MOD-22: watched from now on; again on F5, in case the folder was
+        // deleted and made anew.
+        self.watcher.watch(&path);
+        self.refresh_at = None;
+        self.path = path;
+        self.request(ctx);
+    }
+
+    /// MOD-23: lists the folder again without saying «Cargando…»; what is
+    /// on screen stays until the answer comes.
+    fn refresh(&mut self, ctx: &egui::Context) {
+        self.refreshing = true;
+        self.request(ctx);
+    }
+
+    fn request(&mut self, ctx: &egui::Context) {
+        self.generation += 1;
+        let path = self.path.clone();
         self.free = luna_platform::free_space(&path);
         let (generation, tx, ctx) = (self.generation, self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
+            let started = Instant::now();
             let result = luna_core::list_dir(&path).map_err(|e| e.to_string());
+            let took = started.elapsed();
             let folders: Vec<PathBuf> = result.iter().flatten().filter(|e| e.is_dir).map(|e| e.path.clone()).collect();
-            if tx.send(Msg::Listed { generation, path, result }).is_err() {
+            if tx
+                .send(Msg::Listed {
+                    generation,
+                    path,
+                    result,
+                    took,
+                })
+                .is_err()
+            {
                 return;
             }
             ctx.request_repaint();
@@ -484,22 +634,59 @@ impl App {
         self.load(ctx, here);
     }
 
-    fn take_listings(&mut self) {
+    fn take_listings(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Listed { generation, path, result } => {
+                Msg::Changed => {
+                    // MOD-23: one timer of 180 ms that more changes do not
+                    // start again. A folder slow to list waits longer, so
+                    // that one that never stops changing does not keep the
+                    // disk busy.
+                    if self.refresh_at.is_none() {
+                        let wait = Duration::from_millis(180).max(self.listing_took * 4);
+                        self.refresh_at = Some(Instant::now() + wait);
+                        ctx.request_repaint_after(wait);
+                    }
+                }
+                Msg::Listed {
+                    generation,
+                    path,
+                    result,
+                    took,
+                } => {
                     if generation != self.generation || path != self.path {
                         continue; // the user is already somewhere else
                     }
                     self.loading = false;
+                    self.refreshing = false;
+                    self.listing_took = took;
                     match result {
-                        Ok(v) => self.listed = v,
+                        Ok(mut v) => {
+                            // MOD-27: a folder keeps the number of items it
+                            // was known to have until the new count comes.
+                            let known: HashMap<&Path, u64> = self.listed.iter().filter_map(|e| Some((e.path.as_path(), e.items?))).collect();
+                            for e in v.iter_mut().filter(|e| e.is_dir && e.items.is_none()) {
+                                e.items = known.get(e.path.as_path()).copied();
+                            }
+                            self.listed = v;
+                            self.shot_hook = cfg!(debug_assertions) && !self.shot_hook_done;
+                        }
                         Err(e) => {
                             self.listed.clear();
                             self.error = Some(e);
                         }
                     }
                     self.arrange();
+                    if !self.select_after.is_empty() {
+                        let pasted = std::mem::take(&mut self.select_after);
+                        if self.selection.only_these(&self.shown, &pasted) {
+                            self.scroll_to_current = true;
+                        }
+                    }
+                    if std::mem::take(&mut self.shot_hook) {
+                        self.shot_hook_done = true;
+                        self.for_the_picture();
+                    }
                 }
                 Msg::Counted { generation, counts } => {
                     if generation != self.generation {
@@ -517,14 +704,51 @@ impl App {
         }
     }
 
+    /// HOOK-14, in development builds only: `LUNA_SHOT_SELECT=<n>` starts
+    /// with the first n items selected and `LUNA_SHOT_RENAME`, with the name
+    /// of the first being edited, for the pictures of the window.
+    fn for_the_picture(&mut self) {
+        let n = std::env::var("LUNA_SHOT_SELECT").ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+        for e in self.shown.iter().take(n) {
+            self.selection.toggle(&e.path);
+        }
+        // `LUNA_SHOT_PASTE=<file>` pastes that file here: with one of its
+        // name already in the folder, the picture is of the question.
+        if let Some(file) = std::env::var_os("LUNA_SHOT_PASTE") {
+            self.clip = Some(Clip {
+                paths: vec![PathBuf::from(file)],
+                cut: false,
+            });
+            self.acts.push(Act::Paste);
+        }
+        if std::env::var_os("LUNA_SHOT_RENAME").is_some() {
+            if let Some(first) = self.shown.first().map(|e| e.path.clone()) {
+                self.selection.only(&first);
+                self.start_rename();
+            }
+        }
+    }
+
     /// Filters and sorts what was listed.
     fn arrange(&mut self) {
         self.shown = self.listed.iter().filter(|e| self.filter.accepts(e)).cloned().collect();
         sort::sort(&mut self.shown, self.order, &self.names);
-        if let Some(sel) = &self.selected {
-            if !self.shown.iter().any(|e| &e.path == sel) {
-                self.selected = None;
-            }
+        self.selection.retain_shown(&self.shown);
+    }
+
+    /// MOD-23: lists the folder again once the time after a change is up.
+    fn refresh_when_due(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.refresh_at else { return };
+        let now = Instant::now();
+        if self.loading {
+            self.refresh_at = None; // the listing on its way brings it all
+        } else if now < at {
+            ctx.request_repaint_after(at - now);
+        } else if self.refreshing {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        } else {
+            self.refresh_at = None;
+            self.refresh(ctx);
         }
     }
 
@@ -539,7 +763,8 @@ impl App {
     }
 
     fn enter(&mut self, ctx: &egui::Context, path: PathBuf) {
-        self.selected = None;
+        self.selection.clear();
+        self.renaming = None;
         self.filter_text.clear();
         self.filter.set_text("");
         self.listed.clear();
@@ -566,7 +791,8 @@ impl App {
         if let Some(parent) = self.path.parent().map(Path::to_owned) {
             let from = self.path.clone();
             self.go(ctx, parent);
-            self.selected = Some(from); // the folder we came from stays marked
+            self.selection.only(&from); // the folder we came from stays marked
+            self.scroll_to_current = true;
         }
     }
 
@@ -578,8 +804,11 @@ impl App {
         }
     }
 
-    fn trash(&mut self, ctx: &egui::Context, path: PathBuf) {
-        match luna_platform::trash(&[path]) {
+    fn trash(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        match luna_platform::trash(&paths) {
             Ok(()) => {
                 self.trash = luna_platform::trash_folder();
                 self.reload(ctx);
@@ -588,9 +817,474 @@ impl App {
         }
     }
 
-    fn selected_entry(&self) -> Option<Entry> {
-        let sel = self.selected.as_ref()?;
-        self.shown.iter().find(|e| &e.path == sel).cloned()
+    fn selected(&self) -> Vec<Entry> {
+        self.selection.entries(&self.shown).cloned().collect()
+    }
+
+    fn in_trash(&self) -> bool {
+        self.trash.as_deref().is_some_and(|t| self.path.starts_with(t))
+    }
+
+    // ---- what clicks, menus and keys ask for ----
+
+    fn run_acts(&mut self, ctx: &egui::Context) {
+        for act in std::mem::take(&mut self.acts) {
+            match act {
+                Act::Open(e) => {
+                    // PAN-19: opening a file of the selection opens every
+                    // selected file; a folder is entered.
+                    if e.is_dir || !self.selection.contains(&e.path) {
+                        self.activate(ctx, &e);
+                    } else {
+                        let files = self.selected().into_iter().filter(|e| !e.is_dir).collect();
+                        self.open_all(ctx, files);
+                    }
+                }
+                Act::OpenSelected => {
+                    let picked = self.selected();
+                    self.open_all(ctx, picked);
+                }
+                Act::TrashSelected => {
+                    let paths = self.selected().into_iter().map(|e| e.path).collect();
+                    self.trash(ctx, paths);
+                }
+                Act::CopyPaths => {
+                    let paths: Vec<String> = self.selected().iter().map(|e| e.path.to_string_lossy().into_owned()).collect();
+                    ctx.copy_text(paths.join("\n"));
+                }
+                Act::Rename => self.start_rename(),
+                Act::RenameTo { path, name } => self.rename(&path, &name),
+                Act::NewFolder => self.create(true),
+                Act::NewFile => self.create(false),
+                Act::SelectAll => self.selection.all(&self.shown),
+                Act::Invert => self.selection.invert(&self.shown),
+                Act::Reload => self.reload(ctx),
+                Act::Copy => self.take_to_clip(false),
+                Act::Cut => self.take_to_clip(true),
+                Act::Paste => self.paste(ctx),
+                Act::DeleteForGood => self.delete_for_good(ctx),
+            }
+        }
+    }
+
+    // ---- copying, moving and deleting (OPS) ----
+
+    fn take_to_clip(&mut self, cut: bool) {
+        let paths: Vec<PathBuf> = self.selected().into_iter().map(|e| e.path).collect();
+        if !paths.is_empty() && !(cut && self.in_trash()) {
+            self.clip = Some(Clip { paths, cut });
+        }
+    }
+
+    fn paste(&mut self, ctx: &egui::Context) {
+        if self.in_trash() || self.error.is_some() {
+            return;
+        }
+        let Some(clip) = &self.clip else { return };
+        let request = Request {
+            kind: if clip.cut { Kind::Move } else { Kind::Copy },
+            sources: clip.paths.clone(),
+            dest: self.path.clone(),
+            lang: self.lang,
+        };
+        self.start_job(ctx, request);
+    }
+
+    /// OPS-30, OPS-31.
+    fn delete_for_good(&mut self, ctx: &egui::Context) {
+        let paths: Vec<PathBuf> = self.selected().into_iter().map(|e| e.path).collect();
+        if paths.is_empty() {
+            return;
+        }
+        if self.confirm_delete_setting {
+            self.confirm_delete = Some(paths);
+        } else {
+            self.start_delete(ctx, paths);
+        }
+    }
+
+    fn start_delete(&mut self, ctx: &egui::Context, sources: Vec<PathBuf>) {
+        let request = Request {
+            kind: Kind::Delete,
+            sources,
+            dest: PathBuf::new(),
+            lang: self.lang,
+        };
+        self.start_job(ctx, request);
+    }
+
+    /// OPS-02: each job on a thread of its own; the window never waits.
+    fn start_job(&mut self, ctx: &egui::Context, request: Request) {
+        let control = Arc::new(Control::default());
+        let (ask_tx, asks) = channel::<(Conflict, Sender<Answer>)>();
+        let (over_tx, over) = channel();
+        let (job, shared, ctx) = (request.clone(), control.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let stop = Answer {
+                choice: Choice::Cancel,
+                for_all: false,
+            };
+            let out = jobs::run(&job, &shared, &mut |conflict| {
+                let (reply, answer) = channel();
+                if ask_tx.send((conflict.clone(), reply)).is_err() {
+                    return stop; // the window is gone
+                }
+                ctx.request_repaint();
+                answer.recv().unwrap_or(stop)
+            });
+            let _ = over_tx.send(out);
+            ctx.request_repaint();
+        });
+        self.jobs.push(Running {
+            request,
+            control,
+            started: Instant::now(),
+            asks,
+            over,
+        });
+    }
+
+    /// Takes what the jobs have to say: a conflict to ask about, or the end.
+    fn poll_jobs(&mut self, ctx: &egui::Context) {
+        let mut ended = Vec::new();
+        let mut i = 0;
+        while i < self.jobs.len() {
+            if self.asking.is_none() {
+                if let Ok((conflict, reply)) = self.jobs[i].asks.try_recv() {
+                    self.asking = Some(Asking {
+                        conflict,
+                        reply,
+                        for_all: false,
+                    });
+                }
+            }
+            match self.jobs[i].over.try_recv() {
+                Ok(out) => ended.push((self.jobs.remove(i).request, out)),
+                Err(TryRecvError::Disconnected) => drop(self.jobs.remove(i)),
+                Err(TryRecvError::Empty) => i += 1,
+            }
+        }
+        for (request, out) in ended {
+            self.job_over(ctx, &request, out);
+        }
+        if !self.jobs.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(100)); // the bars move
+        }
+    }
+
+    fn job_over(&mut self, ctx: &egui::Context, request: &Request, out: Outcome) {
+        // A cut is forgotten only for what did move.
+        if request.kind == Kind::Move {
+            if let Some(clip) = self.clip.as_mut().filter(|clip| clip.cut) {
+                clip.paths.retain(|p| !out.done.iter().any(|d| &d.from == p));
+                if clip.paths.is_empty() {
+                    self.clip = None;
+                }
+            }
+        }
+        if request.kind != Kind::Delete && request.dest == self.path {
+            self.select_after = out.done.iter().map(|d| d.to.clone()).collect();
+        }
+        // OPS-08: a job that was only cancelled says nothing.
+        if !out.errors.is_empty() && !(out.cancelled && out.errors.len() == 1) {
+            self.problems = out.errors;
+        }
+        self.reload(ctx);
+    }
+
+    /// OPS-07: a row for each job: what it does, how far it is, and a
+    /// button to stop it.
+    fn jobs_list(&mut self, ui: &mut egui::Ui) {
+        let t = self.theme.clone();
+        let mut cancel = None;
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        for (i, job) in self.jobs.iter().enumerate() {
+            let p = job.control.progress();
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+            let title = Rect::from_min_size(rect.min, vec2((rect.width() * 0.3).max(220.0), rect.height()));
+            let stop = Rect::from_center_size(pos2(rect.right() - 12.0, rect.center().y), vec2(22.0, 20.0));
+            let detail = Rect::from_min_max(pos2(stop.left() - 190.0, rect.top()), pos2(stop.left() - 6.0, rect.bottom()));
+            let bar = Rect::from_min_max(
+                pos2(title.right() + 8.0, rect.center().y - 3.0),
+                pos2(detail.left() - 8.0, rect.center().y + 3.0),
+            );
+            let painter = ui.painter();
+            let text = self.elide_middle(painter, &job.request.title(), title.width(), TEXT, PLAIN);
+            self.text_in(painter, title, false, &text, TEXT, c(t.fg), PLAIN);
+            // Bytes if there are any; if not, files.
+            let part = match (p.bytes_total, p.files_total) {
+                (0, 0) => 0.0,
+                (0, files) => p.files_done as f32 / files as f32,
+                (bytes, _) => p.bytes_done as f32 / bytes as f32,
+            };
+            painter.rect_filled(bar, 3, c(t.muted));
+            let mut filled = bar;
+            filled.set_width(bar.width() * part.clamp(0.0, 1.0));
+            painter.rect_filled(filled, 3, c(t.accent));
+            let mut text = format!("{} {} {}", p.files_done, self.t("de"), p.files_total);
+            let seconds = job.started.elapsed().as_secs_f64();
+            if p.bytes_total > 0 && seconds > 0.5 {
+                let speed = format::size((p.bytes_done as f64 / seconds) as u64, self.size_iec, self.lang);
+                text.push_str(&format!("  ·  {speed}/s"));
+            }
+            self.text_in(painter, detail, true, &text, TEXT, c(t.fg_dim), PLAIN);
+            if self.tool(ui, stop, "close", 12.0, true, false, self.t("Cancelar")).clicked() {
+                cancel = Some(i);
+            }
+        }
+        if let Some(i) = cancel {
+            self.jobs[i].control.cancel();
+        }
+    }
+
+    fn dialog_frame(&self) -> egui::Frame {
+        let t = &self.theme;
+        egui::Frame::NONE
+            .fill(c(t.bg_dark))
+            .stroke(Stroke::new(1.0, c(t.muted)))
+            .corner_radius(look::RADIUS)
+            .inner_margin(16)
+    }
+
+    /// Buttons that look like buttons: the rest of the window has none framed.
+    fn dialog_style(&self, ui: &mut egui::Ui) {
+        let t = &self.theme;
+        ui.spacing_mut().button_padding = vec2(12.0, 6.0);
+        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+        let widgets = &mut ui.visuals_mut().widgets;
+        for (state, fill) in [
+            (&mut widgets.inactive, t.bg_light),
+            (&mut widgets.hovered, t.muted),
+            (&mut widgets.active, t.muted),
+        ] {
+            state.weak_bg_fill = c(fill);
+            state.bg_fill = c(fill);
+            state.bg_stroke = Stroke::new(1.0, c(t.muted));
+        }
+    }
+
+    /// OPS-23: the job waits while this is on screen.
+    fn conflict_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut asking) = self.asking.take() else { return };
+        let (lang, iec, dim) = (self.lang, self.size_iec, c(self.theme.fg_dim));
+        let side = |stat: jobs::Stat| {
+            let date = format::date_full(stat.mtime, lang);
+            match stat.size {
+                Some(size) => format!("{}, {date}", format::size(size, iec, lang)),
+                None => date,
+            }
+        };
+        let name = &asking.conflict.name;
+        // Intro is the default button; Esc cancels the job.
+        let mut choice = ctx.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, Key::Enter) {
+                Some(Choice::KeepBoth)
+            } else if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
+                Some(Choice::Cancel)
+            } else {
+                None
+            }
+        });
+        egui::Modal::new(egui::Id::unique("conflicto")).frame(self.dialog_frame()).show(ctx, |ui| {
+            self.dialog_style(ui);
+            ui.set_width(440.0);
+            ui.label(RichText::new(format!("{} «{name}»", self.t("Ya existe"))).size(15.0).strong());
+            ui.add_space(4.0);
+            ui.label(format!("{} «{name}».", self.t("En el destino ya hay un elemento llamado")));
+            ui.add_space(4.0);
+            let detail = format!(
+                "{}: {}\n{}: {}",
+                self.t("Nuevo"),
+                side(asking.conflict.new),
+                self.t("Existente"),
+                side(asking.conflict.old)
+            );
+            ui.label(RichText::new(detail).color(dim));
+            ui.add_space(8.0);
+            ui.checkbox(&mut asking.for_all, self.t("Hacer lo mismo con los demás conflictos"));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let buttons = [
+                    ("Reemplazar", Choice::Replace),
+                    ("Omitir", Choice::Skip),
+                    ("Mantener ambos", Choice::KeepBoth),
+                    ("Cancelar", Choice::Cancel),
+                ];
+                for (label, what) in buttons {
+                    if ui.button(self.t(label)).clicked() {
+                        choice = Some(what);
+                    }
+                }
+            });
+        });
+        match choice {
+            Some(choice) => {
+                let _ = asking.reply.send(Answer {
+                    choice,
+                    for_all: asking.for_all,
+                });
+            }
+            None => self.asking = Some(asking),
+        }
+    }
+
+    /// OPS-31: «No» is the default.
+    fn confirm_delete_dialog(&mut self, ctx: &egui::Context) {
+        let Some(paths) = self.confirm_delete.take() else { return };
+        let question = match paths.as_slice() {
+            [one] => {
+                let name = one.file_name().unwrap_or(one.as_os_str()).to_string_lossy();
+                format!("{} «{name}»? {}", self.t("¿Eliminar definitivamente"), self.t("No se puede deshacer."))
+            }
+            many => format!(
+                "{} {} {}",
+                self.t("¿Eliminar definitivamente"),
+                many.len(),
+                self.t("elementos? No se puede deshacer.")
+            ),
+        };
+        let mut answer =
+            ctx.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, Key::Enter) || i.consume_key(egui::Modifiers::NONE, Key::Escape)).then_some(false));
+        egui::Modal::new(egui::Id::unique("eliminar")).frame(self.dialog_frame()).show(ctx, |ui| {
+            self.dialog_style(ui);
+            ui.set_width(400.0);
+            ui.label(RichText::new(self.t("Eliminar definitivamente")).size(15.0).strong());
+            ui.add_space(4.0);
+            ui.label(question);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(self.t("Sí")).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button(self.t("No")).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        match answer {
+            Some(true) => self.start_delete(ctx, paths),
+            Some(false) => {}
+            None => self.confirm_delete = Some(paths),
+        }
+    }
+
+    /// OPS-08: the first twelve lines of what went wrong, and how many more.
+    fn problems_window(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        egui::Window::new(self.t("Hubo problemas"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_max_width(560.0);
+                for line in self.problems.iter().take(12) {
+                    ui.label(line);
+                }
+                if self.problems.len() > 12 {
+                    ui.label(format!("{} {} {}", self.t("… y"), self.problems.len() - 12, self.t("más")));
+                }
+            });
+        if !open {
+            self.problems.clear();
+        }
+    }
+
+    /// PAN-20: one item is opened or entered. Of several, the files are
+    /// opened; the folders will go to tabs when there are tabs.
+    fn open_all(&mut self, ctx: &egui::Context, picked: Vec<Entry>) {
+        if let [one] = picked.as_slice() {
+            self.activate(ctx, one);
+            return;
+        }
+        let mut folders = false;
+        for e in &picked {
+            if e.is_dir {
+                folders = true;
+            } else {
+                self.activate(ctx, e);
+            }
+        }
+        if folders {
+            self.note = Some(self.t("Varias carpetas a la vez se abrirán en pestañas, que aún no hay.").to_string());
+        }
+    }
+
+    /// KEY-17: the name of the selected item becomes a text field.
+    fn start_rename(&mut self) {
+        if self.in_trash() {
+            return;
+        }
+        match self.selected().as_slice() {
+            [] => {}
+            [e] => {
+                let name = e.display_name();
+                self.renaming = Some(Renaming {
+                    path: e.path.clone(),
+                    original: name.clone(),
+                    text: name,
+                    fresh: true,
+                });
+                self.scroll_to_current = true;
+            }
+            _ => self.not_yet(), // renaming in batch
+        }
+    }
+
+    /// MOD-51, MOD-52.
+    fn rename(&mut self, path: &Path, name: &str) {
+        match ops::rename(path, name) {
+            Ok(None) => {}
+            Ok(Some(new)) => {
+                self.note = None;
+                self.selection.renamed(path, &new);
+                if let Some(e) = self.listed.iter_mut().find(|e| e.path == path) {
+                    let items = e.items;
+                    *e = Entry::read(&new);
+                    e.items = items;
+                }
+                self.arrange();
+                self.scroll_to_current = true;
+            }
+            Err(OpError::Name(e)) => self.note = Some(e.text(self.lang)),
+            Err(OpError::Exists(name)) => self.note = Some(format!("{} «{name}».", self.t("Ya existe"))),
+            Err(OpError::System(why)) => self.note = Some(format!("{}: {why}", self.t("No se pudo renombrar"))),
+        }
+    }
+
+    /// OPS-33: a new folder or empty file, selected and with its name ready
+    /// to be typed over.
+    fn create(&mut self, folder: bool) {
+        if self.in_trash() || self.error.is_some() {
+            return;
+        }
+        let made = if folder {
+            ops::new_folder(&self.path, self.lang)
+        } else {
+            ops::new_file(&self.path, self.lang)
+        };
+        let Ok(path) = made else {
+            let text = if folder {
+                "No se pudo crear la carpeta (¿sin permisos?)."
+            } else {
+                "No se pudo crear el archivo (¿sin permisos?)."
+            };
+            self.note = Some(self.t(text).to_string());
+            return;
+        };
+        self.note = None;
+        let mut e = Entry::read(&path);
+        if folder {
+            e.items = Some(0);
+        }
+        self.listed.retain(|old| old.path != path);
+        self.listed.push(e);
+        self.arrange();
+        // If the filter hides it there is no name to edit.
+        if self.shown.iter().any(|e| e.path == path) {
+            self.selection.only(&path);
+            self.start_rename();
+        }
     }
 
     /// What was typed in the path bar (PATH-05, the local part of it).
@@ -615,7 +1309,8 @@ impl App {
                 // A file: its folder, with it selected.
                 if let Some(parent) = p.parent() {
                     self.go(ctx, parent.to_owned());
-                    self.selected = Some(p);
+                    self.selection.only(&p);
+                    self.scroll_to_current = true;
                 }
             }
             Err(e) => self.note = Some(format!("{}: {e}", path.display())),
@@ -638,8 +1333,12 @@ impl App {
     // ---- keyboard ----
 
     fn keys(&mut self, ctx: &egui::Context) {
+        // A question on screen takes the keys.
+        if self.asking.is_some() || self.confirm_delete.is_some() {
+            return;
+        }
         let pressed = |m: egui::Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
-        let (none, alt, ctrl) = (egui::Modifiers::NONE, egui::Modifiers::ALT, egui::Modifiers::COMMAND);
+        let (none, alt, ctrl, shift) = (egui::Modifiers::NONE, egui::Modifiers::ALT, egui::Modifiers::COMMAND, egui::Modifiers::SHIFT);
         // These work from a text field too.
         if pressed(ctrl, Key::L) {
             self.open_path_field();
@@ -650,7 +1349,9 @@ impl App {
             self.sidebar_visible = !self.sidebar_visible;
             self.save_settings();
         } else if pressed(none, Key::Escape) {
-            if self.path_typing {
+            if self.renaming.is_some() {
+                self.renaming = None; // MOD-51: Esc leaves the name as it was
+            } else if self.path_typing {
                 self.path_typing = false;
             } else if self.filter_open {
                 self.close_filter();
@@ -659,6 +1360,23 @@ impl App {
         // The rest go to a text field while one has the focus.
         if ctx.text_edit_focused() {
             return;
+        }
+        // OPS-84. The toolkit may give these as «copy», «cut» and «paste»
+        // instead of as keys.
+        let (copy, cut, paste) = ctx.input(|i| {
+            let any = |is: fn(&egui::Event) -> bool| i.events.iter().any(is);
+            (
+                any(|e| matches!(e, egui::Event::Copy)),
+                any(|e| matches!(e, egui::Event::Cut)),
+                any(|e| matches!(e, egui::Event::Paste(_))),
+            )
+        });
+        if pressed(ctrl, Key::C) || copy {
+            self.acts.push(Act::Copy);
+        } else if pressed(ctrl, Key::X) || cut {
+            self.acts.push(Act::Cut);
+        } else if pressed(ctrl, Key::V) || paste {
+            self.acts.push(Act::Paste);
         }
         if pressed(alt, Key::ArrowLeft) {
             self.go_back(ctx);
@@ -670,20 +1388,28 @@ impl App {
             self.reload(ctx);
         } else if pressed(ctrl, Key::H) {
             self.toggle_hidden();
+        } else if pressed(ctrl | shift, Key::N) {
+            // Before Ctrl+N: a shortcut without Shift also matches with it.
+            self.acts.push(Act::NewFolder);
         } else if pressed(ctrl, Key::N) {
             self.new_window();
+        } else if pressed(ctrl | shift, Key::I) {
+            self.acts.push(Act::Invert);
+        } else if pressed(ctrl, Key::A) {
+            self.acts.push(Act::SelectAll);
+        } else if pressed(none, Key::F2) {
+            self.acts.push(Act::Rename);
         } else if pressed(ctrl, Key::Plus) || pressed(ctrl, Key::Equals) {
             self.zoom(1);
         } else if pressed(ctrl, Key::Minus) {
             self.zoom(-1);
         } else if pressed(none, Key::Enter) {
-            if let Some(e) = self.selected_entry() {
-                self.activate(ctx, &e);
-            }
+            self.acts.push(Act::OpenSelected);
+        } else if pressed(shift, Key::Delete) {
+            // Before Supr alone, which would also match and send it to the trash.
+            self.acts.push(Act::DeleteForGood);
         } else if pressed(none, Key::Delete) {
-            if let Some(e) = self.selected_entry() {
-                self.trash(ctx, e.path);
-            }
+            self.acts.push(Act::TrashSelected);
         }
         for (k, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6].into_iter().enumerate() {
             if pressed(ctrl, key) {
@@ -693,22 +1419,26 @@ impl App {
                 }
             }
         }
+        // KEY-46: the arrows move the current item, a row at a time up and
+        // down; with Shift they stretch the selection.
+        let (row, page) = (self.per_row as i64, (self.per_row * self.page_rows.max(1)) as i64);
+        let moves = [
+            (Key::ArrowRight, 1),
+            (Key::ArrowLeft, -1),
+            (Key::ArrowDown, row),
+            (Key::ArrowUp, -row),
+            (Key::PageDown, page),
+            (Key::PageUp, -page),
+            (Key::End, i64::MAX),
+            (Key::Home, i64::MIN),
+        ];
         let step = ctx.input_mut(|i| {
-            if i.consume_key(none, Key::ArrowDown) || i.consume_key(none, Key::ArrowRight) {
-                1
-            } else if i.consume_key(none, Key::ArrowUp) || i.consume_key(none, Key::ArrowLeft) {
-                -1
-            } else {
-                0
-            }
+            let extend = i.modifiers.shift;
+            moves.into_iter().find(|(key, _)| i.consume_key(none, *key)).map(|(_, by)| (by, extend))
         });
-        if step != 0 && !self.shown.is_empty() {
-            let at = self.selected.as_ref().and_then(|s| self.shown.iter().position(|e| &e.path == s));
-            let next = match at {
-                Some(i) => (i as i64 + step).clamp(0, self.shown.len() as i64 - 1) as usize,
-                None => 0,
-            };
-            self.selected = Some(self.shown[next].path.clone());
+        if let Some((by, extend)) = step {
+            self.selection.step(&self.shown, by, extend);
+            self.scroll_to_current = true;
         }
     }
 
@@ -765,6 +1495,7 @@ impl App {
         if !shortcut.is_empty() {
             self.text(p, rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, shortcut, TEXT, dim, PLAIN);
         }
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, enabled, text));
         let clicked = resp.clicked();
         if clicked {
             ui.close();
@@ -788,7 +1519,9 @@ impl App {
             self.new_window();
         }
         self.menu_row(ui, "newtab", self.t("Pestaña nueva"), "Ctrl+T", false);
-        self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Shift+N", false);
+        if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Shift+N", !self.in_trash()) {
+            self.acts.push(Act::NewFolder);
+        }
         self.menu_line(ui);
         self.menu_row(ui, "restore", self.t("Deshacer"), "Ctrl+Z", false);
         self.menu_row(ui, "restore", self.t("Rehacer"), "Ctrl+Shift+Z", false);
@@ -1408,9 +2141,19 @@ impl App {
         if self.loading {
             return self.t("Cargando…").to_string();
         }
-        let mut text = match self.selected_entry() {
-            None => format::item_count(Some(self.shown.len() as u64), self.lang),
-            Some(e) => {
+        // STA-03.
+        let picked = self.selected();
+        let mut text = match picked.as_slice() {
+            [] => format::item_count(Some(self.shown.len() as u64), self.lang),
+            [_, _, ..] => {
+                let mut s = format!("{} {} {} {}", picked.len(), self.t("de"), self.shown.len(), self.t("seleccionados"));
+                let bytes: u64 = picked.iter().filter(|e| !e.is_dir).filter_map(|e| e.size).sum();
+                if bytes > 0 {
+                    s.push_str(&format!(" ({})", format::size(bytes, self.size_iec, self.lang)));
+                }
+                s
+            }
+            [e] => {
                 let mut s = format!("«{}» {}", e.display_name(), self.t("seleccionado"));
                 if let Some(size) = e.size.filter(|s| *s > 0 && !e.is_dir) {
                     s.push_str(&format!(" ({})", format::size(size, self.size_iec, self.lang)));
@@ -1499,9 +2242,33 @@ impl App {
         // A click on the empty part of the view drops the selection; the
         // items, added later, take theirs first.
         let empty = ui.interact(ui.available_rect_before_wrap(), ui.scope_id().with("vacio"), Sense::click());
-        if empty.clicked() {
-            self.selected = None;
+        if empty.clicked() || empty.secondary_clicked() {
+            self.selection.clear();
         }
+        // MNU-41, the part of it there is.
+        egui::Popup::context_menu(&empty).show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let here = !self.in_trash();
+            if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Shift+N", here) {
+                self.acts.push(Act::NewFolder);
+            }
+            if self.menu_row(ui, "file", self.t("Nuevo archivo vacío"), "", here) {
+                self.acts.push(Act::NewFile);
+            }
+            if self.menu_row(ui, "paste", self.t("Pegar"), "Ctrl+V", here && self.clip.is_some()) {
+                self.acts.push(Act::Paste);
+            }
+            self.menu_line(ui);
+            if self.menu_row(ui, "copy", self.t("Copiar la ruta de la carpeta"), "", true) {
+                ui.ctx().copy_text(self.path.to_string_lossy().into_owned());
+            }
+            if self.menu_row(ui, "refresh", self.t("Actualizar"), "F5", true) {
+                self.acts.push(Act::Reload);
+            }
+            if self.menu_row(ui, "check", self.t("Seleccionar todo"), "Ctrl+A", true) {
+                self.acts.push(Act::SelectAll);
+            }
+        });
         match self.view {
             View::Icons => self.icon_view(ui),
             View::List | View::Detailed => self.list_view(ui),
@@ -1526,27 +2293,105 @@ impl App {
         None
     }
 
-    /// What a click on an item does; shared by the views.
-    fn item_clicks(&mut self, resp: &Response, e: &Entry, activated: &mut Option<Entry>, trashed: &mut Option<PathBuf>) {
-        if resp.clicked() || resp.secondary_clicked() {
-            self.selected = Some(e.path.clone());
-        }
+    /// What a click on an item does; shared by the views (PAN-15).
+    fn item_clicks(&mut self, resp: &Response, e: &Entry, shown: &[Entry]) {
+        // What a screen reader says of the item, and how the tests find it.
+        let selected = self.selection.contains(&e.path);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, e.display_name()));
+        let mods = resp.ctx.input(|i| i.modifiers);
         if resp.double_clicked() {
-            *activated = Some(e.clone());
+            self.acts.push(Act::Open(e.clone()));
+        } else if resp.clicked() {
+            if mods.command {
+                self.selection.toggle(&e.path);
+            } else if mods.shift {
+                self.selection.range_to(shown, &e.path);
+            } else {
+                self.selection.only(&e.path);
+            }
+        }
+        // The menu is for the selection; on an item outside it, for that one.
+        if resp.secondary_clicked() && !self.selection.contains(&e.path) {
+            self.selection.only(&e.path);
         }
         egui::Popup::context_menu(resp).show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            if self.menu_row(ui, "open", self.t("Abrir"), "", true) {
-                *activated = Some(e.clone());
+            let one = self.selection.len() == 1;
+            if self.menu_row(ui, "open", self.t("Abrir"), "Intro", true) {
+                self.acts.push(Act::OpenSelected);
             }
-            if self.menu_row(ui, "copy", self.t("Copiar la ruta"), "", true) {
-                ui.ctx().copy_text(e.path.to_string_lossy().into_owned());
+            if self.menu_row(ui, "edit", self.t("Renombrar…"), "F2", one && !self.in_trash()) {
+                self.acts.push(Act::Rename);
+            }
+            self.menu_line(ui);
+            if self.menu_row(ui, "cut", self.t("Cortar"), "Ctrl+X", !self.in_trash()) {
+                self.acts.push(Act::Cut);
+            }
+            if self.menu_row(ui, "copy", self.t("Copiar"), "Ctrl+C", true) {
+                self.acts.push(Act::Copy);
+            }
+            if self.menu_row(ui, "crumbs", self.t("Copiar la ruta"), "", true) {
+                self.acts.push(Act::CopyPaths);
             }
             self.menu_line(ui);
             if self.menu_row(ui, "trash", self.t("Mover a la papelera"), "Supr", true) {
-                *trashed = Some(e.path.clone());
+                self.acts.push(Act::TrashSelected);
+            }
+            if self.menu_row(ui, "cancel", self.t("Eliminar definitivamente"), "Mayús+Supr", true) {
+                self.acts.push(Act::DeleteForGood);
             }
         });
+    }
+
+    /// MOD-51: the text field over the name being edited. Intro, or a click
+    /// somewhere else, gives the name; Esc (see `keys`) leaves it.
+    fn rename_field(&mut self, ui: &mut egui::Ui, rect: Rect, centered: bool) {
+        let Some(mut r) = self.renaming.take() else { return };
+        self.renaming_drawn = true;
+        let t = &self.theme;
+        ui.painter().rect_filled(rect, look::RADIUS_SMALL, c(t.bg_dark));
+        ui.painter()
+            .rect_stroke(rect, look::RADIUS_SMALL, Stroke::new(1.0, c(t.accent)), egui::StrokeKind::Inside);
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(vec2(4.0, 0.0)))
+                .layout(egui::Layout::left_to_right(Align::Center)),
+        );
+        let out = egui::TextEdit::singleline(&mut r.text)
+            .id(egui::Id::unique("renombrar"))
+            .font(FontId::proportional(TEXT))
+            .text_color(c(t.fg))
+            .frame(egui::Frame::NONE)
+            .align(if centered { Align2::CENTER_CENTER } else { Align2::LEFT_CENTER })
+            .desired_width(rect.width() - 8.0)
+            .show(&mut child);
+        if r.fresh {
+            r.fresh = false;
+            out.response.request_focus();
+            // The whole name selected, as Luna's field starts.
+            let mut state = out.state;
+            let end = egui::text::CCursor::new(r.text.chars().count());
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
+            state.store(ui.ctx(), out.response.id);
+        } else if out.response.lost_focus() {
+            // The name as it was shown may not be the real one (bytes that
+            // are not UTF-8): untouched, nothing is renamed.
+            if r.text.trim() != r.original {
+                self.acts.push(Act::RenameTo { path: r.path, name: r.text });
+            }
+            return;
+        }
+        self.renaming = Some(r);
+    }
+
+    /// The view scrolls until the current item is in sight (PAN-15). `top`
+    /// is where the first row of the view would be; `row`, the item's.
+    fn scroll_to(&mut self, ui: &egui::Ui, top: f32, row: usize, row_h: f32) {
+        let rect = Rect::from_min_size(pos2(ui.max_rect().left(), top + row as f32 * row_h), vec2(1.0, row_h));
+        ui.scroll_to_rect(rect, None);
+        self.scroll_to_current = false;
     }
 
     fn name_color(&self, e: &Entry) -> Color32 {
@@ -1594,7 +2439,6 @@ impl App {
     /// PAN-39: the list (name, size, modified) and the detailed list (with
     /// type, permissions and owner too), with a title row that sorts.
     fn list_view(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         let t = self.theme.clone();
         let icon = LIST_ICON_SIZES[self.list_zoom];
         let row_h = (icon + 4.0).max(26.0);
@@ -1637,20 +2481,26 @@ impl App {
             self.save_settings();
         }
 
-        let mut activated = None;
-        let mut trashed = None;
         let shown = std::mem::take(&mut self.shown);
+        self.per_row = 1;
+        self.page_rows = ((ui.available_height() / row_h) as usize).max(1);
+        let current = self.selection.current().and_then(|c| shown.iter().position(|e| e.path == c));
         // Only the rows in sight are built (UI-02).
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show_rows(ui, row_h, shown.len(), |ui, range| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                if let (true, Some(row)) = (self.scroll_to_current, current) {
+                    self.scroll_to(ui, ui.max_rect().top() - range.start as f32 * row_h, row, row_h);
+                }
                 for i in range {
                     let e = &shown[i];
                     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                     let p = ui.painter();
                     let mark = rect.shrink(1.0);
-                    if self.selected.as_ref() == Some(&e.path) {
+                    let editing = self.renaming.as_ref().is_some_and(|r| r.path == e.path);
+                    let mut field = None;
+                    if self.selection.contains(&e.path) {
                         p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.accent, 70));
                     } else if resp.hovered() {
                         p.rect_filled(mark, look::RADIUS_SMALL, alpha(t.fg, 18));
@@ -1675,18 +2525,26 @@ impl App {
                         match col {
                             Col::Name => {
                                 let r = Rect::from_min_max(pos2(cell.left() + icon + 10.0, cell.top()), pos2(cell.right() - 6.0, cell.bottom()));
-                                self.text_in(p, r, false, &text, size, color, face);
+                                if editing {
+                                    field = Some(r.expand2(vec2(4.0, -2.0)));
+                                } else {
+                                    self.text_in(p, r, false, &text, size, color, face);
+                                }
                             }
                             Col::Size => self.text_in(p, cell.shrink2(vec2(4.0, 0.0)), true, &text, size, color, face),
                             _ => self.text_in(p, cell.shrink2(vec2(4.0, 0.0)), false, &text, size, color, face),
                         }
                     }
-                    let resp = resp.on_hover_text(self.tip(e));
-                    self.item_clicks(&resp, e, &mut activated, &mut trashed);
+                    match field {
+                        Some(rect) => self.rename_field(ui, rect, false),
+                        None => {
+                            let resp = resp.on_hover_text(self.tip(e));
+                            self.item_clicks(&resp, e, &shown);
+                        }
+                    }
                 }
             });
         self.shown = shown;
-        self.after_clicks(&ctx, activated, trashed);
     }
 
     /// PAN-45: the whole path, and where a link leads.
@@ -1700,7 +2558,6 @@ impl App {
     /// PAN-33: a grid of cells max(icon + 60, 128) wide and icon + 3 lines +
     /// 22 high; the name centred under the icon, on up to three lines.
     fn icon_view(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         let t = self.theme.clone();
         let icon = ICON_SIZES[self.icon_zoom];
         let line_h = self.galley(ui.painter(), "Ág", TEXT, Color32::WHITE, PLAIN).size().y.max((TEXT * 1.42).round());
@@ -1709,20 +2566,25 @@ impl App {
         let per_row = (((ui.available_width() - 12.0) / cell.x).floor() as usize).max(1);
         let rows = self.shown.len().div_ceil(per_row);
 
-        let mut activated = None;
-        let mut trashed = None;
         let shown = std::mem::take(&mut self.shown);
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         ui.add_space(2.0);
+        self.per_row = per_row;
+        self.page_rows = ((ui.available_height() / cell.y) as usize).max(1);
+        let current = self.selection.current().and_then(|c| shown.iter().position(|e| e.path == c));
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show_rows(ui, cell.y, rows, |ui, range| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                if let (true, Some(at)) = (self.scroll_to_current, current) {
+                    self.scroll_to(ui, ui.max_rect().top() - range.start as f32 * cell.y, at / per_row, cell.y);
+                }
                 for row in range {
                     let (band, _) = ui.allocate_exact_size(vec2(ui.available_width(), cell.y), Sense::hover());
                     for (k, e) in shown.iter().skip(row * per_row).take(per_row).enumerate() {
                         let space = Rect::from_min_size(pos2(band.left() + k as f32 * cell.x, band.top()), cell);
-                        let selected = self.selected.as_ref() == Some(&e.path);
+                        let selected = self.selection.contains(&e.path);
+                        let editing = self.renaming.as_ref().is_some_and(|r| r.path == e.path);
                         let mut job = self.job(&e.display_name(), TEXT, self.name_color(e), PLAIN);
                         job.halign = Align::Center;
                         job.wrap = TextWrapping {
@@ -1748,23 +2610,18 @@ impl App {
                             Rect::from_min_size(pos2(space.center().x - icon / 2.0, space.top() + 6.0), vec2(icon, icon)),
                             e,
                         );
-                        p.galley(pos2(space.center().x, space.top() + icon + 10.0), name, self.name_color(e));
-                        let resp = resp.on_hover_text(self.tip(e));
-                        self.item_clicks(&resp, e, &mut activated, &mut trashed);
+                        if editing {
+                            let field = Rect::from_min_size(pos2(space.left() + 3.0, space.top() + icon + 8.0), vec2(cell.x - 6.0, line_h + 6.0));
+                            self.rename_field(ui, field, true);
+                        } else {
+                            p.galley(pos2(space.center().x, space.top() + icon + 10.0), name, self.name_color(e));
+                            let resp = resp.on_hover_text(self.tip(e));
+                            self.item_clicks(&resp, e, &shown);
+                        }
                     }
                 }
             });
         self.shown = shown;
-        self.after_clicks(&ctx, activated, trashed);
-    }
-
-    fn after_clicks(&mut self, ctx: &egui::Context, activated: Option<Entry>, trashed: Option<PathBuf>) {
-        if let Some(e) = activated {
-            self.activate(ctx, &e);
-        }
-        if let Some(p) = trashed {
-            self.trash(ctx, p);
-        }
     }
 
     fn about(&mut self, ctx: &egui::Context) {
@@ -1789,9 +2646,20 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+}
+
+impl App {
+    /// One frame of the window. Apart from `eframe`, so that the tests can
+    /// draw it with no screen.
+    fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        self.take_listings();
+        self.take_listings(&ctx);
+        self.poll_jobs(&ctx);
+        self.refresh_when_due(&ctx);
         self.keys(&ctx);
+        self.renaming_drawn = false;
 
         // WIN-06: «<place> — Luna».
         let place = if Some(&self.path) == self.home.as_ref() {
@@ -1836,6 +2704,16 @@ impl eframe::App for App {
         let r = status.response.rect;
         ui.painter().hline(r.x_range(), r.top() + 0.5, line);
 
+        if !self.jobs.is_empty() {
+            let jobs = egui::Panel::bottom("trabajos")
+                .frame(dark.inner_margin(egui::Margin::symmetric(8, 3)))
+                .show_separator_line(false)
+                .resizable(false)
+                .show(ui, |ui| self.jobs_list(ui));
+            let r = jobs.response.rect;
+            ui.painter().hline(r.x_range(), r.top() + 0.5, line);
+        }
+
         if self.sidebar_visible {
             // SID-13, SID-16: 120 to 300 px, on the side `sidebar/right` says;
             // the line of the divider goes against the content (WIN-04).
@@ -1860,8 +2738,22 @@ impl eframe::App for App {
         if self.about_open {
             self.about(&ctx);
         }
+        self.conflict_dialog(&ctx);
+        self.confirm_delete_dialog(&ctx);
+        if !self.problems.is_empty() {
+            self.problems_window(&ctx);
+        }
+        // An edit whose row is no longer drawn has no field to end it.
+        if !self.renaming_drawn {
+            self.renaming = None;
+        }
+        self.run_acts(&ctx);
     }
 }
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod window_tests;
 
 #[cfg(test)]
 mod tests {

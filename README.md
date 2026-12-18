@@ -243,7 +243,7 @@ con el Luna instalado. Está en desarrollo: **no lo uses todavía para trabajar.
 ```sh
 cargo run                 # abre luna-rs en la carpeta personal
 cargo run -- ~/Descargas  # o en la que le digas
-cargo test                # 39 pruebas
+cargo test                # 70 pruebas
 ```
 
 En Linux hacen falta las bibliotecas habituales de una ventana winit/glow (Wayland o
@@ -251,20 +251,23 @@ X11, libxkbcommon y OpenGL).
 
 **Qué hay:** la ventana de Luna 1.5.1 (cabecera con el menú, barra de ruta, barra
 lateral con lugares, marcadores y dispositivos, barra de estado), las vistas de iconos,
-lista y lista detallada, ordenar, filtrar por nombre, archivos ocultos, abrir, mover a
-la papelera, español e inglés, y 56 temas: los de Julio (Indra claro y oscuro, CWP), los
+lista y lista detallada, ordenar, filtrar por nombre, archivos ocultos, seleccionar
+varios (Ctrl, Mayús, teclado), abrir, renombrar (F2), carpeta nueva, copiar, cortar y
+pegar con progreso y preguntando en los conflictos, mover a la papelera, eliminar
+definitivamente, la carpeta se actualiza sola cuando cambia, español e inglés, y 56 temas: los de Julio (Indra claro y oscuro, CWP), los
 libres de siempre (Catppuccin, Nord, Tokyo Night, Gruvbox, Dracula, Solarized…) y las
 paletas de Omarchy, además de seguir el tema del sistema. Los iconos salen del tema de
 iconos del escritorio y, si falta alguno, de los Yaru incluidos.
 
-**Qué falta:** casi todo lo demás de «Qué hace». Copiar, mover y deshacer, pestañas,
+**Qué falta:** casi todo lo demás de «Qué hace». Deshacer, arrastrar y soltar, pestañas,
 vista dividida, terminal, vista previa, servidores, buscar, Recientes y Destacados, las
-vistas compacta, de árbol y de columnas, arrastrar y soltar, y la ventana de ajustes.
+vistas compacta, de árbol y de columnas, y la ventana de ajustes.
 Lo que ya se ve en la ventana pero aún no funciona aparece atenuado o avisa de ello.
 
 **Dónde se ha probado:** solo en Linux (NixOS, Wayland). En Windows y macOS no se ha
-compilado ni ejecutado todavía. Las pruebas son de la lógica (listar, ordenar, formatos,
-ajustes, temas, iconos); no hay pruebas que manejen la ventana.
+compilado ni ejecutado todavía. Las pruebas cubren la lógica (listar, ordenar, formatos,
+ajustes, temas, iconos, nombres) y, sin pantalla, la ventana manejada con clics y teclas
+(seleccionar, renombrar, carpeta nueva, vigilar la carpeta, copiar y pegar, conflictos).
 
 | Carpeta | Qué contiene |
 |---|---|
@@ -273,7 +276,8 @@ ajustes, temas, iconos); no hay pruebas que manejen la ventana.
 | `crates/luna-ui` | La ventana (egui). |
 | `crates/luna` | El ejecutable `luna-rs`. |
 
-El estado al detalle, las decisiones tomadas y en qué no coinciden los requisitos con
+Lo que falta para igualar a Luna 1.5.1, punto por punto y en el orden en que se hará,
+está en [docs/TODO.md](docs/TODO.md). El estado al detalle, las decisiones tomadas y en qué no coinciden los requisitos con
 Luna 1.5.1 están en [docs/RUST-PLAN.md](docs/RUST-PLAN.md) (en inglés).
 
 ## Especificación

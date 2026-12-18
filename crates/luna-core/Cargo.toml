@@ -14,3 +14,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 icu_collator = "2"
 icu_locale_core = "2"
 unicode-normalization = "0.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# A rename that never replaces (renameat2), without writing unsafe ourselves.
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }

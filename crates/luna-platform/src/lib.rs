@@ -5,6 +5,8 @@
 //! already cover Linux, Windows and macOS. Each function is the seam where a
 //! system-specific one goes when Luna needs more than the crate gives.
 
+pub mod watch;
+
 use std::path::{Path, PathBuf};
 
 /// A folder the sidebar offers.

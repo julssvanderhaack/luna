@@ -97,6 +97,19 @@ pub fn date(secs: i64, style: DateStyle, lang: Lang) -> String {
     }
 }
 
+/// OPS-23: `d MMM yyyy HH:mm`, with the month in Luna's language.
+pub fn date_full(secs: i64, lang: Lang) -> String {
+    match Local.timestamp_opt(secs, 0).single() {
+        Some(when) if secs > 0 => date_full_at(when, lang),
+        _ => String::new(),
+    }
+}
+
+pub fn date_full_at<Tz: TimeZone>(when: DateTime<Tz>, lang: Lang) -> String {
+    let month = if lang == Lang::Es { MONTHS_ES } else { MONTHS_EN }[when.month0() as usize];
+    format!("{} {month} {} {:02}:{:02}", when.day(), when.year(), when.hour(), when.minute())
+}
+
 /// The same, with «now» given: what the tests use.
 pub fn date_at<Tz: TimeZone>(when: DateTime<Tz>, now: DateTime<Tz>, style: DateStyle, lang: Lang) -> String {
     let es = lang == Lang::Es;

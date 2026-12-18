@@ -10,6 +10,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+notify = "9"
 dirs = "6"
 open = "5"
 trash = "5"
