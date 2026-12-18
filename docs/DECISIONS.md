@@ -1,0 +1,36 @@
+# luna-rs: decisions
+
+What was decided, by whom, why, and how to undo it. Newest at the end.
+Decisions Ditto (the assistant) took alone are marked **(Ditto)**, to be
+looked over and corrected.
+
+## 2026-12-18
+
+- **Marshtomp only, no GitHub yet** (Jenny). The branch `luna-rs` is pushed to
+  Marshtomp. `.github/workflows/rust.yml` stays out of the commits and nothing
+  goes to GitHub, so Windows and macOS builds remain unverified.
+- **Own settings file for now, same format as Luna** (Jenny). luna-rs reads and
+  writes `luna-rs/luna.conf` in the config folder, never Luna 1.5.1's
+  `luna/luna.conf`. The format (keys, Qt lists, tags/starred/recent) must stay
+  exactly Luna's, because later the folder will be switched to Luna's own.
+  Undo: `luna_platform::config_file()`.
+- **flake.nix may grow** (Jenny) when a feature needs a system library or a
+  test needs a tool; each addition is listed here.
+  - `git` in `nativeCheckInputs` and in the dev shell: the tests of `git.rs`
+    and `gitmenu.rs` make repositories of their own.
+- **Commits made while Jenny sleeps are unsigned** (Jenny allowed it for the
+  night of 2026-12-18). Each says `Unsigned: made overnight` in its message.
+- **Helpers**: Opus 5.5, two at a time at most, each one's work reviewed before
+  the next starts (Jenny). After a usage-limit stop, nothing restarts until
+  the morning (Jenny).
+- **Types: the system's database first, the built-in table elsewhere** (Ditto).
+  Where `shared-mime-info` is installed, the Type column, icons, sorting and
+  grouping use it; on Windows, macOS and in the tests the short table of
+  `kind.rs` is used. A broken link stays «enlace simbólico» (`inode/symlink`),
+  not the type its name suggests. Undo: `kind::use_database` in
+  `luna-ui/src/lib.rs`.
+- **`toolbar/layout` normalisation follows SET-06 step by step** (Ditto): a
+  `|` left at the end of what the file had stays when missing items are added
+  after it (`back | path menu | -forward -up -search`).
+- **One zip library version** (Ditto): `luna-media` was moved from zip 2 to
+  zip 9.10, the one `luna-core` uses.

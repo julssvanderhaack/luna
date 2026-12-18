@@ -250,6 +250,16 @@ enum Act {
     Choose(PathBuf),
     /// PAN-18, PAN-42: a folder of the tree opens or closes in its place.
     Unfold(PathBuf),
+    #[allow(dead_code)] // until ui_open.rs asks for something
+    UiOpen(ui_open::Act),
+    #[allow(dead_code)] // until ui_places.rs asks for something
+    UiPlaces(ui_places::Act),
+    #[allow(dead_code)] // until ui_search.rs asks for something
+    UiSearch(ui_search::Act),
+    #[allow(dead_code)] // until ui_media.rs asks for something
+    UiMedia(ui_media::Act),
+    #[allow(dead_code)] // until ui_tools.rs asks for something
+    UiTools(ui_tools::Act),
 }
 
 /// What a job is for, which decides where its result is recorded.
@@ -479,6 +489,11 @@ pub struct App {
     about_open: bool,
     /// A message for the status bar; it stays until the next change (STA-07).
     note: Option<String>,
+    ui_open: ui_open::State,
+    ui_places: ui_places::State,
+    ui_search: ui_search::State,
+    ui_media: ui_media::State,
+    ui_tools: ui_tools::State,
 }
 
 impl App {
@@ -614,6 +629,11 @@ impl App {
             path_focus: false,
             about_open: false,
             note: None,
+            ui_open: Default::default(),
+            ui_places: Default::default(),
+            ui_search: Default::default(),
+            ui_media: Default::default(),
+            ui_tools: Default::default(),
             settings,
             settings_file,
         };
@@ -1292,6 +1312,11 @@ impl App {
                     }
                 }
                 Act::Redo => self.redo(ctx),
+                Act::UiOpen(act) => self.ui_open_act(ctx, act),
+                Act::UiPlaces(act) => self.ui_places_act(ctx, act),
+                Act::UiSearch(act) => self.ui_search_act(ctx, act),
+                Act::UiMedia(act) => self.ui_media_act(ctx, act),
+                Act::UiTools(act) => self.ui_tools_act(ctx, act),
             }
         }
     }
@@ -1996,6 +2021,9 @@ impl App {
     fn keys(&mut self, ctx: &egui::Context) {
         // A question on screen takes the keys.
         if self.asking.is_some() || self.confirm_delete.is_some() {
+            return;
+        }
+        if self.ui_open_keys(ctx) || self.ui_places_keys(ctx) || self.ui_search_keys(ctx) || self.ui_media_keys(ctx) || self.ui_tools_keys(ctx) {
             return;
         }
         let pressed = |m: egui::Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
@@ -3072,6 +3100,11 @@ impl App {
             if self.menu_row(ui, "check", self.t("Seleccionar todo"), "Ctrl+A", true) {
                 self.acts.push(Act::SelectAll);
             }
+            self.ui_open_folder_menu(ui);
+            self.ui_places_folder_menu(ui);
+            self.ui_search_folder_menu(ui);
+            self.ui_media_folder_menu(ui);
+            self.ui_tools_folder_menu(ui);
         });
         match self.view {
             View::Icons => self.icon_view(ui),
@@ -3176,6 +3209,11 @@ impl App {
             if self.menu_row(ui, "open", self.t("Crear enlace"), "", !self.in_trash()) {
                 self.acts.push(Act::Link);
             }
+            self.ui_open_item_menu(ui, e);
+            self.ui_places_item_menu(ui, e);
+            self.ui_search_item_menu(ui, e);
+            self.ui_media_item_menu(ui, e);
+            self.ui_tools_item_menu(ui, e);
             self.menu_line(ui);
             if self.menu_row(ui, "trash", self.t("Mover a la papelera"), "Supr", true) {
                 self.acts.push(Act::TrashSelected);
@@ -3304,7 +3342,7 @@ impl App {
             Col::Name => e.display_name(),
             Col::Size if e.is_dir => format::item_count(e.items, self.lang),
             Col::Size => e.size.map(|s| format::size(s, self.size_iec, self.lang)).unwrap_or_default(),
-            Col::Type => kind::description(e, self.lang).to_string(),
+            Col::Type => kind::description(e, self.lang),
             Col::Modified => format::date(e.mtime, self.dates, self.lang),
             Col::Perms => format::permissions(e.mode, e.is_link, e.is_dir),
             Col::Owner => self.owner(e),
@@ -3592,6 +3630,11 @@ impl App {
             app.refresh_when_due(&ctx);
         });
         self.poll_jobs(&ctx);
+        self.ui_open_poll(&ctx);
+        self.ui_places_poll(&ctx);
+        self.ui_search_poll(&ctx);
+        self.ui_media_poll(&ctx);
+        self.ui_tools_poll(&ctx);
         self.refresh_when_due(&ctx);
         self.keys(&ctx);
         self.renaming_drawn = false;
@@ -3681,6 +3724,12 @@ impl App {
         if !self.problems.is_empty() {
             self.problems_window(&ctx);
         }
+        self.ui_open_windows(&ctx);
+        self.ui_places_windows(&ctx);
+        self.ui_search_windows(&ctx);
+        self.ui_media_windows(&ctx);
+        self.ui_tools_windows(&ctx);
+
         // An edit whose row is no longer drawn has no field to end it.
         if !self.renaming_drawn {
             self.renaming = None;
@@ -3691,6 +3740,16 @@ impl App {
 
 #[path = "panes.rs"]
 mod panes;
+#[path = "ui_media.rs"]
+mod ui_media;
+#[path = "ui_open.rs"]
+mod ui_open;
+#[path = "ui_places.rs"]
+mod ui_places;
+#[path = "ui_search.rs"]
+mod ui_search;
+#[path = "ui_tools.rs"]
+mod ui_tools;
 #[path = "views.rs"]
 mod views;
 

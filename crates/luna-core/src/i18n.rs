@@ -49,7 +49,16 @@ pub fn tr(lang: Lang, es: &'static str) -> &'static str {
     if lang == Lang::Es {
         return es;
     }
-    EN.iter().find(|(k, _)| *k == es).map(|(_, v)| *v).unwrap_or(es)
+    EN.iter()
+        .chain(crate::i18n_tools::EN)
+        .chain(crate::i18n_ui_open::EN)
+        .chain(crate::i18n_ui_places::EN)
+        .chain(crate::i18n_ui_search::EN)
+        .chain(crate::i18n_ui_media::EN)
+        .chain(crate::i18n_ui_tools::EN)
+        .find(|(k, _)| *k == es)
+        .map(|(_, v)| *v)
+        .unwrap_or(es)
 }
 
 const EN: &[(&str, &str)] = &[
@@ -231,4 +240,108 @@ const EN: &[(&str, &str)] = &[
     ("Abrir en pestaña nueva", "Open in a new tab"),
     ("Abrir en el otro panel", "Open in the other panel"),
     ("Cerrar pestaña (Ctrl+W)", "Close tab (Ctrl+W)"),
+    // Search (SRCH), the «Filtros» menu (PAN-67).
+    ("Buscando… %1 resultados", "Searching… %1 results"),
+    ("%1 resultados", "%1 results"),
+    ("%1 resultados o más", "%1 results or more"),
+    ("Sin resultados", "No results"),
+    (
+        "Para buscar dentro de los archivos hace falta ripgrep (rg).",
+        "Searching inside files needs ripgrep (rg).",
+    ),
+    ("Filtros", "Filters"),
+    ("En cualquier fecha", "Any date"),
+    ("Hoy", "Today"),
+    ("Últimos 7 días", "Last 7 days"),
+    ("Últimos 30 días", "Last 30 days"),
+    ("Este año", "This year"),
+    ("7 días", "7 days"),
+    ("30 días", "30 days"),
+    ("este año", "this year"),
+    ("Cualquier tamaño", "Any size"),
+    ("Menos de 1 MB", "Less than 1 MB"),
+    ("Más de 1 MB", "More than 1 MB"),
+    ("Más de 100 MB", "More than 100 MB"),
+    ("Más de 1 GB", "More than 1 GB"),
+    // Duplicates (DUP).
+    ("Buscando…", "Searching…"),
+    ("Buscando… %1 archivos vistos", "Searching… %1 files looked at"),
+    ("No hay archivos repetidos.", "There are no repeated files."),
+    (
+        "%1 grupos de archivos iguales; quitando las copias se liberarían %2.",
+        "%1 groups of identical files; removing the copies would free %2.",
+    ),
+    ("%1 copias · %2 cada una", "%1 copies · %2 each"),
+    // Batch rename (REN).
+    ("Foto {n}", "Photo {n}"),
+    ("El nombre queda vacío.", "The name ends up empty."),
+    ("Ese nombre no se puede usar.", "That name cannot be used."),
+    ("Dos elementos acabarían con el mismo nombre.", "Two items would end up with the same name."),
+    ("Hay nombres que no se pueden usar (en rojo)", "Some names cannot be used (in red)"),
+    ("No se pudieron renombrar:", "Couldn't rename:"),
+    ("ahora se llama", "it is now called"),
+    // Colour tags (TAG-01).
+    ("Rojo", "Red"),
+    ("Naranja", "Orange"),
+    ("Amarillo", "Yellow"),
+    ("Verde", "Green"),
+    ("Azul", "Blue"),
+    ("Morado", "Purple"),
+    ("Gris", "Grey"),
+    // Virtual places (VIRT-05).
+    ("No has abierto archivos últimamente", "You have not opened any files lately"),
+    ("Nada destacado todavía: clic derecho → Destacar", "Nothing starred yet: right click → Star"),
+    ("Nada lleva esta etiqueta: clic derecho → Etiqueta", "Nothing has this tag: right click → Tag"),
+    // Grouping the icon view (GRP-01 to 03).
+    ("Sin agrupar", "No grouping"),
+    ("Fecha de modificación", "Date modified"),
+    ("Carpetas", "Folders"),
+    ("Hojas de cálculo", "Spreadsheets"),
+    ("Presentaciones", "Presentations"),
+    ("Código", "Code"),
+    ("Comprimidos", "Archives"),
+    ("Imágenes de disco", "Disk images"),
+    ("Paquetes", "Packages"),
+    ("Programas", "Programs"),
+    ("Tipos de letra", "Fonts"),
+    ("Bases de datos", "Databases"),
+    ("Otros", "Other"),
+    ("Hoy", "Today"),
+    ("Ayer", "Yesterday"),
+    ("Esta semana", "This week"),
+    ("Este mes", "This month"),
+    ("Este año", "This year"),
+    ("Sin fecha", "No date"),
+    // The trash as a place (VIRT-18, OPS-43, OPS-44).
+    (
+        "Papelera: los elementos se pueden restaurar a su ubicación original.",
+        "Trash: items can be restored to where they were.",
+    ),
+    ("Vaciar papelera", "Empty the trash"),
+    (
+        "¿Eliminar definitivamente todo lo que hay en la papelera?",
+        "Delete for good everything in the trash?",
+    ),
+    ("La papelera está vacía", "The trash is empty"),
+    ("Restaurar", "Restore"),
+    ("No se sabe de dónde vino", "Nothing says where this came from:"),
+    ("Vaciando la papelera", "Emptying the trash"),
+    ("Restaurando", "Restoring"),
+    (
+        "Este sistema no deja a los programas hacer eso con su papelera.",
+        "This system does not let programs do that with its trash.",
+    ),
+    ("Nunca", "Never"),
+    ("Lo que lleve más de", "What has been there for more than"),
+    ("días", "days"),
+    // Devices (SID-08, SID-09, SID-22, SID-24).
+    ("Volumen de", "Volume of"),
+    ("sin montar (clic para montar)", "not mounted (click to mount)"),
+    ("No se pudo montar", "Could not mount"),
+    ("No se pudo expulsar", "Could not eject"),
+    (
+        "Montar y expulsar dispositivos no está disponible en este sistema.",
+        "Mounting and ejecting devices is not available on this system.",
+    ),
+    ("no es un dispositivo.", "is not a device."),
 ];

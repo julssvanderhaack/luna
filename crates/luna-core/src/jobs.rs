@@ -87,7 +87,7 @@ impl Control {
         self.progress.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
-    fn update(&self, change: impl FnOnce(&mut Progress)) {
+    pub(crate) fn update(&self, change: impl FnOnce(&mut Progress)) {
         if let Ok(mut p) = self.progress.lock() {
             change(&mut p);
         }

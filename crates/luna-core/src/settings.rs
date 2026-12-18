@@ -66,66 +66,22 @@ impl Ini {
         self.get(key).unwrap_or_default().to_string()
     }
 
-    /// A list of texts as Qt writes it: `a, b`, each in quotes when it has
-    /// a comma or the like, `@Invalid()` when empty.
+    /// VIRT-21: a list as Qt writes it. A key that is not there, an empty
+    /// value and `@Invalid()` are all the empty list.
     pub fn list(&self, key: &str) -> Vec<String> {
-        let raw = self.get(key).unwrap_or_default();
-        if raw.is_empty() || raw == "@Invalid()" {
-            return Vec::new();
-        }
-        let (mut out, mut item, mut quoted, mut was_quoted) = (Vec::new(), String::new(), false, false);
-        let mut chars = raw.chars().peekable();
-        while let Some(ch) = chars.next() {
-            match ch {
-                '"' => {
-                    quoted = !quoted;
-                    was_quoted = true;
-                }
-                '\\' => match chars.next() {
-                    Some('n') => item.push('\n'),
-                    Some('t') => item.push('\t'),
-                    Some('x') => {
-                        let mut code = 0u32;
-                        while let Some(d) = chars.peek().and_then(|c| c.to_digit(16)) {
-                            code = code * 16 + d;
-                            chars.next();
-                        }
-                        item.extend(char::from_u32(code));
-                    }
-                    Some(other) => item.push(other),
-                    None => {}
-                },
-                ',' if !quoted => {
-                    out.push(if was_quoted { item.clone() } else { item.trim().to_string() });
-                    item.clear();
-                    was_quoted = false;
-                }
-                // Blanks around an item are not part of it.
-                c if c.is_whitespace() && !quoted && (was_quoted || item.is_empty()) => {}
-                _ => item.push(ch),
-            }
-        }
-        out.push(if was_quoted { item } else { item.trim().to_string() });
-        out
+        qt_list_decode(self.get(key).unwrap_or_default())
     }
 
     pub fn set_list(&mut self, key: &str, items: &[String]) {
-        if items.is_empty() {
-            self.set(key, "@Invalid()");
-            return;
+        self.set(key, qt_list_encode(items));
+    }
+
+    /// Takes a key out of the file.
+    pub fn remove(&mut self, key: &str) {
+        let (g, k) = Ini::split(key);
+        if let Some(group) = self.groups.get_mut(g) {
+            group.remove(k);
         }
-        let one = |item: &String| {
-            let plain = !item.is_empty() && item.trim() == item && !item.chars().any(|c| ",;=\"\\".contains(c) || c.is_control());
-            if plain {
-                item.clone()
-            } else {
-                format!(
-                    "\"{}\"",
-                    item.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t")
-                )
-            }
-        };
-        self.set(key, items.iter().map(one).collect::<Vec<_>>().join(", "));
     }
 
     pub fn set(&mut self, key: &str, value: impl ToString) {
@@ -172,6 +128,152 @@ impl Ini {
         }
         result
     }
+}
+
+/// Reads the file again, changes it and writes it back at once: for what
+/// is saved the moment it changes (TAG-02) in a file another Luna may have
+/// written to since it was last read. `change` says whether anything did.
+pub fn update(path: &Path, change: impl FnOnce(&mut Ini) -> bool) -> std::io::Result<()> {
+    let mut ini = Ini::load(path);
+    if change(&mut ini) {
+        ini.save(path)?;
+    }
+    Ok(())
+}
+
+/// VIRT-21: a list of texts as Qt's QSettings writes one in an INI file:
+/// `, ` between them; double quotes round one that has `,`, `;` or `=` or
+/// that starts or ends with a space; `\\` and `\"` escaped; an empty list is
+/// `@Invalid()`, and a list of one is that text alone.
+pub fn qt_list_encode(items: &[String]) -> String {
+    if items.is_empty() {
+        return "@Invalid()".to_string();
+    }
+    let mut out = String::new();
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        // Qt keeps a leading `@` for its own types: a text that has one gets another.
+        let doubled;
+        let item = if item.starts_with('@') {
+            doubled = format!("@{item}");
+            &doubled
+        } else {
+            item
+        };
+        let start = out.len();
+        let mut quotes = item.is_empty() || item.starts_with(' ') || item.ends_with(' ');
+        // After `\x1f` a digit would be read as part of the number: it is escaped too.
+        let mut after_hex = false;
+        for c in item.chars() {
+            quotes |= matches!(c, ';' | ',' | '=');
+            if after_hex && c.is_ascii_hexdigit() {
+                out.push_str(&format!("\\x{:x}", c as u32));
+                continue;
+            }
+            after_hex = false;
+            match c {
+                '\0' => {
+                    out.push_str("\\0");
+                    after_hex = true;
+                }
+                '\x07' => out.push_str("\\a"),
+                '\x08' => out.push_str("\\b"),
+                '\x0c' => out.push_str("\\f"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '\x0b' => out.push_str("\\v"),
+                '"' | '\\' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                c if (c as u32) < 0x20 => {
+                    out.push_str(&format!("\\x{:x}", c as u32));
+                    after_hex = true;
+                }
+                c => out.push(c),
+            }
+        }
+        if quotes {
+            out.insert(start, '"');
+            out.push('"');
+        }
+    }
+    out
+}
+
+/// The other way round. It takes what Qt 5 wrote too (`\xf1` for «ñ»).
+pub fn qt_list_decode(raw: &str) -> Vec<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw == "@Invalid()" {
+        return Vec::new();
+    }
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = Vec::new();
+    let mut item = String::new();
+    let mut in_quotes = false;
+    // How much of `item` came quoted or escaped: spaces before there are
+    // part of the text, spaces after it are only the file's.
+    let mut kept = 0;
+    let mut finish = |item: &mut String, kept: &mut usize| {
+        while item.len() > *kept && item.ends_with([' ', '\t']) {
+            item.pop();
+        }
+        let text = std::mem::take(item);
+        out.push(text.strip_prefix("@@").map(|rest| format!("@{rest}")).unwrap_or(text));
+        *kept = 0;
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        match c {
+            '"' => {
+                in_quotes = !in_quotes;
+                kept = item.len();
+            }
+            '\\' => {
+                let Some(&e) = chars.get(i) else { break };
+                i += 1;
+                let plain = match e {
+                    'a' => Some('\x07'),
+                    'b' => Some('\x08'),
+                    'f' => Some('\x0c'),
+                    'n' => Some('\n'),
+                    'r' => Some('\r'),
+                    't' => Some('\t'),
+                    'v' => Some('\x0b'),
+                    '"' | '?' | '\'' | '\\' => Some(e),
+                    _ => None,
+                };
+                if let Some(p) = plain {
+                    item.push(p);
+                } else if e == 'x' || e.is_digit(8) {
+                    // A number: every digit that follows belongs to it.
+                    let radix = if e == 'x' { 16 } else { 8 };
+                    let mut value = if e == 'x' { 0 } else { e.to_digit(8).unwrap_or(0) };
+                    while let Some(d) = chars.get(i).and_then(|d| d.to_digit(radix)) {
+                        value = value.saturating_mul(radix).saturating_add(d);
+                        i += 1;
+                    }
+                    item.push(char::from_u32(value).unwrap_or('\u{fffd}'));
+                }
+                // Any other escape is nothing, as in Qt.
+                kept = item.len();
+            }
+            ',' if !in_quotes => {
+                finish(&mut item, &mut kept);
+                while chars.get(i).is_some_and(|c| matches!(c, ' ' | '\t')) {
+                    i += 1;
+                }
+            }
+            c => item.push(c),
+        }
+    }
+    finish(&mut item, &mut kept);
+    out
 }
 
 #[cfg(test)]
@@ -227,6 +329,71 @@ mod tests {
         // Same layout as Qt's: nothing but the changed lines differs.
         let untouched = Ini::parse(REAL).to_text();
         assert_eq!(untouched, REAL);
+    }
+
+    /// The example of VIRT-21, and what else Qt does.
+    #[test]
+    fn virt_21_lists_as_qt_writes_them() {
+        let list = |items: &[&str]| -> Vec<String> { items.iter().map(|s| s.to_string()).collect() };
+        let example = list(&["/a b", "/c,d", "/ñ;x", "/q\"w"]);
+        let text = r#"/a b, "/c,d", "/ñ;x", /q\"w"#;
+        assert_eq!(qt_list_encode(&example), text);
+        assert_eq!(qt_list_decode(text), example);
+        // Empty, and one alone.
+        assert_eq!(qt_list_encode(&[]), "@Invalid()");
+        assert_eq!(qt_list_decode("@Invalid()"), list(&[]));
+        assert_eq!(qt_list_decode(""), list(&[]));
+        assert_eq!(qt_list_encode(&list(&["/home/ana/Manual nuevo.pdf"])), "/home/ana/Manual nuevo.pdf");
+        assert_eq!(
+            qt_list_decode("1792854137265|/home/ana/Manual nuevo.pdf"),
+            list(&["1792854137265|/home/ana/Manual nuevo.pdf"])
+        );
+        // Everything awkward survives the round trip.
+        let awkward = list(&[
+            "/con\\barra",
+            " /espacio delante",
+            "/detrás ",
+            "/a=b",
+            "@raro",
+            "/salto\nde línea",
+            "/\u{1}1",
+            "",
+            "/日本",
+        ]);
+        let written = qt_list_encode(&awkward);
+        assert_eq!(qt_list_decode(&written), awkward);
+        assert!(written.contains(r#"" /espacio delante""#) && written.contains("@@raro") && written.contains(r"\x1\x31"));
+        // What Qt 5 wrote, and spaces that are only the file's.
+        assert_eq!(qt_list_decode(r"/a\xf1o ,  /b  "), list(&["/año", "/b"]));
+        // In the file, through `Ini`.
+        let mut ini = Ini::parse("[starred]\npaths=/a b, \"/c,d\"\n");
+        assert_eq!(ini.list("starred/paths"), list(&["/a b", "/c,d"]));
+        assert_eq!(ini.list("tags/paths"), list(&[]));
+        ini.set_list("tags/paths", &list(&["0|/x=y"]));
+        assert_eq!(Ini::parse(&ini.to_text()).list("tags/paths"), list(&["0|/x=y"]));
+    }
+
+    #[test]
+    fn tag_02_update_reads_the_file_again() {
+        let dir = std::env::temp_dir().join(format!("luna-core-ini-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("luna.conf");
+        let mut stale = Ini::default();
+        stale.set("view/mode", 1);
+        stale.save(&file).unwrap();
+        // Another program changes the file after it was read…
+        let mut other = Ini::load(&file);
+        other.set("view/mode", 2);
+        other.save(&file).unwrap();
+        // …and its change is still there after ours.
+        update(&file, |ini| {
+            ini.set("tags/paths", "0|/a");
+            true
+        })
+        .unwrap();
+        let now = Ini::load(&file);
+        assert_eq!((now.int("view/mode", 0), now.get("tags/paths")), (2, Some("0|/a")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

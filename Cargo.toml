@@ -2,7 +2,7 @@
 # one until this reaches parity: see docs/RUST-PLAN.md.
 [workspace]
 resolver = "2"
-members = ["crates/luna-core", "crates/luna-platform", "crates/luna-dnd", "crates/luna-ui", "crates/luna"]
+members = ["crates/luna-core", "crates/luna-platform", "crates/luna-dnd", "crates/luna-media", "crates/luna-ui", "crates/luna"]
 
 [workspace.package]
 version = "2.0.0-dev"

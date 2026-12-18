@@ -10,10 +10,20 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+bzip2 = "0.6.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# BLAKE2b-256, to tell equal files (DUP-02).
+blake2 = "0.10"
 icu_collator = "2"
 icu_locale_core = "2"
+# Find and replace in a batch rename (REN-03).
+regex = "1"
+flate2 = "1.1.11"
+lzma-rust2 = "0.26.1"
+ruzstd = "0.9.1"
+tar = { version = "0.4.47", default-features = false }
 unicode-normalization = "0.1"
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # A rename that never replaces (renameat2), without writing unsafe ourselves.

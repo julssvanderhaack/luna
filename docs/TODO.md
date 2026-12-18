@@ -12,6 +12,24 @@ was tried in the window.
 or `luna-ui`; what the system does differently goes behind `luna-platform`,
 and where Windows or macOS cannot do it the entry is hidden there, not broken.
 
+
+> **Logic that is written and tested but not in the window yet** (2026-12-18).
+> An item below is ticked only once it works in the window; these modules are
+> what the remaining items build on:
+>
+> - `luna-core`: `mime` (shared-mime-info), `search`, `dupes`, `batch`, `jump`,
+>   `marks` (tags, starred), `virt`, `recent`, `group`, `archive`, `gpg`, `git`,
+>   `gitmenu`, `images`, `compare`, `actions`, `proc`.
+> - `luna-platform`: `apps` (desktop entries, «Abrir con», defaults), `run`,
+>   `trashbin` (the trash as a place), `devices` (mount, eject), `private`.
+> - `luna-media` (new crate): thumbnails and their cache, EXIF, audio and video
+>   facts, the clip, PDF, office documents, fonts, the data of the preview.
+>
+> Known loose ends: `luna-media::archive`/`run` repeat part of
+> `luna-core::archive`/`proc` and should become one; 7z, rar, unrar,
+> ffmpegthumbnailer and soffice were never run for real; nothing of this was
+> compiled for Windows or macOS.
+
 ## 0. Already there
 
 - [x] Listing in another thread, stale answers dropped (MOD-01 to 04, GEN-02, GEN-03)
@@ -56,7 +74,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Columns view: a column for each folder chosen, with the arrows going through them (PAN-18, 43). Missing: columns that resize; the rubber band
 - [~] Sorting by type, permissions and owner (PAN-41). Missing: columns that move and resize (PAN-39)
 - [ ] Typing to jump to a name; scroll kept per folder (PAN «Navegación», «Desplazamiento»)
-- [ ] MIME type from the system's database, not the extension (MOD-17 to 20)
+- [~] MIME type from the system's database, not the extension (MOD-16 to 20): the Type column, the icons, sorting and grouping use it where the system has one. Missing: looking inside files that have no extension (MOD-08, 09, 17), which needs the second pass of the lister
 - [ ] Open with…, and making an application the default (APP)
 - [ ] Programs and scripts: run, run in a terminal, open (PAN-23)
 - [ ] Properties: general, permissions (PRO)

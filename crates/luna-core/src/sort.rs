@@ -98,7 +98,7 @@ pub fn sort(entries: &mut [Entry], order: Order, names: &NameOrder) {
             Column::Size => a.sort_size().cmp(&b.sort_size()),
             Column::Modified => a.mtime.cmp(&b.mtime),
             // By what the column says, in the language it says it.
-            Column::Type => names.compare(crate::kind::description(a, names.1), crate::kind::description(b, names.1)),
+            Column::Type => names.compare(&crate::kind::description(a, names.1), &crate::kind::description(b, names.1)),
             Column::Permissions => crate::format::permissions(a.mode, a.is_link, a.is_dir).cmp(&crate::format::permissions(b.mode, b.is_link, b.is_dir)),
             Column::Owner => a.uid.cmp(&b.uid),
         };
@@ -194,8 +194,8 @@ mod tests {
         // Ties go by name (PAN-41); folders first all the same.
         sort(&mut v, by(Column::Type), &order);
         assert_eq!(names(&v)[0], "z");
-        let kinds: Vec<&str> = v.iter().map(|e| crate::kind::description(e, Lang::Es)).collect();
-        assert!(kinds[1..].windows(2).all(|w| order.compare(w[0], w[1]) != Ordering::Greater), "{kinds:?}");
+        let kinds: Vec<String> = v.iter().map(|e| crate::kind::description(e, Lang::Es)).collect();
+        assert!(kinds[1..].windows(2).all(|w| order.compare(&w[0], &w[1]) != Ordering::Greater), "{kinds:?}");
         sort(&mut v, by(Column::Permissions), &order);
         assert_eq!(names(&v), ["z", "b.txt", "a.png", "a.txt"]);
         sort(&mut v, by(Column::Owner), &order);

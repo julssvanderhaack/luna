@@ -39,6 +39,8 @@ pub fn run(start: Vec<PathBuf>) -> Result<(), String> {
             ctx.request_repaint();
         }
     });
+    // MOD-16: the system's own list of file types, where it has one.
+    luna_core::kind::use_database(luna_core::mime::MimeDb::load(&luna_platform::mime_dirs()));
     let mut window = eframe::create_native(
         "luna-rs",
         options,

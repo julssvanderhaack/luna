@@ -38,6 +38,8 @@
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ pkgs.pkg-config ];
           buildInputs = windowLibs pkgs;
+          # The tests of git make repositories of their own with it.
+          nativeCheckInputs = [ pkgs.git ];
           preCheck = "export HOME=$TMPDIR";
           # The Yaru icons Luna ships: what the desktop's icon theme lacks is
           # taken from them (looked up at <bin>/../share/luna/icons).
@@ -71,7 +73,7 @@
       # window libraries.
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ cargo rustc rustfmt clippy pkg-config ];
+          packages = with pkgs; [ cargo rustc rustfmt clippy pkg-config git ];
           buildInputs = windowLibs pkgs;
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (windowLibs pkgs);
         };

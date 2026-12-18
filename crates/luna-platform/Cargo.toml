@@ -10,6 +10,11 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+# Names that are free, moving across disks and deleting with progress: the
+# trash uses the same code as every other job.
+luna-core = { path = "../luna-core" }
+# The dates of the trash (`DeletionDate`), in local time.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 notify = "9"
 dirs = "6"
@@ -20,3 +25,7 @@ sysinfo = { version = "0.37", default-features = false, features = ["disk"] }
 [target.'cfg(unix)'.dependencies]
 # getpwuid without writing unsafe ourselves.
 uzers = { version = "0.12", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# setpriority for the search thread (SRCH-07), without writing unsafe ourselves.
+rustix = { version = "1", default-features = false, features = ["std", "process", "thread"] }

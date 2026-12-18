@@ -243,7 +243,7 @@ con el Luna instalado. Está en desarrollo: **no lo uses todavía para trabajar.
 ```sh
 cargo run                 # abre luna-rs en la carpeta personal
 cargo run -- ~/Descargas  # o en la que le digas
-cargo test                # 91 pruebas
+cargo test                # 459 pruebas
 ```
 
 En Linux hacen falta las bibliotecas habituales de una ventana winit/glow (Wayland o
@@ -275,6 +275,7 @@ ajustes, temas, iconos, nombres) y, sin pantalla, la ventana manejada con clics 
 | `crates/luna-core` | Listar, ordenar, filtrar, formatos, ajustes y temas. No sabe nada de ventanas ni del sistema. |
 | `crates/luna-platform` | Lo que se pide al sistema: carpetas del usuario, volúmenes, papelera, abrir archivos. |
 | `crates/luna-dnd` | Arrastrar archivos desde y hacia otros programas (Wayland). El único con `unsafe`. |
+| `crates/luna-media` | Miniaturas, metadatos de imagen, audio y vídeo, y los datos de la vista previa. Sin ventana. |
 | `crates/luna-ui` | La ventana (egui). |
 | `crates/luna` | El ejecutable `luna-rs`. |
 

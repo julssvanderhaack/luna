@@ -1,11 +1,37 @@
 //! What kind of file something is, as far as its name tells: which icon it
 //! takes and what the Type column says.
 //!
-//! This stands in for the system's MIME database (MOD-17, MOD-18), which is
-//! not ported yet: it looks at the extension only, never at the content.
+//! Where the system has a MIME database (`mime.rs`, MOD-16 to 20) and the
+//! program handed it over with [`use_database`], the answers come from it.
+//! Elsewhere (Windows, macOS, the tests) from the short table below, which
+//! looks at the extension only.
+
+use std::cell::RefCell;
+use std::sync::OnceLock;
 
 use crate::i18n::Lang;
+use crate::mime::{MimeDb, NameCache};
 use crate::Entry;
+
+static SYSTEM: OnceLock<MimeDb> = OnceLock::new();
+
+thread_local! {
+    /// MOD-19: one memory of names for each thread that lists.
+    static NAMES: RefCell<NameCache> = RefCell::default();
+}
+
+/// Hands over the system's database, once, at the start. An empty one (no
+/// database on this system) is not taken.
+pub fn use_database(db: MimeDb) {
+    if !db.is_empty() {
+        let _ = SYSTEM.set(db);
+    }
+}
+
+/// The database in use, if the system has one.
+pub fn database() -> Option<&'static MimeDb> {
+    SYSTEM.get()
+}
 
 /// (extensions, MIME type, description in Spanish, in English)
 const KINDS: &[(&[&str], &str, &str, &str)] = &[
@@ -105,6 +131,10 @@ pub fn mime(e: &Entry) -> &'static str {
     if e.broken {
         return "inode/symlink";
     }
+    if let Some(db) = database() {
+        let name = e.name.to_string_lossy();
+        return NAMES.with(|names| db.for_name_cached(&mut names.borrow_mut(), &name));
+    }
     let ext = e.extension();
     KINDS
         .iter()
@@ -114,32 +144,36 @@ pub fn mime(e: &Entry) -> &'static str {
 }
 
 /// The text of the Type column.
-pub fn description(e: &Entry, lang: Lang) -> &'static str {
+pub fn description(e: &Entry, lang: Lang) -> String {
     let es = lang == Lang::Es;
     if e.is_dir {
-        return if es { "Carpeta" } else { "Folder" };
+        return if es { "Carpeta" } else { "Folder" }.to_string();
     }
     if e.broken {
-        return if es { "enlace simbólico" } else { "symbolic link" };
+        return if es { "enlace simbólico" } else { "symbolic link" }.to_string();
+    }
+    if let Some(db) = database() {
+        return db.description(mime(e), lang);
     }
     let ext = e.extension();
     match KINDS.iter().find(|(exts, ..)| exts.contains(&ext.as_str())) {
-        Some(k) => {
-            if es {
-                k.2
-            } else {
-                k.3
-            }
-        }
+        Some(k) if es => k.2,
+        Some(k) => k.3,
         None if es => "desconocido",
         None => "unknown",
     }
+    .to_string()
 }
 
 /// The names to try in an icon theme, best first (freedesktop naming: the
 /// MIME type with a dash, then the generic icon of its family).
 pub fn icon_names(e: &Entry) -> Vec<String> {
     let m = mime(e);
+    if let (Some(db), false) = (database(), e.is_dir || e.broken) {
+        let mut v = db.icon_names(m);
+        v.push(if m == "application/octet-stream" { "unknown" } else { "text-x-generic" }.to_string());
+        return v;
+    }
     let mut v = vec![m.replace('/', "-")];
     let family = m.split('/').next().unwrap_or_default();
     let generic = match family {

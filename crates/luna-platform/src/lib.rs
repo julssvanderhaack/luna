@@ -5,7 +5,12 @@
 //! already cover Linux, Windows and macOS. Each function is the seam where a
 //! system-specific one goes when Luna needs more than the crate gives.
 
+pub mod apps;
 pub mod clipboard;
+pub mod devices;
+pub mod private;
+pub mod run;
+pub mod trashbin;
 pub mod watch;
 
 use std::path::{Path, PathBuf};
@@ -80,6 +85,9 @@ pub fn root() -> PathBuf {
 pub struct Disk {
     pub name: String,
     pub mount: PathBuf,
+    /// What is mounted there (`/dev/sdb1`): what unmounting asks for
+    /// (SID-24). Empty where the system does not say.
+    pub device: String,
     pub total: u64,
     /// What the user can still write.
     pub available: u64,
@@ -123,6 +131,7 @@ pub fn disks() -> Vec<Disk> {
         out.push(Disk {
             name,
             mount,
+            device: d.name().to_string_lossy().into_owned(),
             total: d.total_space(),
             available: d.available_space(),
             removable: d.is_removable(),
@@ -236,6 +245,24 @@ pub fn trash_folder() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join("Trash").join("files")).filter(|p| p.is_dir())
 }
 
+/// GTK's list of the files other programs opened (VIRT-10), which Luna
+/// reads and never writes. `None` where the system keeps no such file:
+/// on Windows the list is a folder of shortcuts, which is not read yet.
+pub fn recent_xbel() -> Option<PathBuf> {
+    if cfg!(any(windows, target_os = "macos")) {
+        return None;
+    }
+    Some(dirs::data_dir()?.join("recently-used.xbel"))
+}
+
+/// The settings file of Luna 1.5.1, where it keeps its tags, starred items
+/// and recent files (`[tags]`, `[starred]`, `[recent]`): what GEN-12 asks
+/// the Rust version to share. See [`config_file`] for where the rest lives
+/// meanwhile.
+pub fn luna_1_config_file() -> Option<PathBuf> {
+    Some(dirs::config_dir()?.join("luna").join("luna.conf"))
+}
+
 /// The name of the user with that number, as the Owner column shows it.
 #[cfg(unix)]
 pub fn user_name(uid: u32) -> Option<String> {
@@ -306,6 +333,14 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The folders of the system's MIME database (MOD-16), the most important
+/// first: `mime` in `XDG_DATA_HOME` and in each of `XDG_DATA_DIRS`, there or
+/// not. Empty on Windows and macOS, which have no such database: there the
+/// type of a file is what its extension says (`luna_core::kind`).
+pub fn mime_dirs() -> Vec<PathBuf> {
+    apps::XdgEnv::from_process().map(|env| env.mime_dirs()).unwrap_or_default()
 }
 
 /// Where Luna's settings live. While both versions coexist the Rust one keeps
@@ -438,6 +473,16 @@ mod tests {
         assert_eq!(gtk_icon_theme("[Settings]\ngtk-theme-name=Adwaita\n"), None);
         assert_eq!(unescape_label("Mis\\x20datos"), "Mis datos");
         assert_eq!(unescape_label("dashrootvol"), "dashrootvol");
+    }
+
+    #[test]
+    fn mod_16_the_mime_database_is_looked_for_only_where_there_is_one() {
+        let dirs = mime_dirs();
+        if cfg!(any(windows, target_os = "macos")) {
+            assert!(dirs.is_empty());
+        } else {
+            assert!(!dirs.is_empty() && dirs.iter().all(|d| d.is_absolute() && d.ends_with("mime")));
+        }
     }
 
     #[test]
