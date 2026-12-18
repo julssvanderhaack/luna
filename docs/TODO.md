@@ -41,7 +41,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [ ] Undo follows tags and starred items (UND-08), when there are tags
 - [~] Clipboard shared with other programs: files copied in Luna can be pasted elsewhere and the other way round (`text/uri-list` through `arboard`; `CF_HDROP` on Windows and file URLs on macOS by the same crate, not tried). Missing: the cut mark for other programs (`x-special/gnome-copied-files`, `application/x-kde-cutselection`), so a cut crosses as a copy; a link goes out as the file it points to; not tried by hand against Nautilus or Dolphin
 - [ ] Ctrl+Shift+C copies the path (OPS-84); it copies the files for now
-- [ ] Drag and drop inside the window, to the sidebar and the path bar (DND)
+- [~] Drag and drop inside the window (DND-01 to 06, 09): the selection onto a folder of the view or of the sidebar moves it, copies it with Ctrl or to another disk, and sends it to the trash on the trash; Esc leaves it. Missing: Ctrl+Shift for a link; the sidebar's drop was not tried (the test drags inside the view)
 - [ ] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**
 - [ ] Menu of an item and menu of the folder, complete (MNU-01 to 41)
 - [ ] All the shortcuts of the table (KEY-01 to 60)
@@ -114,7 +114,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 ## 7. Before calling it Luna 2.0
 
 - [ ] Builds and passes its tests on Linux, Windows and macOS in CI
-- [~] Tests that drive the window with clicks and keys and no screen (egui_kittest, `crates/luna-ui/src/app_tests.rs`): there are for selection, rename, new folder, watching, Enter, copy and paste, conflicts, deleting, undo and redo. One more with each item
+- [~] Tests that drive the window with clicks and keys and no screen (egui_kittest, `crates/luna-ui/src/app_tests.rs`): there are for selection, rename, new folder, watching, Enter, copy and paste, conflicts, deleting, undo and redo, dragging. One more with each item
 - [ ] Every FALLO-xx of part H checked not to come back
 - [ ] Reads the settings of an installed Luna 1.5.1 and takes its place (`luna.conf`, binary name)
 - [ ] Translations loaded from `i18n/` like Luna's

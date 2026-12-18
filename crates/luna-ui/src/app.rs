@@ -338,6 +338,10 @@ pub struct App {
     renaming_drawn: bool,
     shot_hook: bool,
     shot_hook_done: bool,
+    /// DND-01: what is being dragged, and the folder under the pointer that
+    /// would take it (found again in each frame) with where it is drawn.
+    dragging: Option<Vec<PathBuf>>,
+    drop_target: Option<(PathBuf, Rect)>,
     clip: Option<Clip>,
     /// The system's clipboard, which other programs share.
     system_clip: Option<luna_platform::clipboard::Clipboard>,
@@ -446,6 +450,8 @@ impl App {
             renaming_drawn: false,
             shot_hook: false,
             shot_hook_done: false,
+            dragging: None,
+            drop_target: None,
             clip: None,
             system_clip: None,
             history: History::default(),
@@ -1301,6 +1307,67 @@ impl App {
         self.reload(ctx);
     }
 
+    /// What is being dragged follows the pointer, and goes where it is let go.
+    fn drag_and_drop(&mut self, ctx: &egui::Context) {
+        let target = self.drop_target.take();
+        let Some(count) = self.dragging.as_ref().map(Vec::len) else { return };
+        let t = self.theme.clone();
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("arrastre")));
+        if let Some((_, rect)) = &target {
+            painter.rect_stroke(rect.shrink(1.0), look::RADIUS_SMALL, Stroke::new(1.5, c(t.accent)), egui::StrokeKind::Inside);
+        }
+        if let Some(pos) = ctx.pointer_latest_pos() {
+            let text = match self.dragging.as_deref() {
+                Some([one]) => one.file_name().unwrap_or(one.as_os_str()).to_string_lossy().into_owned(),
+                _ => format!("{count} {}", self.t("elementos")),
+            };
+            let galley = self.galley(&painter, &text, TEXT, c(t.fg), PLAIN);
+            let label = Rect::from_min_size(pos + vec2(14.0, 10.0), galley.size() + vec2(12.0, 6.0));
+            painter.rect_filled(label, look::RADIUS_SMALL, c(t.bg_light));
+            painter.rect_stroke(label, look::RADIUS_SMALL, Stroke::new(1.0, c(t.muted)), egui::StrokeKind::Inside);
+            painter.galley(label.min + vec2(6.0, 3.0), galley, c(t.fg));
+            ctx.set_cursor_icon(if target.is_some() {
+                egui::CursorIcon::Grabbing
+            } else {
+                egui::CursorIcon::NoDrop
+            });
+        }
+        let (released, modifiers) = ctx.input(|i| (i.pointer.any_released() || !i.pointer.any_down(), i.modifiers));
+        if released {
+            let paths = self.dragging.take().unwrap_or_default();
+            if let Some((folder, _)) = target {
+                self.dropped(ctx, paths, folder, modifiers);
+            }
+        }
+    }
+
+    /// DND-05, DND-06, DND-09: the keys held when letting go decide.
+    fn dropped(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>, folder: PathBuf, modifiers: egui::Modifiers) {
+        let Some(first) = paths.first() else { return };
+        if self.trash.as_deref().is_some_and(|t| folder.starts_with(t)) {
+            self.trash(ctx, paths);
+            return;
+        }
+        let kind = if modifiers.command && modifiers.shift {
+            self.not_yet(); // a link
+            return;
+        } else if modifiers.command {
+            Kind::Copy
+        } else if modifiers.shift || luna_platform::same_disk(first, &folder) {
+            Kind::Move
+        } else {
+            Kind::Copy
+        };
+        let request = Request {
+            kind,
+            sources: paths,
+            dest: folder,
+            lang: self.lang,
+            exact: Vec::new(),
+        };
+        self.start_job(ctx, request, Purpose::Plain);
+    }
+
     /// OPS-07: a row for each job: what it does, how far it is, and a
     /// button to stop it.
     fn jobs_list(&mut self, ui: &mut egui::Ui) {
@@ -1660,7 +1727,9 @@ impl App {
             self.sidebar_visible = !self.sidebar_visible;
             self.save_settings();
         } else if pressed(none, Key::Escape) {
-            if self.renaming.is_some() {
+            if self.dragging.is_some() {
+                self.dragging = None; // what was being dragged stays where it was
+            } else if self.renaming.is_some() {
                 self.renaming = None; // MOD-51: Esc leaves the name as it was
             } else if self.path_typing {
                 self.path_typing = false;
@@ -2332,6 +2401,17 @@ impl App {
         }
     }
 
+    /// DND-09: a row of the sidebar that is a folder takes what is dragged
+    /// over it.
+    fn dropping_on(&self, row: Response, folder: Option<&PathBuf>, dropping: &mut Option<(PathBuf, Rect)>) -> Response {
+        if let (Some(dragged), Some(folder)) = (&self.dragging, folder) {
+            if row.contains_pointer() && !dragged.contains(folder) {
+                *dropping = Some((folder.clone(), row.rect));
+            }
+        }
+        row
+    }
+
     /// One entry: 26 px (16 of icon and 10 more, SID-14). `extra` makes room
     /// for a disk's bar.
     #[allow(clippy::too_many_arguments)]
@@ -2379,6 +2459,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let mut target: Option<PathBuf> = None;
         let mut soon = false;
+        let mut dropping = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             self.side_header(ui, "Lugares");
@@ -2394,7 +2475,11 @@ impl App {
                     PlaceKind::Computer => continue, // «Sistema de archivos», under Dispositivos
                 };
                 if self
-                    .side_row(ui, symbolic, drawing, tr(self.lang, place.name), self.path == place.path, false, None, "")
+                    .dropping_on(
+                        self.side_row(ui, symbolic, drawing, tr(self.lang, place.name), self.path == place.path, false, None, ""),
+                        Some(&place.path),
+                        &mut dropping,
+                    )
                     .clicked()
                 {
                     target = Some(place.path.clone());
@@ -2409,7 +2494,11 @@ impl App {
                 .clicked();
             let here = self.trash.as_ref() == Some(&self.path);
             if self
-                .side_row(ui, "user-trash-symbolic", "trash", self.t("Papelera"), here, false, None, "")
+                .dropping_on(
+                    self.side_row(ui, "user-trash-symbolic", "trash", self.t("Papelera"), here, false, None, ""),
+                    self.trash.as_ref(),
+                    &mut dropping,
+                )
                 .clicked()
             {
                 match &self.trash {
@@ -2426,7 +2515,11 @@ impl App {
                 let missing = !b.path.is_dir();
                 let tip = b.path.to_string_lossy();
                 if self
-                    .side_row(ui, "folder-symbolic", "folder", &b.label, self.path == b.path, missing, None, &tip)
+                    .dropping_on(
+                        self.side_row(ui, "folder-symbolic", "folder", &b.label, self.path == b.path, missing, None, &tip),
+                        Some(&b.path),
+                        &mut dropping,
+                    )
                     .clicked()
                     && !missing
                 {
@@ -2451,7 +2544,11 @@ impl App {
                     ("drive-removable-media-symbolic", "usb")
                 };
                 if self
-                    .side_row(ui, symbolic, drawing, &name, self.path == d.mount, false, Some(d.usage()), &tip)
+                    .dropping_on(
+                        self.side_row(ui, symbolic, drawing, &name, self.path == d.mount, false, Some(d.usage()), &tip),
+                        Some(&d.mount),
+                        &mut dropping,
+                    )
                     .clicked()
                 {
                     target = Some(d.mount.clone());
@@ -2463,6 +2560,9 @@ impl App {
                 .side_row(ui, "list-add-symbolic", "add", self.t("Conectar a un servidor"), false, false, None, "")
                 .clicked();
         });
+        if dropping.is_some() {
+            self.drop_target = dropping;
+        }
         if let Some(p) = target {
             self.go(&ctx, p);
         } else if soon {
@@ -2652,6 +2752,19 @@ impl App {
                 self.selection.only(&e.path);
             }
         }
+        // DND-01: dragging an item takes the selection with it; one outside
+        // the selection goes alone.
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            if !self.selection.contains(&e.path) {
+                self.selection.only(&e.path);
+            }
+            self.dragging = Some(self.selection.entries(shown).map(|e| e.path.clone()).collect());
+        }
+        // DND-02, DND-03: in its own view only a folder that is not being
+        // dragged takes it.
+        if e.is_dir && resp.contains_pointer() && self.dragging.as_ref().is_some_and(|d| !d.contains(&e.path)) {
+            self.drop_target = Some((e.path.clone(), resp.rect));
+        }
         // The menu is for the selection; on an item outside it, for that one.
         if resp.secondary_clicked() && !self.selection.contains(&e.path) {
             self.selection.only(&e.path);
@@ -2837,7 +2950,7 @@ impl App {
                 }
                 for i in range {
                     let e = &shown[i];
-                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click_and_drag());
                     let p = ui.painter();
                     let mark = rect.shrink(1.0);
                     let editing = self.renaming.as_ref().is_some_and(|r| r.path == e.path);
@@ -2939,7 +3052,7 @@ impl App {
                         // The item: as wide as its icon or its name, and as high as both.
                         let w = (icon.max(name.size().x) + 14.0).min(cell.x - 6.0);
                         let item = Rect::from_min_size(pos2(space.center().x - w / 2.0, space.top()), vec2(w, icon + 14.0 + name.size().y));
-                        let resp = ui.interact(item, ui.scope_id().with(("icono", row, k)), Sense::click());
+                        let resp = ui.interact(item, ui.scope_id().with(("icono", row, k)), Sense::click_and_drag());
                         let p = ui.painter();
                         // PAN-34: the accent at 75/255 when selected, 28/255 under the pointer.
                         if selected {
@@ -3080,6 +3193,7 @@ impl App {
         if self.about_open {
             self.about(&ctx);
         }
+        self.drag_and_drop(&ctx);
         self.conflict_dialog(&ctx);
         self.confirm_delete_dialog(&ctx);
         if !self.problems.is_empty() {

@@ -324,6 +324,26 @@ pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
     trash::delete_all(paths).map_err(|e| e.to_string())
 }
 
+/// DND-05: are both on the same disk? A drop moves there and copies to
+/// another one.
+pub fn same_disk(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(a), Ok(b)) if a.dev() == b.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        // The drive letter, or the share.
+        let root = |p: &Path| {
+            std::fs::canonicalize(p)
+                .ok()
+                .and_then(|p| p.components().next().map(|c| c.as_os_str().to_ascii_lowercase()))
+        };
+        matches!((root(a), root(b)), (Some(a), Some(b)) if a == b)
+    }
+}
+
 /// Takes back out of the trash what was at each of `originals`, the last
 /// one thrown if there are several; says which came back. Other disks'
 /// trashes are looked at too.

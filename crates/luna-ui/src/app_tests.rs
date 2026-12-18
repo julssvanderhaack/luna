@@ -98,6 +98,37 @@ impl Window {
         self.until("the jobs", |a| a.jobs.is_empty() && a.asking.is_none() && !a.loading && a.acts.is_empty());
     }
 
+    /// Presses on `from`, carries it over `to` and lets go, with `held`
+    /// down meanwhile.
+    fn drag(&mut self, from: &str, to: &str, held: Modifiers) {
+        let a = self.h.get_by_label(from).rect().center();
+        let b = self.h.get_by_label(to).rect().center();
+        self.h.hover_at(a);
+        self.h.step();
+        self.h.event(egui::Event::PointerButton {
+            pos: a,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        self.h.step();
+        for part in [0.3, 0.7, 1.0] {
+            self.h.hover_at(a + (b - a) * part);
+            self.h.step();
+        }
+        self.h.event(egui::Event::ModifiersChanged(held));
+        self.h.step();
+        self.h.event(egui::Event::PointerButton {
+            pos: b,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: held,
+        });
+        self.h.step();
+        self.h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        self.h.step();
+    }
+
     fn type_text(&mut self, text: &str) {
         self.h.event(egui::Event::Text(text.to_string()));
         self.h.step();
@@ -482,6 +513,53 @@ fn und_moves_and_copies_are_undone_and_redone() {
     assert_eq!(w.on_disk(), "sub");
     assert_eq!(w.shown(), "a.txt b.txt");
     assert_eq!(w.selected(), "a.txt b.txt");
+}
+
+#[test]
+fn dnd_dragging_onto_a_folder() {
+    let mut w = window("drag", 2, &["a.txt", "b.txt", "c.txt", "sub/", "otra/"]);
+    // An item that is not selected goes alone: onto a folder, it moves in.
+    w.drag("a.txt", "sub", NONE);
+    w.until_jobs_end();
+    assert_eq!(w.on_disk(), "b.txt c.txt otra sub");
+    assert!(w.dir.join("sub/a.txt").is_file());
+    // The selection goes together; with Ctrl it is copied (DND-05).
+    w.click("b.txt", NONE);
+    w.click("c.txt", CTRL);
+    w.drag("c.txt", "otra", CTRL);
+    w.until_jobs_end();
+    assert_eq!(w.on_disk(), "b.txt c.txt otra sub");
+    assert!(w.dir.join("otra/b.txt").is_file() && w.dir.join("otra/c.txt").is_file());
+    // DND-03: onto a file, or onto itself, nothing happens.
+    w.drag("b.txt", "c.txt", NONE);
+    w.drag("sub", "sub", NONE);
+    assert!(w.app().jobs.is_empty() && w.app().dragging.is_none());
+    assert_eq!(w.on_disk(), "b.txt c.txt otra sub");
+    // A folder into another; and it is undone like any other move.
+    w.drag("otra", "sub", NONE);
+    w.until_jobs_end();
+    assert_eq!(w.on_disk(), "b.txt c.txt sub");
+    w.key(CTRL, Key::Z);
+    w.until_jobs_end();
+    assert_eq!(w.on_disk(), "b.txt c.txt otra sub");
+    // Esc on the way leaves it where it was.
+    let a = w.h.get_by_label("b.txt").rect().center();
+    let b = w.h.get_by_label("sub").rect().center();
+    w.h.hover_at(a);
+    w.h.step();
+    w.h.drag_at(a);
+    w.h.step();
+    w.h.hover_at(b);
+    w.h.step();
+    w.h.step();
+    assert_eq!(w.app().dragging.as_ref().map(Vec::len), Some(1));
+    w.h.key_press(Key::Escape);
+    w.h.step();
+    w.h.drop_at(b);
+    w.h.step();
+    w.h.step();
+    assert!(w.app().jobs.is_empty());
+    assert_eq!(w.on_disk(), "b.txt c.txt otra sub");
 }
 
 #[test]
