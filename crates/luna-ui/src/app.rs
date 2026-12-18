@@ -254,7 +254,6 @@ enum Act {
     UiOpen(ui_open::Act),
     UiPlaces(ui_places::Act),
     UiSearch(ui_search::Act),
-    #[allow(dead_code)] // until ui_media.rs asks for something
     UiMedia(ui_media::Act),
     #[allow(dead_code)] // until ui_tools.rs asks for something
     UiTools(ui_tools::Act),
@@ -2943,6 +2942,7 @@ impl App {
                 if bytes > 0 {
                     s.push_str(&format!(" ({})", format::size(bytes, self.size_iec, self.lang)));
                 }
+                s.push_str(&self.ui_media_photos_text(&picked)); // STA-05
                 s
             }
             [e] => {
@@ -2951,7 +2951,9 @@ impl App {
                     s.push_str(&format!(" ({})", format::size(size, self.size_iec, self.lang)));
                 }
                 let date = format::date(e.mtime, self.dates, self.lang);
-                if !date.is_empty() {
+                if let Some(media) = self.ui_media_brief_text(e) {
+                    s.push_str(&media); // STA-04, instead of the date
+                } else if !date.is_empty() {
                     s.push_str(&format!("  ·  {} {date}", self.t("modificado")));
                 }
                 s
@@ -3300,6 +3302,9 @@ impl App {
 
     /// The item's icon from the theme, or Luna's own drawing without one.
     fn file_icon(&self, p: &Painter, rect: Rect, e: &Entry) {
+        if self.ui_media_icon(p, rect, e) {
+            return; // its thumbnail or first lines (MOD-39, THB-30)
+        }
         let names = if e.broken { vec!["text-x-generic".to_string()] } else { kind::icon_names(e) };
         if !self.icons.paint(p, rect, &names, None) {
             draw::icon(p, rect, e, &self.theme);

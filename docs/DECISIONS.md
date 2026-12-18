@@ -70,3 +70,10 @@ looked over and corrected.
   stays the path field.
 - **Typing with `typeToSearch` off resets after 400 ms** (Qt's default, which
   Luna 1.5.1 inherits).
+- **The preview is a window of its own** (a second viewport), as PRV says.
+- **No sound in the preview yet**: the 30-second clip needs ALSA in
+  `flake.nix` and the `cpal` crate. Left for Jenny to see first, as it adds a
+  system library to the package (she allowed it; it is simply not done yet).
+- **Thumbnails go to the system's shared cache** (`$XDG_CACHE_HOME/thumbnails`),
+  as Luna 1.5.1 and other file managers do; failures that are not the file's
+  fault (missing program, cancelled) leave no «failed» mark there.

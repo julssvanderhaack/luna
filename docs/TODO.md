@@ -98,13 +98,13 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 
 ## 4. Looking inside files
 
-- [ ] Thumbnails of images, in the shared freedesktop cache (THU)
-- [ ] Thumbnails of video, PDF, EPUB, comics and fonts
-- [ ] Preview with the space bar: images, text, Markdown (PRV)
-- [ ] Preview of PDF and office documents
-- [ ] Preview of audio and video, with the 30 seconds of a song (CLP)
-- [ ] Archives shown as a tree in the preview; open one file of it (ARC, PRV «Comprimidos»)
-- [ ] Media data in the status bar (STA-04, 05) and in Properties: EXIF, GPS, audio, video (PRO «Metadatos»)
+- [x] Thumbnails of images, in the shared freedesktop cache, and the first lines of a text on its icon (THB); seen in a real window
+- [~] Thumbnails of video, PDF, EPUB, comics and fonts. Missing: the programs behind video and PDF (ffmpegthumbnailer, pdftoppm) were never run from the window; they are not in the package's path yet
+- [~] Preview with the space bar, in a window of its own: images, text, Markdown, fonts, folders (PRV). Missing: never opened in a real window (the tests draw it inside the main one); links of a Markdown are not clickable; no «Vista previa» in the menu
+- [~] Preview of PDF and office documents: written, with page turning. Missing: never run with the real pdftoppm or soffice
+- [~] Preview of audio and video: a frame and the facts. Missing: **the 30 seconds of a song do not sound** (the dev shell has no ALSA; needs `alsa-lib` in flake.nix and the `cpal` crate); ffprobe never run from the window
+- [~] Archives shown as a tree in the preview, with sorting and the facts; a double click opens one file of it (PRV-32 to 37). Missing: only zip and tar were tried; 7z and rar go through bsdtar, never run from the window
+- [~] Media data in the status bar (STA-04, 05) and in Properties (PRO «Metadatos»). Missing: for film and song it needs ffprobe, never run from the window
 
 ## 5. Tools
 

@@ -407,6 +407,35 @@ pub fn config_file() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join("luna-rs").join("luna.conf"))
 }
 
+/// The user's cache folder (`$XDG_CACHE_HOME`, `%LOCALAPPDATA%`, the
+/// caches folder on macOS): where `luna/office` and `luna/members` go.
+pub fn user_cache() -> Option<PathBuf> {
+    dirs::cache_dir()
+}
+
+/// THB-09: the shared freedesktop thumbnail cache, `$XDG_CACHE_HOME/thumbnails`
+/// (Nautilus uses it too). Windows and macOS have none: a folder of Luna's
+/// own with the same layout.
+pub fn thumbnail_cache() -> Option<PathBuf> {
+    let cache = dirs::cache_dir()?;
+    Some(if cfg!(any(windows, target_os = "macos")) {
+        cache.join("luna").join("thumbnails")
+    } else {
+        cache.join("thumbnails")
+    })
+}
+
+/// THB-05: the thread that calls it runs at niceness `n` (Linux). A
+/// thread that is used again keeps it. Elsewhere it does nothing yet.
+pub fn set_thread_niceness(n: i32) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), n);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = n;
+}
+
 /// Opens a file with the application the system has for it. It does not wait.
 pub fn open(path: &Path) -> Result<(), String> {
     open::that_detached(path).map_err(|e| e.to_string())
