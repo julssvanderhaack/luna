@@ -89,6 +89,30 @@ fn set_17_behaviour_that_is_obeyed() {
 }
 
 #[test]
+fn set_06_the_header_follows_its_layout() {
+    let mut w = window("ajustes-cabecera", 2, &["a.txt"]);
+    let x = |w: &super::super::window_tests::Window, label: &str| w.h.get_by_label(label).rect().center().x;
+    // As Luna has it: the menu first, search at the right end.
+    // (A button that cannot be pressed, like «Atrás» here, is not found.)
+    assert!(x(&w, "Menú de Luna") < x(&w, "Carpeta superior (Alt+↑)"));
+    assert!(x(&w, "Buscar (Ctrl+F)") > 800.0);
+    // Search first, the menu last.
+    let layout = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+    w.app_mut()
+        .settings
+        .set_list("toolbar/layout", &layout(&["search", "|", "up", "|", "path", "|", "menu"]));
+    w.h.step();
+    assert!(x(&w, "Buscar (Ctrl+F)") < x(&w, "Carpeta superior (Alt+↑)"));
+    assert!(x(&w, "Menú de Luna") > 800.0);
+    // And what is hidden is not there.
+    w.app_mut()
+        .settings
+        .set_list("toolbar/layout", &layout(&["search", "|", "-up", "|", "path", "|", "menu"]));
+    w.h.step();
+    assert!(w.h.query_by_label("Carpeta superior (Alt+↑)").is_none());
+}
+
+#[test]
 fn win_95_the_shortcuts() {
     let mut w = window("atajos", 2, &["a.txt"]);
     w.app_mut().open_shortcuts();

@@ -2475,19 +2475,103 @@ impl App {
 
     // ---- header ----
 
-    /// WIN-20: menu | back forward up | path | search. Icons of 20 px in
-    /// buttons of 38×36 (WIN-23), groups 8 px apart (WIN-22).
+    /// WIN-20: menu | back forward up | path | search, or the order
+    /// `toolbar/layout` gives (SET-06). Icons of 20 px in buttons of 38×36
+    /// (WIN-23), groups 8 px apart (WIN-22). What comes after the path goes
+    /// against the right edge; the path takes what is left.
     fn header(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
         let window_w = rect.width() + 12.0;
         let narrow = window_w < 560.0; // WIN-25, WIN-26
-        let t = self.theme.clone();
-
-        // The logo button: Luna's icon and «Luna ▾» in bold.
-        let name = self.galley(ui.painter(), "Luna", TEXT, c(t.fg), BOLD);
+        let name = self.galley(ui.painter(), "Luna", TEXT, c(self.theme.fg), BOLD);
         let logo_w = if narrow { 38.0 } else { 8.0 + 18.0 + 5.0 + name.size().x + 5.0 + 7.0 + 8.0 };
-        let logo = Rect::from_min_size(rect.min, vec2(logo_w, rect.height()));
+
+        let layout = luna_core::setkeys::toolbar::read(&self.settings);
+        let shown: Vec<&str> = layout
+            .iter()
+            .map(String::as_str)
+            .filter(|item| !item.starts_with('-') && !(narrow && *item == "forward"))
+            .collect();
+        let at_path = shown.iter().position(|item| *item == "path").unwrap_or(shown.len());
+        let (before, after) = shown.split_at(at_path);
+        let after = after.get(1..).unwrap_or_default();
+        // (Luna 1.5.1 leaves 18 px after the logo, not the 8 of WIN-22.)
+        let width = |item: &str, next_to_logo: bool| match item {
+            "menu" => logo_w,
+            "|" if next_to_logo && !narrow => 18.0,
+            "|" => 8.0,
+            _ => 40.0,
+        };
+        let mut x = rect.left();
+        for (k, item) in before.iter().enumerate() {
+            let w = width(item, k > 0 && before[k - 1] == "menu");
+            self.header_item(ui, item, Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height())), narrow);
+            x += w;
+        }
+        let tail: f32 = after.iter().enumerate().map(|(k, item)| width(item, k > 0 && after[k - 1] == "menu")).sum();
+        // The last button ends at the edge: its 2 px of air are not needed there.
+        let ends_in_button = after.last().is_some_and(|item| !matches!(*item, "menu" | "|"));
+        let mut right = rect.right() - tail + if ends_in_button { 2.0 } else { 0.0 };
+        let bar = Rect::from_min_max(pos2(x + 5.0, rect.top()), pos2(right, rect.bottom()));
+        if bar.width() > 60.0 {
+            self.path_bar(ui, bar);
+        }
+        for (k, item) in after.iter().enumerate() {
+            let w = width(item, k > 0 && after[k - 1] == "menu");
+            self.header_item(ui, item, Rect::from_min_size(pos2(right, rect.top()), vec2(w, rect.height())), narrow);
+            right += w;
+        }
+    }
+
+    /// One thing of the header in its place: the logo with the menu, or a button.
+    fn header_item(&mut self, ui: &mut egui::Ui, item: &str, place: Rect, narrow: bool) {
+        let ctx = ui.ctx().clone();
+        let button = Rect::from_min_size(place.min, vec2(38.0, 36.0));
+        match item {
+            "menu" => self.header_logo(ui, place, narrow),
+            "back" => {
+                if self
+                    .tool(ui, button, "back", 20.0, !self.back.is_empty(), false, self.t("Atrás (Alt+←)"))
+                    .clicked()
+                {
+                    self.go_back(&ctx);
+                }
+            }
+            "forward" => {
+                if self
+                    .tool(ui, button, "forward", 20.0, !self.forward.is_empty(), false, self.t("Adelante (Alt+→)"))
+                    .clicked()
+                {
+                    self.go_forward(&ctx);
+                }
+            }
+            "up" => {
+                let can = self.path.parent().is_some();
+                if self.tool(ui, button, "up", 20.0, can, false, self.t("Carpeta superior (Alt+↑)")).clicked() {
+                    self.go_up(&ctx);
+                }
+            }
+            "search" => {
+                if self
+                    .tool(ui, button, "search", 20.0, true, self.filter_open, self.t("Buscar (Ctrl+F)"))
+                    .clicked()
+                {
+                    if self.filter_open {
+                        self.close_filter(); // WIN-29
+                    } else {
+                        self.filter_open = true;
+                        self.filter_focus = true;
+                    }
+                }
+            }
+            _ => {} // a separator: only air
+        }
+    }
+
+    /// The logo button: Luna's icon and «Luna ▾» in bold; it opens the menu.
+    fn header_logo(&mut self, ui: &mut egui::Ui, logo: Rect, narrow: bool) {
+        let t = self.theme.clone();
+        let name = self.galley(ui.painter(), "Luna", TEXT, c(t.fg), BOLD);
         let resp = ui
             .interact(logo, ui.scope_id().with("logo"), Sense::click())
             .on_hover_text(self.t("Menú de Luna"));
@@ -2509,59 +2593,6 @@ impl App {
             ));
         }
         egui::Popup::menu(&resp).show(|ui| self.window_menu(ui));
-
-        // Back, forward, up. (Luna 1.5.1 leaves 18 px after the logo, not the 8 of WIN-22.)
-        let mut x = logo.right() + if narrow { 8.0 } else { 18.0 };
-        let button = |x: &mut f32| {
-            let r = Rect::from_min_size(pos2(*x, rect.top()), vec2(38.0, 36.0));
-            *x += 40.0;
-            r
-        };
-        if self
-            .tool(ui, button(&mut x), "back", 20.0, !self.back.is_empty(), false, self.t("Atrás (Alt+←)"))
-            .clicked()
-        {
-            self.go_back(&ctx);
-        }
-        if !narrow
-            && self
-                .tool(ui, button(&mut x), "forward", 20.0, !self.forward.is_empty(), false, self.t("Adelante (Alt+→)"))
-                .clicked()
-        {
-            self.go_forward(&ctx);
-        }
-        if self
-            .tool(
-                ui,
-                button(&mut x),
-                "up",
-                20.0,
-                self.path.parent().is_some(),
-                false,
-                self.t("Carpeta superior (Alt+↑)"),
-            )
-            .clicked()
-        {
-            self.go_up(&ctx);
-        }
-
-        // Search, at the right end; the path takes what is left.
-        let search = Rect::from_min_size(pos2(rect.right() - 38.0, rect.top()), vec2(38.0, 36.0));
-        if self
-            .tool(ui, search, "search", 20.0, true, self.filter_open, self.t("Buscar (Ctrl+F)"))
-            .clicked()
-        {
-            if self.filter_open {
-                self.close_filter(); // WIN-29
-            } else {
-                self.filter_open = true;
-                self.filter_focus = true;
-            }
-        }
-        let bar = Rect::from_min_max(pos2(x + 5.0, rect.top()), pos2(search.left() - 8.0, rect.bottom()));
-        if bar.width() > 60.0 {
-            self.path_bar(ui, bar);
-        }
     }
 
     /// PATH-08: «Carpeta personal» and what hangs from it, or the disk and
