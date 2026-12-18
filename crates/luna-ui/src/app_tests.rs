@@ -891,3 +891,66 @@ fn ops_08_what_went_wrong_is_told() {
     w.until_jobs_end();
     assert_eq!(w.app().problems, [format!("«{}» ya no existe.", w.dir.join("a.txt").display())]);
 }
+
+/// KEY-62, KEY-63: the mouse's history buttons and Ctrl+wheel.
+#[test]
+fn key_62_63_the_mouse_walks_the_history_and_zooms() {
+    let mut w = window("raton", 0, &["sub/dentro.txt", "a.txt"]);
+    let ctx = w.h.ctx.clone();
+    let turn = |y: f32, unit, ctrl: bool| egui::Event::MouseWheel {
+        unit,
+        delta: vec2(0.0, y),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: if ctrl { egui::Modifiers::COMMAND } else { egui::Modifiers::NONE },
+    };
+    let wheel = |y: f32, unit| turn(y, unit, true);
+    let with_ctrl = |mut events: Vec<egui::Event>, ctrl: bool| {
+        if !ctrl {
+            events = events.into_iter().map(|_| turn(1.0, egui::MouseWheelUnit::Line, false)).collect();
+        }
+        egui::RawInput { events, ..Default::default() }
+    };
+    let zoom = w.app().icon_zoom;
+    // Two notches: two levels, and the events are taken.
+    let mut raw = with_ctrl(vec![wheel(1.0, egui::MouseWheelUnit::Line), wheel(1.0, egui::MouseWheelUnit::Line)], true);
+    w.app_mut().take_mouse(&ctx, &mut raw);
+    assert_eq!(w.app().icon_zoom, zoom + 2);
+    assert!(raw.events.is_empty());
+    // A touchpad: 40 px for a level.
+    let mut raw = with_ctrl(vec![wheel(-25.0, egui::MouseWheelUnit::Point)], true);
+    w.app_mut().take_mouse(&ctx, &mut raw);
+    assert_eq!(w.app().icon_zoom, zoom + 2);
+    let mut raw = with_ctrl(vec![wheel(-25.0, egui::MouseWheelUnit::Point)], true);
+    w.app_mut().take_mouse(&ctx, &mut raw);
+    assert_eq!(w.app().icon_zoom, zoom + 1);
+    // Without Ctrl the wheel is left to scroll.
+    let mut raw = with_ctrl(vec![wheel(1.0, egui::MouseWheelUnit::Line)], false);
+    w.app_mut().take_mouse(&ctx, &mut raw);
+    assert_eq!((w.app().icon_zoom, raw.events.len()), (zoom + 1, 1));
+
+    // Into a folder, then the back and the forward buttons.
+    let sub = w.dir.join("sub");
+    w.app_mut().go(&ctx, sub.clone());
+    let there = sub.clone();
+    w.until("the folder", move |a| a.path == there);
+    let button = |button| egui::Event::PointerButton {
+        pos: pos2(300.0, 300.0),
+        button,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut raw = egui::RawInput {
+        events: vec![button(egui::PointerButton::Extra1)],
+        ..Default::default()
+    };
+    w.app_mut().take_mouse(&ctx, &mut raw);
+    let top = w.dir.clone();
+    w.until("back", move |a| a.path == top);
+    let mut raw = egui::RawInput {
+        events: vec![button(egui::PointerButton::Extra2)],
+        ..Default::default()
+    };
+    w.app_mut().take_mouse(&ctx, &mut raw);
+    w.until("forward", move |a| a.path == sub);
+}

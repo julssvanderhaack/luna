@@ -478,6 +478,8 @@ pub struct App {
     names: NameOrder,
     view: View,
     icon_zoom: usize,
+    /// KEY-63: what a touchpad has scrolled with Ctrl and is not a level yet.
+    wheel_zoom: f32,
     list_zoom: usize,
     size_iec: bool,
     dates: DateStyle,
@@ -625,6 +627,7 @@ impl App {
             names: NameOrder::new(lang),
             view: View::from_setting(settings.int("view/mode", 0)),
             icon_zoom: zoom("view/iconZoom", 2, ICON_SIZES.len() - 1),
+            wheel_zoom: 0.0,
             list_zoom: zoom("view/listZoom", 1, LIST_ICON_SIZES.len() - 1),
             size_iec: settings.bool("view/sizeIEC", false),
             dates: DateStyle::from_setting(settings.int("view/dateFormat", 0)),
@@ -3698,6 +3701,7 @@ impl eframe::App for App {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.take_dnd(ctx, raw);
+        self.take_mouse(ctx, raw);
         // SCR-03: the wheel by `behavior/wheelSpeed`, the touchpad by
         // `touchSpeed`; with the values Luna starts with, as the toolkit has them.
         let wheel = luna_core::setkeys::int(&self.settings, "behavior/wheelSpeed") as f32 / 100.0;
@@ -3715,6 +3719,48 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// KEY-62: the mouse's back and forward buttons walk the history.
+    /// KEY-63: Ctrl+wheel is the zoom of the view, a level for each notch
+    /// (or each 40 px of a touchpad); those events go no further, so the
+    /// toolkit neither scrolls nor makes the whole window bigger.
+    fn take_mouse(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let mut levels = 0;
+        let pending = &mut self.wheel_zoom;
+        raw.events.retain(|event| match event {
+            egui::Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.command && delta.y != 0.0 => {
+                if *unit == egui::MouseWheelUnit::Point {
+                    *pending += delta.y;
+                    while pending.abs() >= 40.0 {
+                        levels += pending.signum() as i64;
+                        *pending -= 40.0 * pending.signum();
+                    }
+                } else {
+                    levels += delta.y.signum() as i64;
+                }
+                false
+            }
+            _ => true,
+        });
+        if levels != 0 {
+            self.zoom(levels);
+        }
+        for event in &raw.events {
+            match event {
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Extra1,
+                    pressed: true,
+                    ..
+                } => self.go_back(ctx),
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Extra2,
+                    pressed: true,
+                    ..
+                } => self.go_forward(ctx),
+                _ => {}
+            }
+        }
+    }
+
     /// One frame of the window. Apart from `eframe`, so that the tests can
     /// draw it with no screen.
     fn frame(&mut self, ui: &mut egui::Ui) {
