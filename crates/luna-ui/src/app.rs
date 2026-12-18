@@ -255,7 +255,6 @@ enum Act {
     UiPlaces(ui_places::Act),
     UiSearch(ui_search::Act),
     UiMedia(ui_media::Act),
-    #[allow(dead_code)] // until ui_tools.rs asks for something
     UiTools(ui_tools::Act),
 }
 
@@ -1724,11 +1723,23 @@ impl App {
     /// OPS-07: a row for each job: what it does, how far it is, and a
     /// button to stop it.
     fn jobs_list(&mut self, ui: &mut egui::Ui) {
-        let t = self.theme.clone();
         let mut cancel = None;
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         for (i, job) in self.jobs.iter().enumerate() {
-            let p = job.control.progress();
+            if self.job_row(ui, &job.request.title(), &job.control.progress(), job.started) {
+                cancel = Some(i);
+            }
+        }
+        if let Some(i) = cancel {
+            self.jobs[i].control.cancel();
+        }
+        self.ui_tools_job_rows(ui);
+    }
+
+    /// One row of `jobs_list`; `true` when its button to stop was clicked.
+    fn job_row(&self, ui: &mut egui::Ui, title_text: &str, p: &jobs::Progress, started: Instant) -> bool {
+        let t = self.theme.clone();
+        {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
             let title = Rect::from_min_size(rect.min, vec2((rect.width() * 0.3).max(220.0), rect.height()));
             let stop = Rect::from_center_size(pos2(rect.right() - 12.0, rect.center().y), vec2(22.0, 20.0));
@@ -1738,7 +1749,7 @@ impl App {
                 pos2(detail.left() - 8.0, rect.center().y + 3.0),
             );
             let painter = ui.painter();
-            let text = self.elide_middle(painter, &job.request.title(), title.width(), TEXT, PLAIN);
+            let text = self.elide_middle(painter, title_text, title.width(), TEXT, PLAIN);
             self.text_in(painter, title, false, &text, TEXT, c(t.fg), PLAIN);
             // Bytes if there are any; if not, files.
             let part = match (p.bytes_total, p.files_total) {
@@ -1751,18 +1762,13 @@ impl App {
             filled.set_width(bar.width() * part.clamp(0.0, 1.0));
             painter.rect_filled(filled, 3, c(t.accent));
             let mut text = format!("{} {} {}", p.files_done, self.t("de"), p.files_total);
-            let seconds = job.started.elapsed().as_secs_f64();
+            let seconds = started.elapsed().as_secs_f64();
             if p.bytes_total > 0 && seconds > 0.5 {
                 let speed = format::size((p.bytes_done as f64 / seconds) as u64, self.size_iec, self.lang);
                 text.push_str(&format!("  ·  {speed}/s"));
             }
             self.text_in(painter, detail, true, &text, TEXT, c(t.fg_dim), PLAIN);
-            if self.tool(ui, stop, "close", 12.0, true, false, self.t("Cancelar")).clicked() {
-                cancel = Some(i);
-            }
-        }
-        if let Some(i) = cancel {
-            self.jobs[i].control.cancel();
+            self.tool(ui, stop, "close", 12.0, true, false, self.t("Cancelar")).clicked()
         }
     }
 
@@ -2551,17 +2557,16 @@ impl App {
                     self.go_up(&ctx);
                 }
             }
-            "search" => {
+            "search"
                 if self
                     .tool(ui, button, "search", 20.0, true, self.filter_open, self.t("Buscar (Ctrl+F)"))
-                    .clicked()
-                {
-                    if self.filter_open {
-                        self.close_filter(); // WIN-29
-                    } else {
-                        self.filter_open = true;
-                        self.filter_focus = true;
-                    }
+                    .clicked() =>
+            {
+                if self.filter_open {
+                    self.close_filter(); // WIN-29
+                } else {
+                    self.filter_open = true;
+                    self.filter_focus = true;
                 }
             }
             _ => {} // a separator: only air
@@ -2990,6 +2995,9 @@ impl App {
                 s
             }
         };
+        if let Some(git) = self.ui_tools_status() {
+            text.push_str(&format!("  ·  {git}")); // STA-03, PAN-79
+        }
         if let Some(free) = self.free {
             text.push_str(&format!("  ·  {} {}", format::size(free, self.size_iec, self.lang), self.t("libres")));
         }
@@ -3325,7 +3333,9 @@ impl App {
 
     fn name_color(&self, e: &Entry) -> Color32 {
         // PAN-45: red if the link is broken, dimmed if hidden.
-        if e.broken {
+        if let Some(git) = self.ui_tools_name_color(e) {
+            git // MOD-60: git's colour goes before the rest
+        } else if e.broken {
             c(self.theme.red)
         } else if e.hidden {
             c(self.theme.fg_dim)
@@ -3729,7 +3739,7 @@ impl App {
         let r = status.response.rect;
         ui.painter().hline(r.x_range(), r.top() + 0.5, line);
 
-        if !self.jobs.is_empty() {
+        if !self.jobs.is_empty() || self.ui_tools_has_jobs() {
             let jobs = egui::Panel::bottom("trabajos")
                 .frame(dark.inner_margin(egui::Margin::symmetric(8, 3)))
                 .show_separator_line(false)

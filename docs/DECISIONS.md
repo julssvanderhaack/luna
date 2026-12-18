@@ -77,3 +77,8 @@ looked over and corrected.
 - **Thumbnails go to the system's shared cache** (`$XDG_CACHE_HOME/thumbnails`),
   as Luna 1.5.1 and other file managers do; failures that are not the file's
   fault (missing program, cancelled) leave no «failed» mark there.
+- **Trusting a git repository**: the answer «yes» is kept in `git-confiados`
+  beside the settings file; «no» is not kept, so it is asked again.
+- **Copies from «Comparar» behave like any copy** (they ask on conflicts and
+  can be undone), though CMP-07 says replace without asking and no undo.
+- **Any change inside `.git` refreshes the git state** of the folder shown.

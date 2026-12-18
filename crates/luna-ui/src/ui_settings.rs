@@ -176,7 +176,7 @@ impl App {
     /// A text with the characters the interface font lacks written another
     /// way: the bundled font has no arrows nor box lines, and the toolkit
     /// refuses to draw a character it has no shape for.
-    fn drawable(&self, ctx: &egui::Context, text: &str) -> String {
+    fn spelled_out(&self, ctx: &egui::Context, text: &str) -> String {
         let font = FontId::proportional(TEXT);
         let mut out = String::with_capacity(text.len());
         for ch in text.chars() {
@@ -479,7 +479,7 @@ impl App {
                                     next = Some((l.clone(), Some(l[i].clone())));
                                 }
                             }
-                            let mut label = ui.selectable_label(i == row, self.drawable(&ctx, &self.toolbar_name(item)));
+                            let mut label = ui.selectable_label(i == row, self.spelled_out(&ctx, &self.toolbar_name(item)));
                             if item == "|" {
                                 label = label.on_hover_text(self.t("Lo que hay debajo va en otro grupo"));
                             }
@@ -769,7 +769,7 @@ impl App {
                 egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - 160.0).show(ui, |ui| {
                     egui::Grid::new("atajos").num_columns(2).spacing(vec2(18.0, 6.0)).show(ui, |ui| {
                         for (keys, what) in SHORTCUTS {
-                            ui.label(RichText::new(self.drawable(ctx, self.t(keys))).strong());
+                            ui.label(RichText::new(self.spelled_out(ctx, self.t(keys))).strong());
                             ui.label(self.t(what));
                             ui.end_row();
                         }

@@ -108,14 +108,14 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 
 ## 5. Tools
 
-- [ ] Compress and extract (ARC)
+- [~] Compress and extract: «Comprimir…», «Extraer aquí», «Extraer en…», with progress and cancel (ARC-20 to 23). Missing: 7z and rar (they need 7z or unrar, never run); «Extraer en…» takes a typed folder; not recorded for undo
 - [~] Batch rename, F2 with several items: four modes, live preview, one undo step (REN). Missing: undoing a swap of two names fails as in Luna 1.5.1 (FALLO 16); only the template mode has a window test
-- [ ] Encrypt and decrypt with GnuPG (GPG)
-- [ ] git: colours in the list, summary in the status bar (GIT «Detección») — **with the fsmonitor protection RUST-PLAN.md asks for**
-- [ ] git: the menu (GIT «Submenú»)
-- [ ] Images: rotate, resize, convert
-- [ ] Compare the two panels (CMP)
-- [ ] Own actions from scripts (ACT)
+- [~] Encrypt and decrypt with GnuPG: by password or for keys, signing, making and importing keys (GPG). Missing: **the real gpg was never run from the window** (only by an ignored test of the logic)
+- [x] git: colours in the list, summary in the status bar, with nothing of the repository run before it is trusted (GIT-01 to 05, MOD-55 to 62); seen in a real window, and a test with a hostile repository proves nothing of it runs
+- [~] git: the menu — add, unstage, discard, commit, branches, pull, push, fetch, stash, diff, blame, history, restore a version, .gitignore, init, lazygit (GIT-06 to 20). The actions that run what the repository says ask for trust once. Missing: pull, push and fetch were never run against a real remote
+- [~] Images: shrink and convert, as copies (PAN-93, 94). Missing: ImageMagick was never run from the window; no window test
+- [~] Compare the two panels: the window with states, ticks and the two copy buttons (CMP). Copies ask on conflicts and can be undone, which CMP-07 does not ask for
+- [~] Own actions from scripts: the «Acciones» submenu by type, the actions folder with its example (ACT). Missing: a real script was only run by a test of the logic
 
 ## 6. The system around
 
