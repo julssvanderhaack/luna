@@ -98,6 +98,10 @@ pub struct Theme {
     pub blue: Rgb,
     pub magenta: Rgb,
     pub orange: Rgb,
+    /// TER-22: the terminal's 16 colours. As Luna 1.5.1: the eight of the
+    /// theme, then muted, the same six and the text again; an Omarchy
+    /// theme's `bright_*` colours and its `ghostty.conf` palette win.
+    pub ansi: [Rgb; 16],
 }
 
 /// The name of the theme that follows the desktop.
@@ -132,7 +136,15 @@ fn build(name: &str, family: Family, p: Parts) -> Theme {
     if on(accent_text) < 3.0 {
         accent_text = if on(Rgb::BLACK) >= on(Rgb::WHITE) { Rgb::BLACK } else { Rgb::WHITE };
     }
+    let base = [p.bg_dark, red, green, yellow, blue, magenta, cyan, p.fg];
+    let mut ansi = [Rgb::BLACK; 16];
+    for (i, rgb) in base.iter().enumerate() {
+        ansi[i] = *rgb;
+        ansi[i + 8] = *rgb;
+    }
+    ansi[8] = p.muted;
     Theme {
+        ansi,
         name: name.to_string(),
         family,
         light: p.light,
@@ -339,7 +351,7 @@ pub fn from_colors_toml(name: &str, family: Family, text: &str, light_file: bool
     let yellow = get("yellow").unwrap_or(Rgb::hex(0xe0af68));
     let blue = get("blue").unwrap_or(Rgb::hex(0x7aa2f7));
     let bg_light = get("lighter_background").unwrap_or(bg.mix(fg, 0.08));
-    Some(build(
+    let mut theme = build(
         name,
         family,
         Parts {
@@ -361,7 +373,42 @@ pub fn from_colors_toml(name: &str, family: Family, text: &str, light_file: bool
                 get("orange").unwrap_or(red.mix(yellow, 0.5)),
             ],
         },
-    ))
+    );
+    // TER-22: the bright ones, where the file has them.
+    let bright = [
+        "bright_red",
+        "bright_green",
+        "bright_yellow",
+        "bright_blue",
+        "bright_magenta",
+        "bright_cyan",
+        "bright_foreground",
+    ];
+    for (k, key) in bright.iter().enumerate() {
+        if let Some(rgb) = get(key) {
+            theme.ansi[9 + k] = rgb;
+        }
+    }
+    Some(theme)
+}
+
+/// TER-22: `palette = N=#rrggbb` lines of a ghostty.conf, for N under 16.
+pub fn ghostty_palette(text: &str) -> Vec<(usize, Rgb)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        if key.trim() != "palette" {
+            continue;
+        }
+        let Some((n, colour)) = value.split_once('=') else { continue };
+        let (Ok(n), Some(rgb)) = (n.trim().parse::<usize>(), Rgb::parse(colour.trim())) else {
+            continue;
+        };
+        if n < 16 && colour.trim().len() == 7 {
+            out.push((n, rgb));
+        }
+    }
+    out
 }
 
 /// Where Omarchy keeps the theme in use: the first that exists wins.
@@ -374,11 +421,24 @@ pub fn system_theme_files(home: &Path) -> [PathBuf; 2] {
 
 /// The desktop's theme, if this is Omarchy.
 pub fn system(home: &Path) -> Option<Theme> {
-    system_theme_files(home).iter().find_map(|f| {
-        let text = std::fs::read_to_string(f).ok()?;
-        let light = f.with_file_name("light.mode").exists();
-        from_colors_toml(SYSTEM, Family::System, &text, light)
-    })
+    system_theme_files(home)
+        .iter()
+        .find_map(|f| {
+            let text = std::fs::read_to_string(f).ok()?;
+            let light = f.with_file_name("light.mode").exists();
+            from_colors_toml(SYSTEM, Family::System, &text, light)
+        })
+        .map(|mut theme| {
+            // TER-22: the terminal's palette Omarchy ships for ghostty, the
+            // first of the two folders that has one.
+            let ghostty = system_theme_files(home)
+                .iter()
+                .find_map(|f| std::fs::read_to_string(f.with_file_name("ghostty.conf")).ok());
+            for (n, rgb) in ghostty.as_deref().map(ghostty_palette).unwrap_or_default() {
+                theme.ansi[n] = rgb;
+            }
+            theme
+        })
 }
 
 /// THM-12: the folder to watch for a change of the desktop's theme.
@@ -641,6 +701,43 @@ mod tests {
         assert!(!t.light);
         assert_eq!(t.accent_text, t.bg);
         assert!(from_colors_toml("X", Family::Omarchy, "foreground = \"#ffffff\"", false).is_none());
+    }
+
+    #[test]
+    fn ter_22_the_terminals_sixteen_colours() {
+        // A built-in theme: the eight, then muted, the same six and the text.
+        let t = find(&builtin(), "nord");
+        assert_eq!(t.ansi[0], t.bg_dark);
+        assert_eq!(t.ansi[1], t.red);
+        assert_eq!(t.ansi[6], t.cyan);
+        assert_eq!(t.ansi[7], t.fg);
+        assert_eq!(t.ansi[8], t.muted);
+        assert_eq!(t.ansi[9], t.red);
+        assert_eq!(t.ansi[15], t.fg);
+        // An Omarchy theme's bright colours.
+        let text = "background = \"#1a1b26\"\nforeground = \"#c0caf5\"\nred = \"#f7768e\"\nbright_red = \"#ff7a93\"\nbright_foreground = \"#ffffff\"\n";
+        let t = from_colors_toml("X", Family::Omarchy, text, false).unwrap();
+        assert_eq!((t.ansi[1], t.ansi[9], t.ansi[15]), (Rgb::hex(0xf7768e), Rgb::hex(0xff7a93), Rgb::hex(0xffffff)));
+        assert_eq!(t.ansi[10], t.green, "no bright_green: the green");
+        // Its ghostty.conf, as Omarchy ships it.
+        let conf = "theme = x\npalette = 0=#15161e\npalette=12 = #7da6ff\npalette = 16=#123456\npalette = 3=#fff\n# palette = 4=#000000\n";
+        assert_eq!(ghostty_palette(conf), vec![(0, Rgb::hex(0x15161e)), (12, Rgb::hex(0x7da6ff))]);
+    }
+
+    #[test]
+    fn ter_22_the_desktops_ghostty_palette_wins() {
+        let home = std::env::temp_dir().join(format!("luna-rs-ghostty-{}", std::process::id()));
+        let dir = home.join(".config/omarchy/current/theme");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("colors.toml"),
+            "background = \"#1a1b26\"\nforeground = \"#c0caf5\"\nbright_blue = \"#000001\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("ghostty.conf"), "palette = 12=#7da6ff\npalette = 8=#414868\n").unwrap();
+        let t = system(&home).unwrap();
+        assert_eq!((t.ansi[12], t.ansi[8]), (Rgb::hex(0x7da6ff), Rgb::hex(0x414868)));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

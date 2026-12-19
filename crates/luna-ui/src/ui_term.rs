@@ -892,15 +892,9 @@ fn tools_fill(text: &str, value: &str) -> String {
 /// THM-08: the 16 colours of the terminal from the theme. 0–7 `bgDark`,
 /// red, green, yellow, blue, magenta, cyan, `fg`; 8 `muted`; 9–14 the
 /// same as 1–6 and 15 `fg` (the theme keeps no `bright_*` of its own).
+/// TER-22: the theme's 16 colours.
 fn palette(t: &Theme) -> [Color32; 16] {
-    let base = [t.bg_dark, t.red, t.green, t.yellow, t.blue, t.magenta, t.cyan, t.fg];
-    let mut out = [Color32::BLACK; 16];
-    for (i, rgb) in base.iter().enumerate() {
-        out[i] = c(*rgb);
-        out[i + 8] = c(*rgb);
-    }
-    out[8] = c(t.muted);
-    out
+    t.ansi.map(c)
 }
 
 /// Colour `i` of the 256: the theme's 16, a program's own (OSC 4), the 6×6×6
