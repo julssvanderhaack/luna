@@ -893,6 +893,17 @@ impl App {
         self.ui_places_paint_dot(p, centre, d, colour);
     }
 
+    /// TAG-07: in the views of rows (compact, lists, tree, columns) the dot
+    /// goes 6 px after the name, 42 % of the text's size (6 to 10 px), and
+    /// never out of the name's cell.
+    pub(super) fn ui_places_dot_after_name(&self, p: &Painter, cell: Rect, text: &str, size: f32, face: super::Face, e: &Entry) {
+        let Some(colour) = self.ui_places.tags.of(&e.path) else { return };
+        let d = (size * 0.42).clamp(6.0, 10.0);
+        let width = p.layout_job(self.job(text, size, Color32::WHITE, face)).size().x;
+        let x = (cell.left() + width + 6.0 + d / 2.0).min(cell.right() - d / 2.0);
+        self.ui_places_paint_dot(p, pos2(x, cell.center().y), d, colour);
+    }
+
     fn ui_places_paint_dot(&self, p: &Painter, centre: Pos2, d: f32, colour: Colour) {
         let ring = (d * 0.16).max(1.5);
         p.circle_filled(centre, d / 2.0, c(self.theme.bg));

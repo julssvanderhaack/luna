@@ -3791,11 +3791,16 @@ impl App {
     fn file_icon(&self, p: &Painter, rect: Rect, e: &Entry) {
         if self.ui_media_icon(p, rect, e) {
             self.ui_look_unreadable(p, rect, e); // ICO-10
+            if !self.rows_view() {
+                self.ui_places_dot(p, rect, e); // TAG-07: on a thumbnail too
+            }
             return; // its thumbnail or first lines (MOD-39, THB-30)
         }
         if self.ui_look_place_icon(p, rect, e) || self.ui_look_icon(p, rect, e) {
             self.ui_look_unreadable(p, rect, e); // ICO-10
-            self.ui_places_dot(p, rect, e);
+            if !self.rows_view() {
+                self.ui_places_dot(p, rect, e);
+            }
             return; // ICO-23: a special folder; ICO-01: lines or glyphs
         }
         let names = if e.broken { vec!["text-x-generic".to_string()] } else { kind::icon_names(e) };
@@ -3803,7 +3808,14 @@ impl App {
             draw::icon(p, rect, e, &self.theme);
         }
         self.ui_look_unreadable(p, rect, e); // ICO-10
-        self.ui_places_dot(p, rect, e); // TAG-07
+        if !self.rows_view() {
+            self.ui_places_dot(p, rect, e); // TAG-07; in rows, after the name
+        }
+    }
+
+    /// The views drawn as rows of names (TAG-07 puts the dot after them).
+    fn rows_view(&self) -> bool {
+        !matches!(self.view, View::Icons)
     }
 
     fn owner(&self, e: &Entry) -> String {
@@ -3996,6 +4008,7 @@ impl App {
                                     field = Some(r.expand2(vec2(4.0, -2.0)));
                                 } else {
                                     self.text_in(p, r, false, &text, size, color, face);
+                                    self.ui_places_dot_after_name(p, r, &text, size, face, e);
                                 }
                             }
                             Col::Size => self.text_in(p, cell.shrink2(vec2(4.0, 0.0)), true, &text, size, color, face),

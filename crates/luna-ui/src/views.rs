@@ -276,6 +276,7 @@ impl App {
                     let face = Face { italic: e.is_link, ..PLAIN };
                     let text = self.elide_middle(p, &e.display_name(), name.width(), self.view_text(), face);
                     self.text_in(p, name, false, &text, self.view_text(), self.name_color(e), face);
+                    self.ui_places_dot_after_name(p, name, &text, self.view_text(), face, e);
                     let resp = resp.on_hover_text(self.tip(e));
                     self.item_clicks(&resp, e, &shown);
                 }
@@ -379,6 +380,7 @@ impl App {
                                     let face = Face { italic: e.is_link, ..PLAIN };
                                     let text = self.elide_middle(p, &e.display_name(), name.width(), self.view_text(), face);
                                     self.text_in(p, name, false, &text, self.view_text(), self.name_color(e), face);
+                                    self.ui_places_dot_after_name(p, name, &text, self.view_text(), face, e);
                                     if resp.clicked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
                                         chosen = Some(e.path.clone());
                                     }
