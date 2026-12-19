@@ -2515,9 +2515,14 @@ impl App {
     }
 
     /// An entry of a menu: drawing, text and, at the right, its shortcut.
+    /// A menu row's height: 28 px, more when the text is big (THM-22).
+    pub(super) fn menu_row_h(&self) -> f32 {
+        28f32.max((self.ui_text() * 1.7).round())
+    }
+
     fn menu_row(&self, ui: &mut egui::Ui, icon: &str, text: &str, shortcut: &str, enabled: bool) -> bool {
         let (rect, resp) = ui.allocate_exact_size(
-            vec2(ui.available_width().max(250.0), 28.0),
+            vec2(ui.available_width().max(250.0), self.menu_row_h()),
             if enabled { Sense::click() } else { Sense::hover() },
         );
         let t = &self.theme;

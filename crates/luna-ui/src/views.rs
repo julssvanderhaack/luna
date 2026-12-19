@@ -224,7 +224,11 @@ impl App {
     pub(super) fn compact_view(&mut self, ui: &mut egui::Ui) {
         let t = self.theme.clone();
         let icon = LIST_ICON_SIZES[self.list_zoom];
-        let cell = vec2(COMPACT_W, icon + 8.0);
+        // THM-22: wider and taller with bigger letters.
+        let cell = vec2(
+            (COMPACT_W * self.view_text() / TEXT).round(),
+            (icon + 8.0).max((self.view_text() * 1.7).round()),
+        );
         let shown = std::mem::take(&mut self.shown);
         let rows = (((ui.available_height() - 14.0) / cell.y).floor() as usize).max(1);
         let count = shown.len().div_ceil(rows);
@@ -297,7 +301,7 @@ impl App {
     pub(super) fn columns_view(&mut self, ui: &mut egui::Ui) {
         let t = self.theme.clone();
         let icon = LIST_ICON_SIZES[self.list_zoom];
-        let row_h = (icon + 4.0).max(26.0);
+        let row_h = (icon + 4.0).max(26.0).max((self.view_text() * 1.7).round());
         let shown = std::mem::take(&mut self.shown);
         let levels = std::mem::take(&mut self.levels);
         self.per_row = 1;

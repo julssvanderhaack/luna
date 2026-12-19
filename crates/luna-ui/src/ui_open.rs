@@ -444,7 +444,7 @@ impl App {
     /// A menu row with the drawing of an application (ICO-12), or Luna's
     /// own when the theme has none.
     fn ui_open_app_row(&self, ui: &mut egui::Ui, app_icon: &str, text: &str) -> bool {
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(250.0), 28.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(250.0), self.menu_row_h()), Sense::click());
         let t = &self.theme;
         let p = ui.painter();
         if resp.hovered() {
@@ -473,7 +473,7 @@ impl App {
 
     /// A row that opens a submenu at its side.
     fn ui_open_submenu(&mut self, ui: &mut egui::Ui, icon: &str, text: &str, content: impl FnOnce(&mut App, &mut egui::Ui)) {
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(250.0), 28.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(250.0), self.menu_row_h()), Sense::click());
         let t = &self.theme;
         let p = ui.painter();
         if resp.hovered() {

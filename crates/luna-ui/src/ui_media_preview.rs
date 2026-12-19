@@ -766,7 +766,7 @@ impl App {
 
         let mut rows = Vec::new();
         visible_rows(&view.tree.roots, &view.open, 0, &mut rows);
-        let row_h = 22.0;
+        let row_h = 22f32.max((self.ui_text() * 1.7).round());
         let mut toggle = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])

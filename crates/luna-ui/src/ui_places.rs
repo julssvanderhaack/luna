@@ -914,7 +914,7 @@ impl App {
     /// of the side) and a tick when the whole selection has it.
     fn ui_places_dot_row(&self, ui: &mut egui::Ui, colour: Colour, checked: bool) -> bool {
         let text = colour.name(self.lang);
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), 28.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), self.menu_row_h()), Sense::click());
         let t = &self.theme;
         let p = ui.painter();
         if resp.hovered() {
