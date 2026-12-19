@@ -472,3 +472,25 @@ fn mnu_06_07_sonata_and_julss_disk_when_installed() {
     );
     assert_eq!(super::json_text("a\"b\\c\n"), "\"a\\\"b\\\\c\\n\"");
 }
+
+/// FALLO-08: going through the octal field with several files chosen leaves
+/// each one's permissions as they were.
+#[cfg(unix)]
+#[test]
+fn fallo_08_passing_through_the_octal_field_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut w = window("permissions-several", 2, &["a.txt", "b.txt"]);
+    let (a, b) = (w.dir.join("a.txt"), w.dir.join("b.txt"));
+    std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mode = |file: &Path| std::fs::metadata(file).unwrap().permissions().mode() & 0o7777;
+    w.key(CTRL, Key::A);
+    w.key(Modifiers::ALT, Key::Enter);
+    w.h.step();
+    w.h.step();
+    w.button("Permisos");
+    let shown = props(&w).octal.clone();
+    enter_in_field(&mut w, &shown);
+    w.settle();
+    assert_eq!((mode(&a), mode(&b)), (0o640, 0o600));
+}

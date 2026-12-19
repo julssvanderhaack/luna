@@ -324,3 +324,27 @@ fn sid_22_24_mounting_records_the_command() {
     );
     assert_eq!(w.app().ui_places.commands.last(), Some(&devices::unmount_command("/dev/sdz1")));
 }
+
+/// FALLO-38: a mount or an eject that fails says why.
+#[test]
+fn fallo_38_a_failed_mount_or_eject_says_why() {
+    let mut w = window("places-mount-fails", 2, &["a.txt"]);
+    let here = w.app().path.clone();
+    w.app().ui_places.tx.send(Done::Mounted(Err("No se pudo montar: ocupado".into()))).unwrap();
+    w.h.step();
+    w.h.step();
+    assert_eq!(w.app().note.as_deref(), Some("No se pudo montar: ocupado"));
+    assert_eq!(w.app().path, here);
+    w.app()
+        .ui_places
+        .tx
+        .send(Done::Ejected {
+            result: Err("No se pudo expulsar: en uso".into()),
+            leave: true,
+        })
+        .unwrap();
+    w.h.step();
+    w.h.step();
+    assert_eq!(w.app().note.as_deref(), Some("No se pudo expulsar: en uso"));
+    assert_eq!(w.app().path, here); // and it does not leave the folder
+}
