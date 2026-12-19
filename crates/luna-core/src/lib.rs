@@ -19,6 +19,7 @@ pub mod gitmenu;
 pub mod gpg;
 pub mod group;
 pub mod i18n;
+pub mod i18n_errors;
 mod i18n_tools;
 mod i18n_ui_admin;
 mod i18n_ui_media;

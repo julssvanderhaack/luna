@@ -902,9 +902,10 @@ impl App {
         // REM-19: on a server nothing is opened to tell its type and the
         // folders are not counted.
         let remote = self.ui_remote_is_remote(&path);
+        let lang = self.lang;
         std::thread::spawn(move || {
             let started = Instant::now();
-            let result = luna_core::list_dir(&path).map_err(|e| e.to_string());
+            let result = luna_core::list_dir(&path).map_err(|e| luna_core::i18n_errors::reason(lang, &e));
             let took = started.elapsed();
             let folders: Vec<PathBuf> = result.iter().flatten().filter(|e| e.is_dir).map(|e| e.path.clone()).collect();
             let files: Vec<Entry> = result
