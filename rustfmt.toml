@@ -1,0 +1,2 @@
+# Wide lines, as the rest of Julio's Rust code is written.
+max_width = 160

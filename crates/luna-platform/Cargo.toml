@@ -1,0 +1,52 @@
+[package]
+name = "luna-platform"
+description = "What changes between operating systems, behind one interface: opening files, the trash, the user's folders."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Names that are free, moving across disks and deleting with progress: the
+# trash uses the same code as every other job.
+luna-core = { path = "../luna-core" }
+# The dates of the trash (`DeletionDate`), in local time.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+notify = "9"
+dirs = "6"
+open = "5"
+trash = "5"
+sysinfo = { version = "0.37", default-features = false, features = ["disk"] }
+# The integrated terminal's pty and shell (TER-05 to 08): a new session and
+# its controlling terminal need `unsafe`, which stays in that crate.
+alacritty_terminal = { version = "0.26", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+# getpwuid without writing unsafe ourselves.
+uzers = { version = "0.12", default-features = false }
+# The terminal's size, its foreground group (TER-09) and reaping its shell.
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process", "termios"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# OPS-50, 51: whether files were cut, in the formats of GNOME and KDE; the
+# same crate and version arboard already uses on Wayland.
+wl-clipboard-rs = "0.9.5"
+# setpriority for the search thread (SRCH-07), without writing unsafe ourselves.
+rustix = { version = "1", default-features = false, features = ["std", "process", "thread"] }
+# CHO-01 to 05: the system's file chooser, served on the session bus. Pure
+# Rust; its blocking API on the tokio that is already among the crates
+# (fewer new ones than async-io).
+zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api"], optional = true }
+
+[features]
+# CHO: `luna-rs --chooser` and the setting that turns it on (Linux only).
+chooser = ["dep:zbus"]
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The tests talk to their own service over a socket pair, never the bus.
+zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api", "p2p"] }
+tokio = { version = "1", default-features = false, features = ["net"] }

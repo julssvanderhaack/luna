@@ -1,0 +1,44 @@
+[package]
+name = "luna-ui"
+description = "Luna's window: the only crate that knows about the toolkit (egui)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+luna-core = { path = "../luna-core" }
+luna-platform = { path = "../luna-platform" }
+luna-dnd = { path = "../luna-dnd" }
+# Thumbnails, the preview, the media facts of the status bar and of Properties.
+luna-media = { path = "../luna-media" }
+# Only to make the event loop ourselves, so that luna-dnd hooks up before
+# the window exists. The version eframe uses.
+winit = { version = "0.30", default-features = false }
+# The same toolkit and version as Cid.
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+egui = "0.38"
+# Icon themes: PNG and SVG files, decoded in Rust.
+image = { version = "0.25", default-features = false, features = ["png"] }
+resvg = { version = "0.51", default-features = false }
+# Finds the system's interface font on every platform.
+fontdb = "0.24"
+# The integrated terminal's emulation: xterm, scrollback, selection (TER-20).
+alacritty_terminal = { version = "0.26", default-features = false }
+
+[features]
+# CLP-01: the 30 seconds of a song in the preview, and its setting. Without
+# it there is no player (and no sound library is needed to build).
+default = ["sound", "chooser"]
+sound = ["luna-media/sound"]
+# CHO: the system's file chooser (`luna-rs --chooser`) and its setting.
+chooser = ["luna-platform/chooser"]
+
+[dev-dependencies]
+# Drives the window in the tests, with no screen.
+egui_kittest = { version = "0.38", default-features = false }
+# A small archive for the tests of the preview; the one luna-media reads with.
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2"] }

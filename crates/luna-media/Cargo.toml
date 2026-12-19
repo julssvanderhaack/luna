@@ -1,0 +1,51 @@
+[package]
+name = "luna-media"
+description = "Luna's thumbnails, media data, preview data and the 30 seconds of a song. No window toolkit: plain RGBA buffers and structs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+luna-core = { path = "../luna-core" }
+# Dates as text (EXIF, encoding date, the range of a set of photos).
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Pictures, decoded in Rust. What it cannot read (AVIF, JXL, HEIF, RAW, XCF)
+# gets no thumbnail and no mark of failure.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico"] }
+# Writing the text chunks the thumbnail standard asks for.
+png = "0.18"
+# SVG pictures, and the filling of a type face's outlines (its tiny-skia).
+resvg = { version = "0.51", default-features = false }
+# Outlines, measures and names of a type face.
+ttf-parser = "0.25"
+# EXIF fields and the small picture cameras embed.
+kamadak-exif = "0.6"
+# Audio tags, duration and bit rate when ffprobe is not installed.
+lofty = "0.22"
+# The name of a thumbnail (md5 of the URI) and of a converted document (sha1).
+md-5 = "0.10"
+sha1 = "0.10"
+# Covers of EPUB, CBZ and office documents; the tree of an archive.
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2"] }
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+# The package file of an EPUB.
+roxmltree = "0.21"
+# Markdown, for the preview.
+pulldown-cmark = { version = "0.13", default-features = false }
+# CLP-01: the system's sound output for the clip of a song, only with the
+# feature `sound` (ALSA on Linux, WASAPI on Windows, CoreAudio on macOS).
+cpal = { version = "0.18", optional = true }
+
+[features]
+# CLP-01: without it there is no player (see `player` and `sound`).
+sound = ["dep:cpal"]
+
+[dev-dependencies]
+# Two type faces to make samples of in the tests (font files and nothing
+# else; already in the workspace through egui).
+epaint_default_fonts = "0.38"

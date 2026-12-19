@@ -1,0 +1,26 @@
+[package]
+name = "luna"
+description = "Luna, a file manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# `luna-rs` while the C++ version is the released one, so both can be installed.
+[[bin]]
+name = "luna-rs"
+path = "src/main.rs"
+
+[dependencies]
+luna-ui = { path = "../luna-ui", default-features = false }
+
+[features]
+# CLP-01: the clip of a song in the preview (needs the system's sound
+# library to build: ALSA on Linux).
+default = ["sound", "chooser"]
+sound = ["luna-ui/sound"]
+# CHO-01: `luna-rs --chooser`, the desktop's file chooser (Linux; pure Rust).
+chooser = ["luna-ui/chooser"]

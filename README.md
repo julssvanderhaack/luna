@@ -7,6 +7,11 @@ escritorio. Lleva el nombre de Luna, en honor a mi gata siamesa, que es también
 
 <img src="data/luna.svg" alt="Icono de Luna" width="96">
 
+> **Rama `luna-rs`:** aquí está además el comienzo de la reescritura en Rust, pensada
+> para Linux, Windows y macOS. Todavía hace mucho menos que el Luna de siempre, que
+> sigue siendo el de `src/` y el que describe este documento. Ver
+> [La reescritura en Rust](#la-reescritura-en-rust-rama-luna-rs).
+
 ![Luna mostrando fotos en la vista de iconos](docs/capturas/iconos.png)
 
 | Lista detallada | Vista dividida |
@@ -228,6 +233,56 @@ campos de texto) salen de `qt6-translations`.
 
 Los ajustes se guardan en `~/.config/luna/luna.conf`.
 
+## La reescritura en Rust (rama `luna-rs`)
+
+Un Luna nuevo, escrito en Rust y sin código inseguro propio (`unsafe_code = "forbid"`),
+que parte de [docs/REQUISITOS-RUST.md](docs/REQUISITOS-RUST.md). El programa se llama
+`luna-rs` y guarda sus ajustes aparte (`~/.config/luna-rs/luna.conf`), así que convive
+con el Luna instalado. Está en desarrollo: **no lo uses todavía para trabajar.**
+
+```sh
+cargo run                 # abre luna-rs en la carpeta personal
+cargo run -- ~/Descargas  # o en la que le digas
+cargo test                # 730 pruebas
+```
+
+En Linux hacen falta las bibliotecas habituales de una ventana winit/glow (Wayland o
+X11, libxkbcommon y OpenGL).
+
+**Qué hay:** la ventana de Luna 1.5.1 (cabecera con el menú, barra de ruta, barra
+lateral con lugares, marcadores y dispositivos, barra de estado), las vistas de iconos,
+lista y lista detallada, ordenar, filtrar por nombre, archivos ocultos, seleccionar
+varios (Ctrl, Mayús, teclado), abrir, renombrar (F2), carpeta nueva, copiar, cortar y
+pegar con progreso y preguntando en los conflictos, mover a la papelera, eliminar
+definitivamente, deshacer y rehacer, la carpeta se actualiza sola cuando cambia, español e inglés, y 56 temas: los de Julio (Indra claro y oscuro, CWP), los
+libres de siempre (Catppuccin, Nord, Tokyo Night, Gruvbox, Dracula, Solarized…) y las
+paletas de Omarchy, además de seguir el tema del sistema. Los iconos salen del tema de
+iconos del escritorio y, si falta alguno, de los Yaru incluidos.
+
+**Qué falta:** casi todo lo demás de «Qué hace». Arrastrar hacia otros programas en Windows y macOS
+(en Wayland ya se puede en los dos sentidos), pestañas,
+vista dividida, terminal, vista previa, servidores, buscar, Recientes y Destacados, las
+vistas compacta, de árbol y de columnas, y la ventana de ajustes.
+Lo que ya se ve en la ventana pero aún no funciona aparece atenuado o avisa de ello.
+
+**Dónde se ha probado:** solo en Linux (NixOS, Wayland). En Windows y macOS no se ha
+compilado ni ejecutado todavía. Las pruebas cubren la lógica (listar, ordenar, formatos,
+ajustes, temas, iconos, nombres) y, sin pantalla, la ventana manejada con clics y teclas
+(seleccionar, renombrar, carpeta nueva, vigilar la carpeta, copiar y pegar, conflictos).
+
+| Carpeta | Qué contiene |
+|---|---|
+| `crates/luna-core` | Listar, ordenar, filtrar, formatos, ajustes y temas. No sabe nada de ventanas ni del sistema. |
+| `crates/luna-platform` | Lo que se pide al sistema: carpetas del usuario, volúmenes, papelera, abrir archivos. |
+| `crates/luna-dnd` | Arrastrar archivos desde y hacia otros programas (Wayland). El único con `unsafe`. |
+| `crates/luna-media` | Miniaturas, metadatos de imagen, audio y vídeo, y los datos de la vista previa. Sin ventana. |
+| `crates/luna-ui` | La ventana (egui). |
+| `crates/luna` | El ejecutable `luna-rs`. |
+
+Lo que falta para igualar a Luna 1.5.1, punto por punto y en el orden en que se hará,
+está en [docs/TODO.md](docs/TODO.md). El estado al detalle, las decisiones tomadas y en qué no coinciden los requisitos con
+Luna 1.5.1 están en [docs/RUST-PLAN.md](docs/RUST-PLAN.md) (en inglés).
+
 ## Especificación
 
 [docs/ESPECIFICACION.md](docs/ESPECIFICACION.md) recoge los requisitos y el comportamiento de
@@ -244,4 +299,8 @@ Los iconos Yaru de `data/icons` son del proyecto [Yaru](https://github.com/ubunt
 
 Muchos de los dibujos del estilo de iconos «Líneas, como Files de Omarchy» son de
 [Folio](https://github.com/omacom/folio), © 2026 David Heinemeier Hansson, con
-licencia MIT (aviso completo en `src/lineicons.cpp`).
+licencia MIT (aviso completo en `src/lineicons.cpp` y, en la versión en Rust, en
+`crates/luna-ui/src/lineicons.rs`).
+
+Parte de los temas de la versión en Rust se generan a partir de los esquemas base16 de
+[tinted-theming](https://github.com/tinted-theming/schemes), con licencia MIT.
