@@ -119,7 +119,11 @@ fn adm_13_a_copy_loses_setuid_keeps_the_date_and_links_stay_links() {
     std::fs::create_dir_all(from.join("pegajosa")).unwrap();
     std::fs::create_dir(&to).unwrap();
     std::fs::write(from.join("prog"), b"#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(from.join("prog"), std::fs::Permissions::from_mode(0o4755)).unwrap();
+    // Where a setuid file may not be made (the Nix build sandbox), the rest
+    // is still checked with a plain one.
+    if std::fs::set_permissions(from.join("prog"), std::fs::Permissions::from_mode(0o4755)).is_err() {
+        std::fs::set_permissions(from.join("prog"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     std::fs::set_permissions(from.join("pegajosa"), std::fs::Permissions::from_mode(0o1777)).unwrap();
     let old = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
     std::fs::File::options().write(true).open(from.join("prog")).unwrap().set_modified(old).unwrap();
