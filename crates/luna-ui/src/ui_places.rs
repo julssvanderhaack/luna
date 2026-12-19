@@ -386,6 +386,7 @@ impl App {
         };
         if test {
             self.bookmarks = self.ui_places_bookmarks();
+            self.server_bookmarks = self.ui_places_server_bookmarks();
         }
         self.ui_places_trash_changed();
         // OPS-46, OPS-47: 20 s after starting and every 6 h, in the background.
@@ -1248,6 +1249,15 @@ impl App {
         }
     }
 
+    /// SID-03: the bookmarks of servers, from the same file.
+    pub(super) fn ui_places_server_bookmarks(&self) -> Vec<luna_platform::ServerBookmark> {
+        match &self.ui_places.bookmarks_file {
+            Some(file) => luna_platform::server_bookmarks_in(file),
+            None if self.ui_places.ready => Vec::new(),
+            None => luna_platform::server_bookmarks(),
+        }
+    }
+
     /// SID-05: the whole file again; nothing is said if it cannot be written.
     fn ui_places_save_bookmarks(&mut self) {
         if let Some(file) = &self.ui_places.bookmarks_file {
@@ -1399,6 +1409,7 @@ impl App {
                     *target = Some(b.path.clone());
                 }
             }
+            self.ui_remote_bookmarks(ui);
         }
 
         // SID-07: a row for each colour in use, while Lugares is shown.

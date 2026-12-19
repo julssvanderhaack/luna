@@ -183,8 +183,9 @@ impl App {
                     luna_platform::bookmarks_file()
                 };
                 if let Some(file) = file {
-                    if let Err(e) = gvfs::add_bookmark(&file, &uri) {
-                        self.note = Some(format!("{}: {e}", self.t("No se pudo añadir el marcador")));
+                    match gvfs::add_bookmark(&file, &uri) {
+                        Ok(()) => self.server_bookmarks = luna_platform::server_bookmarks_in(&file),
+                        Err(e) => self.note = Some(format!("{}: {e}", self.t("No se pudo añadir el marcador"))),
                     }
                 }
             }
@@ -839,6 +840,28 @@ impl App {
         let (row, _) = self.ui_remote_row(ui, "list-add-symbolic", "add", self.t("Conectar a un servidor"), false, "", false);
         if row.clicked() {
             self.acts.push(super::Act::UiRemote(Act::Dialog)); // SID-21
+        }
+    }
+
+    /// SID-03, SID-04: under «Marcadores», after the folders, the servers
+    /// kept there; a click connects (REM-08), and a server already
+    /// connected is simply entered.
+    pub(super) fn ui_remote_bookmarks(&mut self, ui: &mut egui::Ui) {
+        if !gvfs::SUPPORTED {
+            return;
+        }
+        for b in self.server_bookmarks.clone() {
+            let mount = self
+                .ui_remote
+                .mounts
+                .iter()
+                .find(|m| m.uri.trim_end_matches('/') == b.uri.trim_end_matches('/'));
+            let here = mount.is_some_and(|m| self.path == m.path);
+            let tip = rem::strip_password(&b.uri);
+            let (row, _) = self.ui_remote_row(ui, "network-server-symbolic", "network", &b.label, here, &tip, false);
+            if row.clicked() {
+                self.acts.push(super::Act::UiRemote(Act::Connect(b.uri.clone())));
+            }
         }
     }
 

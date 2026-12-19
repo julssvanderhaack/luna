@@ -351,6 +351,56 @@ pub fn bookmarks_file() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("gtk-3.0").join("bookmarks"))
 }
 
+/// SID-03, SID-04: a bookmark of a server, kept as its address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerBookmark {
+    pub uri: String,
+    /// Its label or, with none, the server and the path.
+    pub label: String,
+}
+
+/// SID-03: the lines of the bookmarks file with an address that is not a
+/// local folder (`sftp://`, `smb://`…), in their order.
+pub fn server_bookmarks_in(file: &Path) -> Vec<ServerBookmark> {
+    parse_server_bookmarks(&std::fs::read_to_string(file).unwrap_or_default())
+}
+
+/// The server bookmarks of the user's file.
+pub fn server_bookmarks() -> Vec<ServerBookmark> {
+    bookmarks_file().map(|file| server_bookmarks_in(&file)).unwrap_or_default()
+}
+
+fn parse_server_bookmarks(text: &str) -> Vec<ServerBookmark> {
+    let mut out: Vec<ServerBookmark> = Vec::new();
+    for line in text.lines() {
+        let (uri, label) = match line.trim().split_once(' ') {
+            Some((u, l)) => (u, l.trim()),
+            None => (line.trim(), ""),
+        };
+        let Some((scheme, rest)) = uri.split_once("://") else {
+            continue;
+        };
+        if scheme.eq_ignore_ascii_case("file") || out.iter().any(|b| b.uri == uri) {
+            continue;
+        }
+        let label = if label.is_empty() {
+            // Server + path, with no user nor password.
+            let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+            let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+            let path = percent_decode(path.trim_end_matches('/'));
+            if path.is_empty() {
+                host.to_string()
+            } else {
+                format!("{host}/{path}")
+            }
+        } else {
+            label.to_string()
+        };
+        out.push(ServerBookmark { uri: uri.to_string(), label });
+    }
+    out
+}
+
 /// The bookmarks of a given file (the tests use one of their own).
 pub fn bookmarks_in(file: &Path) -> Vec<Bookmark> {
     parse_bookmarks(&std::fs::read_to_string(file).unwrap_or_default())
@@ -621,6 +671,22 @@ mod tests {
         );
         assert_eq!(bookmarks_in(&file), list);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn sid_03_04_server_bookmarks() {
+        let v = parse_server_bookmarks(
+            "file:///home/ana/Fotos\nsftp://ana@nas.local/home/ana/Mis%20cosas/\nsmb://caja/compartido Caja\nftp://srv:2121/\nnada\nsmb://caja/compartido otra\n",
+        );
+        let got: Vec<(&str, &str)> = v.iter().map(|b| (b.uri.as_str(), b.label.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("sftp://ana@nas.local/home/ana/Mis%20cosas/", "nas.local/home/ana/Mis cosas"),
+                ("smb://caja/compartido", "Caja"),
+                ("ftp://srv:2121/", "srv:2121"),
+            ]
+        );
     }
 
     #[test]

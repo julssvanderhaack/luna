@@ -276,6 +276,13 @@ fn rem_06_sid_24_28_the_mounts_in_the_sidebar() {
     w.settle();
     let bookmarks = std::fs::read_to_string(w.dir.parent().unwrap().join("bookmarks")).unwrap();
     assert_eq!(bookmarks, "sftp://julio@example.org:2222/\n");
+    // SID-03, SID-04: it is a row under «Marcadores», server + path, and
+    // a click connects to it (in a test, the command is only recorded).
+    w.click("example.org:2222", NONE);
+    w.settle();
+    assert_eq!(w.app().ui_remote.commands, [vec!["gio", "mount", "sftp://julio@example.org:2222/"]]);
+    w.app_mut().ui_remote.commands.clear();
+    w.app_mut().ui_remote.connecting = None;
     // «Desconectar» of the menu: unmounted, the folder stays.
     w.h.get_by_label("julio@example.org (SSH)").click_secondary();
     w.h.step();

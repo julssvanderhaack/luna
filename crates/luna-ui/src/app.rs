@@ -430,6 +430,8 @@ pub struct App {
 
     places: Vec<Place>,
     bookmarks: Vec<Bookmark>,
+    /// SID-03: the bookmarks of servers, after the folders.
+    server_bookmarks: Vec<luna_platform::ServerBookmark>,
     disks: Vec<Disk>,
     trash: Option<PathBuf>,
     home: Option<PathBuf>,
@@ -636,6 +638,7 @@ impl App {
             bold_by_axis,
             places: luna_platform::places(),
             bookmarks: luna_platform::bookmarks(),
+            server_bookmarks: luna_platform::server_bookmarks(),
             disks: luna_platform::disks(),
             trash: luna_platform::trash_folder(),
             home,
@@ -966,6 +969,7 @@ impl App {
     fn reload(&mut self, ctx: &egui::Context) {
         self.disks = luna_platform::disks();
         self.bookmarks = self.ui_places_bookmarks();
+        self.server_bookmarks = self.ui_places_server_bookmarks();
         let here = self.path.clone();
         self.load(ctx, here);
     }
