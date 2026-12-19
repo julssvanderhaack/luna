@@ -177,7 +177,7 @@ impl App {
     }
 
     /// A key was changed: the window follows now, the file in a moment.
-    fn settings_changed(&mut self, ctx: &egui::Context) {
+    pub(super) fn settings_changed(&mut self, ctx: &egui::Context) {
         self.apply_settings(ctx);
         self.ui_settings.pending.get_or_insert_with(Instant::now);
         ctx.request_repaint();

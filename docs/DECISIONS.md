@@ -108,6 +108,7 @@ looked over and corrected.
   the C++ Luna has; `makeWrapper` added for it. LibreOffice is left out.
 - **Test rig**: `raton` (luna-dnd's example) learnt the right button; keys
   are pressed with `wtype`, only inside the private headless sway.
+
 ## 2026-12-19
 
 - **The desktop's font size is taken, for every text** (`look/uiFont`,

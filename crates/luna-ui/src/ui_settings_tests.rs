@@ -192,6 +192,73 @@ fn win_24_the_styles_of_the_header() {
 }
 
 #[test]
+fn mnu_70_win_31_the_menu_of_the_header() {
+    let mut w = window("menu-cabecera", 2, &["a.txt"]);
+    let open = |w: &mut super::super::window_tests::Window, on: &str| {
+        w.h.get_by_label(on).click_secondary();
+        w.h.step();
+        w.h.step();
+    };
+    // A right click on a button: the three sections, as Luna has them.
+    open(&mut w, "Buscar (Ctrl+F)");
+    for title in ["Estilo de la barra", "Tamaño de los iconos", "Botones", "Ordenar y agrupar botones…"] {
+        assert!(w.h.query_by_label(title).is_some(), "{title}");
+    }
+    w.button("Iconos juntos");
+    w.h.step();
+    assert_eq!(setkeys::int(&w.app().settings, "toolbar/style"), 2);
+    assert!(w.h.query_by_label("Estilo de la barra").is_none(), "a choice closes it");
+    // On the logo too; the size.
+    open(&mut w, "Menú de Luna");
+    w.button("Grandes");
+    w.h.step();
+    assert_eq!(setkeys::int(&w.app().settings, "toolbar/iconSize"), 2);
+    // A button hidden keeps its place in the layout, and comes back to it.
+    open(&mut w, "Carpeta superior (Alt+↑)");
+    w.button("Buscar");
+    w.h.step();
+    let layout = || ["menu", "|", "back", "forward", "up", "|", "path", "|"].map(String::from).to_vec();
+    assert_eq!(setkeys::toolbar::read(&w.app().settings), [layout(), vec!["-search".to_string()]].concat());
+    assert!(w.h.query_by_label("Buscar (Ctrl+F)").is_none());
+    open(&mut w, "Carpeta superior (Alt+↑)");
+    w.button("Buscar");
+    w.h.step();
+    assert_eq!(setkeys::toolbar::read(&w.app().settings), [layout(), vec!["search".to_string()]].concat());
+    // On the path, its own menu, not this one.
+    let (up, search) = (w.h.get_by_label("Carpeta superior (Alt+↑)").rect(), w.h.get_by_label("Buscar (Ctrl+F)").rect());
+    let path = egui::pos2((up.right() + search.left()) / 2.0, up.center().y);
+    w.h.hover_at(path);
+    w.h.event(egui::Event::PointerButton {
+        pos: path,
+        button: egui::PointerButton::Secondary,
+        pressed: true,
+        modifiers: NONE,
+    });
+    w.h.event(egui::Event::PointerButton {
+        pos: path,
+        button: egui::PointerButton::Secondary,
+        pressed: false,
+        modifiers: NONE,
+    });
+    w.h.step();
+    w.h.step();
+    assert!(w.h.query_by_label("Estilo de la barra").is_none());
+    w.key(NONE, egui::Key::Escape);
+    // MNU-60: «Barra superior…» of Luna's menu opens it too.
+    w.h.get_by_label("Menú de Luna").click();
+    w.h.step();
+    w.h.step();
+    w.button("Barra superior…");
+    w.h.step();
+    w.h.step();
+    assert!(w.h.query_by_label("Estilo de la barra").is_some());
+    w.button("Ordenar y agrupar botones…");
+    w.h.step();
+    assert!(w.app().ui_settings.open);
+    assert_eq!(w.app().ui_settings.page, PAGE_TOOLBAR);
+}
+
+#[test]
 fn thm_26_the_roundness_of_the_corners() {
     let mut w = window("ajustes-redondez", 2, &["a.txt"]);
     let ctx = w.h.ctx.clone();

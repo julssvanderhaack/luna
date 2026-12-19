@@ -518,6 +518,8 @@ pub struct App {
     /// KEY: the menu asked for with Shift+F10 or the menu key: of this
     /// item (None: of the folder), and whether it has been opened.
     key_menu: Option<(Option<PathBuf>, bool)>,
+    /// MNU-70: the header's menu, where it opens and whether it has.
+    header_menu: Option<(Pos2, bool)>,
     watcher: Watcher,
     /// When the folder is listed again after a change (MOD-23).
     refresh_at: Option<Instant>,
@@ -689,6 +691,7 @@ impl App {
             page_rows: 10,
             scroll_to_current: false,
             key_menu: None,
+            header_menu: None,
             watcher: {
                 let (tx, ctx) = (tx.clone(), ctx.clone());
                 Watcher::new(move || {
@@ -2632,7 +2635,9 @@ impl App {
         }
         self.menu_line(ui);
         if self.menu_row(ui, "icons", self.t("Barra superior…"), "", true) {
-            self.open_settings(ui_settings::PAGE_TOOLBAR);
+            // MNU-60: the header's menu, where the pointer is.
+            let at = ui.ctx().pointer_latest_pos().unwrap_or_default();
+            self.header_menu = Some((at, false));
         }
         if self.menu_row(ui, "settings", self.t("Ajustes…"), "Ctrl+,", true) {
             self.open_settings(0);
@@ -2796,6 +2801,11 @@ impl App {
         if bar.width() > 60.0 {
             self.path_bar(ui, bar);
         }
+        // WIN-31: a right click on a button or a group (not the path).
+        let right_click = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten());
+        if let Some(at) = right_click.filter(|at| rect.contains(*at) && !(bar.width() > 60.0 && bar.contains(*at))) {
+            self.header_menu = Some((at, false));
+        }
         for side in [left, right] {
             if joined {
                 // One pill around each run of buttons.
@@ -2821,6 +2831,79 @@ impl App {
                 self.header_item(ui, item, r, narrow, with_text, joined);
             }
         }
+    }
+
+    /// MNU-70: the header's menu, as Luna 1.5.1's `headerMenu`.
+    fn header_menu_show(&mut self, ctx: &egui::Context) {
+        let Some((at, opened)) = self.header_menu else { return };
+        let id = egui::Id::unique("menu-cabecera");
+        let popup = egui::Popup::new(id, ctx.clone(), at, egui::LayerId::new(egui::Order::Foreground, id))
+            .kind(egui::PopupKind::Menu)
+            .layout(egui::Layout::top_down_justified(egui::Align::Min))
+            .style(egui::containers::menu::menu_style)
+            .width(250.0)
+            .open_memory((!opened).then_some(egui::SetOpenCommand::Bool(true)));
+        self.header_menu = Some((at, true));
+        let shown = popup.show(|ui| self.header_menu_rows(ui));
+        if shown.is_none() {
+            self.header_menu = None;
+        }
+    }
+
+    fn header_menu_rows(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.set_min_width(250.0);
+        let ctx = ui.ctx().clone();
+        let check = |on: bool| if on { "check" } else { "" };
+        for (title, key, options) in [
+            ("Estilo de la barra", "toolbar/style", ["Solo iconos", "Iconos y texto", "Iconos juntos"]),
+            ("Tamaño de los iconos", "toolbar/iconSize", ["Pequeños", "Medianos", "Grandes"]),
+        ] {
+            self.menu_section(ui, title);
+            let now = luna_core::setkeys::int(&self.settings, key);
+            for (k, option) in options.into_iter().enumerate() {
+                if self.menu_row(ui, check(now == k as i64), self.t(option), "", true) {
+                    self.settings.set(key, k as i64);
+                    self.settings_changed(&ctx);
+                    ui.close();
+                }
+            }
+        }
+        self.menu_section(ui, "Botones");
+        let layout = luna_core::setkeys::toolbar::read(&self.settings);
+        for (item, name) in [("back", "Atrás"), ("forward", "Adelante"), ("up", "Carpeta superior"), ("search", "Buscar")] {
+            let shown = layout.iter().any(|i| i == item);
+            if self.menu_row(ui, check(shown), self.t(name), "", true) {
+                // Hidden, it keeps its place.
+                let mut layout = layout.clone();
+                if let Some(i) = layout.iter_mut().find(|i| luna_core::setkeys::toolbar::name(i) == item) {
+                    *i = if shown { format!("-{item}") } else { item.to_string() };
+                }
+                self.settings.set_list("toolbar/layout", &luna_core::setkeys::toolbar::normalize(&layout));
+                self.settings_changed(&ctx);
+                ui.close();
+            }
+        }
+        self.menu_line(ui);
+        if self.menu_row(ui, "settings", self.t("Ordenar y agrupar botones…"), "", true) {
+            self.open_settings(ui_settings::PAGE_TOOLBAR);
+            ui.close();
+        }
+    }
+
+    /// A section's title in a menu: dimmed, small, in bold, with a line
+    /// before it unless it is the first.
+    fn menu_section(&self, ui: &mut egui::Ui, title: &'static str) {
+        if ui.min_rect().height() > 1.0 {
+            self.menu_line(ui);
+        }
+        let size = self.ui_text() * 0.85;
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), (size * 2.0).round()), Sense::hover());
+        let text = self.t(title);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+        let g = self.galley(ui.painter(), text, size, c(self.theme.fg_dim), BOLD);
+        ui.painter()
+            .galley(pos2(rect.left() + 10.0, rect.center().y - g.size().y / 2.0), g, c(self.theme.fg_dim));
     }
 
     /// WIN-62: is the window narrow and the sidebar set to hide then?
@@ -4362,6 +4445,7 @@ impl App {
             .show_separator_line(false)
             .resizable(false)
             .show(ui, |ui| self.header(ui));
+        self.header_menu_show(ui.ctx());
         let r = header.response.rect;
         if !cards {
             ui.painter().hline(r.x_range(), r.bottom() - 0.5, line);
