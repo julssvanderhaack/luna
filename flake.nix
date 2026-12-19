@@ -74,6 +74,13 @@
           postInstall = ''
             mkdir -p $out/share/luna
             cp -r data/icons $out/share/luna/icons
+            # CLI-04: its entry in the desktop's menu, from Luna's, with
+            # luna-rs for every name so the two can be installed together.
+            install -Dm644 data/luna.svg $out/share/icons/hicolor/scalable/apps/luna-rs.svg
+            sed -e 's/^Exec=luna/Exec=luna-rs/' -e 's/^Icon=luna$/Icon=luna-rs/' \
+                -e 's/^StartupWMClass=luna$/StartupWMClass=luna-rs/' -e 's/^Name=Luna$/Name=Luna (Rust)/' \
+                data/luna.desktop > luna-rs.desktop
+            install -Dm644 luna-rs.desktop $out/share/applications/luna-rs.desktop
             # The file chooser of the system (CHO): the portal finds Luna by
             # its .portal file, D-Bus starts it by the .service file. Named
             # luna-rs so they do not clash with Luna 1.5.1's.

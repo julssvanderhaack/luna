@@ -171,3 +171,22 @@ looked over and corrected.
   Disabled menu icons are dimmed. Who may read an item is decided as
   Luna's `FsModel::mayRead` does: the owner's bits, else the group's when
   the user is in that group, else the others'.
+- **`--help` and `--version` stay; other options are ignored** (CLI-03):
+  Luna has neither and ignores every argument starting with `-`. Luna-rs
+  ignores the others too, but keeps these two: they answer and exit, and
+  nothing in Luna's command line could mean something else by them.
+- **A menu entry of its own, `luna-rs.desktop`** (CLI-04, flake change):
+  the flake now installs `share/applications/luna-rs.desktop` and
+  `share/icons/hicolor/scalable/apps/luna-rs.svg`, made from Luna's
+  `data/luna.desktop` and `data/luna.svg`, with `Exec=luna-rs`,
+  `Icon=luna-rs`, `StartupWMClass=luna-rs` (the window's app id) and the
+  name «Luna (Rust)». Every name differs from Luna 1.5.1's, so both can be
+  in one system profile without a clash, and both can be told apart in
+  the menu.
+- **Ctrl+N starts another process** (WIN-80, Jenny's choice): Luna opens
+  the new window inside the same process; luna-rs starts `luna-rs <home>`.
+  What differs: each window has its own list of jobs, and a cut goes from
+  one to the other through the system clipboard (as between two Lunas).
+  Several egui windows in one event loop would share Ids (scroll places,
+  panel sizes) and need the drag and drop hooked to each; not worth the
+  risk now. It can be looked at again.

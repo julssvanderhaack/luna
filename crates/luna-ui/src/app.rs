@@ -591,6 +591,27 @@ pub struct App {
     ui_chooser: ui_chooser::State,
 }
 
+/// CLI-01: what an argument opens: its folder, and the file to select
+/// there when it is one. `file://` is a path; a relative one is from the
+/// current folder; what is not there is left out.
+pub(super) fn start_place(arg: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    let text = arg.to_string_lossy();
+    let path = if text.starts_with("file://") {
+        luna_dnd::parse_uri_list(&text).into_iter().next()?
+    } else {
+        arg.to_owned()
+    };
+    if std::fs::metadata(&path).ok()?.is_dir() {
+        return std::fs::canonicalize(&path).ok().map(|dir| (dir, None));
+    }
+    // The file itself is not resolved: a link is selected as the link.
+    let name = path.file_name()?;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dir = std::fs::canonicalize(parent).ok()?;
+    let file = dir.join(name);
+    Some((dir, Some(file)))
+}
+
 impl App {
     /// WIN-82, CLI: each folder given opens in a tab; with none, the tabs
     /// of the last session.
@@ -598,12 +619,19 @@ impl App {
         // CLI-02: the addresses are connected to once the window is up.
         let (addresses, folders): (Vec<PathBuf>, Vec<PathBuf>) = folders.into_iter().partition(|f| ui_remote::is_address(f));
         let (admins, folders): (Vec<PathBuf>, Vec<PathBuf>) = folders.into_iter().partition(|f| ui_admin::is_admin_arg(f));
-        let mut folders = folders.into_iter();
-        let start = folders.next();
-        let restore = start.is_none();
-        let mut app = App::with_settings(ctx, start, luna_platform::config_file());
-        for folder in folders.filter_map(|p| std::fs::canonicalize(p).ok()).filter(|p| p.is_dir()) {
+        let restore = folders.is_empty();
+        // CLI-01: each a tab; a file opens its folder, selected there.
+        let mut places = folders.iter().filter_map(|f| start_place(f));
+        let first = places.next();
+        let mut app = App::with_settings(ctx, first.as_ref().map(|f| f.0.clone()), luna_platform::config_file());
+        if let Some((_, Some(file))) = first {
+            app.select_after = vec![file];
+        }
+        for (folder, file) in places {
             app.new_tab(ctx, folder, false);
+            if let Some(file) = file {
+                app.select_in_last_tab(file);
+            }
         }
         if restore && luna_core::setkeys::flag(&app.settings, "behavior/restoreSession") {
             app.restore_session(ctx);
