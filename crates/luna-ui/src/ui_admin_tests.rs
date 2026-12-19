@@ -482,3 +482,22 @@ fn win_81_the_session_keeps_the_plain_folder() {
     let ini = luna_core::settings::Ini::load(&w.dir.parent().unwrap().join("luna.conf"));
     assert_eq!(ini.list("session/tabs"), [w.dir.to_string_lossy().into_owned()]);
 }
+
+#[test]
+fn pan_65_no_search_below_roots_folder() {
+    let mut w = window("admin-buscar", 2, &["a.txt", "sub/b.txt"]);
+    w.key(CTRL, egui::Key::F);
+    w.h.step();
+    assert!(w.h.query_by_label("Subcarpetas").is_some(), "in a folder of one's own, it is there");
+    as_admin(&mut w);
+    w.key(CTRL, egui::Key::F);
+    w.h.step();
+    assert!(!w.app().searchable());
+    assert!(w.h.query_by_label("Subcarpetas").is_none());
+    assert!(w.h.query_by_label("Contenido").is_none());
+    // Intro does not start a search that could find nothing.
+    w.h.event(egui::Event::Text("b".into()));
+    w.key(NONE, egui::Key::Enter);
+    w.h.step();
+    assert!(!w.app().ui_search_running());
+}

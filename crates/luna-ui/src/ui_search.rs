@@ -327,9 +327,18 @@ impl App {
 
     // ---- the search ----
 
-    /// PAN-65: there is no search in the trash (a virtual place in Luna).
-    fn searchable(&self) -> bool {
-        !self.in_trash()
+    /// PAN-65: there is no search in the trash, the virtual places nor
+    /// root's folders: «Subcarpetas» and «Contenido» are not there, and
+    /// Intro does nothing (Luna 1.5.1 still searched with Intro there,
+    /// a search that could find nothing).
+    pub(super) fn searchable(&self) -> bool {
+        !self.in_trash() && !self.ui_places_virtual_here() && !self.ui_admin_here()
+    }
+
+    /// Is a search below the folder running now?
+    #[cfg(test)]
+    pub(super) fn ui_search_running(&self) -> bool {
+        self.search.running.is_some()
     }
 
     fn have(&mut self, program: &'static str) -> bool {
