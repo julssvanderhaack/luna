@@ -66,15 +66,28 @@ fn find(db: &fontdb::Database, families: &[&str], weight: fontdb::Weight) -> Opt
 pub fn install(ctx: &egui::Context) -> bool {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
+    let (defs, bold_by_axis) = definitions(&db, None, None);
+    ctx.set_fonts(defs);
+    bold_by_axis
+}
+
+/// The family of the Nerd Font glyphs (ICO-21), when [`definitions`] was
+/// given one.
+pub const GLYPHS: &str = "luna-glyphs";
+
+/// The fonts of [`install`], with `prefer` (THM-17, THM-21) tried before
+/// the usual interface fonts, and `glyphs` registered as [`GLYPHS`].
+pub fn definitions(db: &fontdb::Database, prefer: Option<&str>, glyphs: Option<&str>) -> (FontDefinitions, bool) {
     let mut defs = FontDefinitions::default();
     let add = |defs: &mut FontDefinitions, key: &str, face: Face| {
         let mut data = FontData::from_owned(face.data);
         data.index = face.index;
         defs.font_data.insert(key.to_string(), Arc::new(data));
     };
-    let regular = find(&db, SANS, fontdb::Weight::NORMAL);
-    let bold = find(&db, SANS, fontdb::Weight::BOLD).filter(|f| f.weight >= 600);
-    let mono = find(&db, MONO, fontdb::Weight::NORMAL);
+    let sans: Vec<&str> = prefer.into_iter().chain(SANS.iter().copied()).collect();
+    let regular = find(db, &sans, fontdb::Weight::NORMAL);
+    let bold = find(db, &sans, fontdb::Weight::BOLD).filter(|f| f.weight >= 600);
+    let mono = find(db, MONO, fontdb::Weight::NORMAL);
 
     let mut proportional = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let has_regular = regular.is_some();
@@ -94,6 +107,9 @@ pub fn install(ctx: &egui::Context) -> bool {
         add(&mut defs, "luna-mono", face);
         defs.families.entry(FontFamily::Monospace).or_default().insert(0, "luna-mono".to_string());
     }
-    ctx.set_fonts(defs);
-    has_regular && !separate_bold
+    if let Some(face) = glyphs.and_then(|g| find(db, &[g], fontdb::Weight::NORMAL)) {
+        add(&mut defs, GLYPHS, face);
+        defs.families.insert(FontFamily::Name(GLYPHS.into()), vec![GLYPHS.to_string()]);
+    }
+    (defs, has_regular && !separate_bold)
 }

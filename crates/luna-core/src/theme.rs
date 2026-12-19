@@ -469,9 +469,112 @@ pub fn find(all: &[Theme], name: &str) -> Theme {
     by(name).or_else(|| by(SYSTEM)).or_else(|| by("Tokyo Night")).unwrap_or_else(|| all[0].clone())
 }
 
+impl Theme {
+    /// THM-07: `folderFill`, the fill of the folders of the line style: the
+    /// lighter background (`bg_light`, which is `lighter_background` when the
+    /// theme has it) unless it is the background itself, then the background
+    /// with 8 % of the text; and taken towards black (light themes) or white
+    /// by the least that gives a contrast of 1.4 with the background.
+    pub fn folder_fill(&self) -> Rgb {
+        let base = if (self.bg_light.luminance() - self.bg.luminance()).abs() > 0.004 {
+            self.bg_light
+        } else {
+            self.bg.mix(self.fg, 0.08)
+        };
+        if base.contrast(self.bg) >= 1.4 {
+            return base;
+        }
+        let to = if self.bg.luminance() > 0.179 { Rgb::BLACK } else { Rgb::WHITE };
+        let exact = |f: f32| {
+            let ch = |a: u8, b: u8| a as f32 + (b as f32 - a as f32) * f;
+            (ch(base.0, to.0), ch(base.1, to.1), ch(base.2, to.2))
+        };
+        let lum = |(r, g, b): (f32, f32, f32)| {
+            let lin = |v: f32| {
+                let v = v / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        };
+        let bg = lum((self.bg.0 as f32, self.bg.1 as f32, self.bg.2 as f32));
+        let contrast = |c: (f32, f32, f32)| {
+            let l = lum(c);
+            (l.max(bg) + 0.05) / (l.min(bg) + 0.05)
+        };
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..18 {
+            let mid = (lo + hi) / 2.0;
+            if contrast(exact(mid)) >= 1.4 {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        let mut f = hi;
+        let round = |f: f32| {
+            let (r, g, b) = exact(f);
+            Rgb(
+                r.round().clamp(0.0, 255.0) as u8,
+                g.round().clamp(0.0, 255.0) as u8,
+                b.round().clamp(0.0, 255.0) as u8,
+            )
+        };
+        let as_f = |c: Rgb| (c.0 as f32, c.1 as f32, c.2 as f32);
+        let mut out = round(f);
+        for _ in 0..255 {
+            if contrast(as_f(out)) >= 1.4 || f >= 1.0 {
+                break;
+            }
+            f = (f + 1.0 / 255.0).min(1.0);
+            out = round(f);
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// THM-07: the folders' fill stands out from the background by 1.4,
+    /// and is the lighter background as is when that is enough.
+    #[test]
+    fn thm_07_folder_fill() {
+        let lum = |c: Rgb| {
+            let lin = |v: u8| {
+                let v = v as f32 / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
+        };
+        let contrast = |a: Rgb, b: Rgb| (lum(a).max(lum(b)) + 0.05) / (lum(a).min(lum(b)) + 0.05);
+        for t in builtin() {
+            let fill = t.folder_fill();
+            assert!(contrast(fill, t.bg) >= 1.4, "{}: {fill:?} on {:?}", t.name, t.bg);
+        }
+        // Already enough: kept as it is.
+        let mut t = find(&builtin(), "Tokyo Night");
+        t.bg = Rgb(0x10, 0x10, 0x10);
+        t.bg_light = Rgb(0x50, 0x50, 0x50);
+        assert_eq!(t.folder_fill(), Rgb(0x50, 0x50, 0x50));
+        // A light background goes darker, a dark one lighter.
+        t.bg_light = t.bg;
+        t.fg = t.bg;
+        assert!(lum(t.folder_fill()) > lum(t.bg));
+        t.bg = Rgb(0xf0, 0xf0, 0xf0);
+        t.bg_light = t.bg;
+        t.fg = t.bg;
+        assert!(lum(t.folder_fill()) < lum(t.bg));
+        assert!(contrast(t.folder_fill(), t.bg) >= 1.4);
+    }
 
     #[test]
     fn names_are_unique_and_the_usual_ones_are_there() {

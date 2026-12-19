@@ -558,6 +558,7 @@ pub struct App {
     ui_media: ui_media::State,
     ui_tools: ui_tools::State,
     ui_term: ui_term::State,
+    ui_look: ui_look::State,
 }
 
 impl App {
@@ -710,6 +711,7 @@ impl App {
             ui_media: Default::default(),
             ui_tools: Default::default(),
             ui_term: Default::default(),
+            ui_look: Default::default(),
             settings,
             settings_file,
         };
@@ -2752,7 +2754,7 @@ impl App {
         if points > 0.0 {
             (points * 4.0 / 3.0) as f32
         } else {
-            TEXT
+            self.ui_look_text(TEXT)
         }
     }
 
@@ -2762,7 +2764,7 @@ impl App {
         if points > 0.0 {
             (points * 4.0 / 3.0) as f32
         } else {
-            SIDE_TEXT
+            self.ui_look_text(SIDE_TEXT)
         }
     }
 
@@ -3623,6 +3625,10 @@ impl App {
         if self.ui_media_icon(p, rect, e) {
             return; // its thumbnail or first lines (MOD-39, THB-30)
         }
+        if self.ui_look_icon(p, rect, e) {
+            self.ui_places_dot(p, rect, e);
+            return; // ICO-01: lines or glyphs
+        }
         let names = if e.broken { vec!["text-x-generic".to_string()] } else { kind::icon_names(e) };
         if !self.icons.paint(p, rect, &names, None) {
             draw::icon(p, rect, e, &self.theme);
@@ -3857,6 +3863,9 @@ impl App {
             self.ui_places_icon_groups(ui); // GRP-05 on
             return;
         }
+        if self.ui_look_tiles(ui) {
+            return; // PAN-35: the tiles of «como Files»
+        }
         let t = self.theme.clone();
         let icon = ICON_SIZES[self.icon_zoom];
         let text_px = self.view_text();
@@ -3978,9 +3987,30 @@ impl eframe::App for App {
         // `touchSpeed`; with the values Luna starts with, as the toolkit has them.
         let wheel = luna_core::setkeys::int(&self.settings, "behavior/wheelSpeed") as f32 / 100.0;
         let touch = luna_core::setkeys::int(&self.settings, "behavior/touchSpeed") as f32 / 250.0;
-        for event in &mut raw.events {
-            if let egui::Event::MouseWheel { unit, delta, .. } = event {
-                *delta *= if *unit == egui::MouseWheelUnit::Point { touch } else { wheel };
+        // SCR-02: without `behavior/smoothScroll` a notch of the wheel moves
+        // at once: the toolkit spreads a notch over some frames unless it
+        // comes as part of a touch, so it is told one has begun.
+        let smooth = luna_core::setkeys::flag(&self.settings, "behavior/smoothScroll");
+        let mut at_once = Vec::new();
+        for (i, event) in raw.events.iter_mut().enumerate() {
+            if let egui::Event::MouseWheel { unit, delta, phase, .. } = event {
+                let touchpad = *unit == egui::MouseWheelUnit::Point;
+                *delta *= if touchpad { touch } else { wheel };
+                if !smooth && !touchpad && *phase == egui::TouchPhase::Move {
+                    at_once.push(i);
+                }
+            }
+        }
+        for i in at_once.into_iter().rev() {
+            if let egui::Event::MouseWheel { unit, source, modifiers, .. } = raw.events[i] {
+                let begin = egui::Event::MouseWheel {
+                    unit,
+                    delta: egui::Vec2::ZERO,
+                    phase: egui::TouchPhase::Start,
+                    source,
+                    modifiers,
+                };
+                raw.events.insert(i, begin);
             }
         }
     }
@@ -4054,6 +4084,7 @@ impl App {
         self.ui_media_poll(&ctx);
         self.ui_tools_poll(&ctx);
         self.ui_term_poll(&ctx);
+        self.ui_look_poll(&ctx);
         self.refresh_when_due(&ctx);
         self.keys(&ctx);
         self.renaming_drawn = false;
@@ -4184,6 +4215,8 @@ impl App {
 
 #[path = "panes.rs"]
 mod panes;
+#[path = "ui_look.rs"]
+mod ui_look;
 #[path = "ui_media.rs"]
 mod ui_media;
 #[path = "ui_open.rs"]

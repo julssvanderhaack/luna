@@ -23,6 +23,7 @@ mod i18n_ui_places;
 mod i18n_ui_search;
 mod i18n_ui_term;
 mod i18n_ui_tools;
+pub mod icon_style;
 pub mod images;
 pub mod jobs;
 pub mod jump;
@@ -39,6 +40,7 @@ pub mod settings;
 pub mod sort;
 pub mod theme;
 mod themes_base16;
+pub mod ui_font;
 pub mod undo;
 pub mod virt;
 

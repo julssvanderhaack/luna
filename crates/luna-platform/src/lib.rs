@@ -218,6 +218,57 @@ pub fn desktop_icon_theme() -> Option<String> {
     from_gsettings().or_else(from_gtk)
 }
 
+/// THM-18: what `gsettings list-recursively org.gnome.desktop.interface`
+/// says, waiting for it 1500 ms at most; empty without gsettings. Slow:
+/// call it from a thread, never from the window's.
+pub fn desktop_interface() -> String {
+    if !cfg!(all(unix, not(target_os = "macos"))) {
+        return String::new();
+    }
+    let Ok(mut child) = std::process::Command::new("gsettings")
+        .args(["list-recursively", "org.gnome.desktop.interface"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return String::new();
+    };
+    // The output is read meanwhile, so that a full pipe cannot stop it.
+    let mut out = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(out) = out.as_mut() {
+            let _ = std::io::Read::read_to_string(out, &mut text);
+        }
+        text
+    });
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() < std::time::Duration::from_millis(1500) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return String::new();
+            }
+        }
+    }
+    reader.join().unwrap_or_default()
+}
+
+/// THM-21: Omarchy's `fontconfig/fonts.conf` and `omarchy/shell.toml` in
+/// the user's configuration folder. `None` where there is none (Windows,
+/// macOS).
+pub fn omarchy_font_files() -> Option<(PathBuf, PathBuf)> {
+    if !cfg!(all(unix, not(target_os = "macos"))) {
+        return None;
+    }
+    let cfg = dirs::config_dir()?;
+    Some((cfg.join("fontconfig").join("fonts.conf"), cfg.join("omarchy").join("shell.toml")))
+}
+
 fn gtk_icon_theme(settings_ini: &str) -> Option<String> {
     settings_ini
         .lines()

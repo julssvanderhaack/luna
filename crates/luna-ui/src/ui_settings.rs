@@ -221,6 +221,7 @@ impl App {
         }
         look::set_radius(setkeys::int(s, "look/cornerRadius")); // THM-26
         look::apply(ctx, &self.theme);
+        self.ui_look_apply(ctx); // THM-17, THM-19
         if self.ui_settings.icon_theme.as_deref() != Some(icon_theme.as_str()) {
             if self.ui_settings.icon_theme.is_some() {
                 self.icons = Icons::new(&icon_theme);

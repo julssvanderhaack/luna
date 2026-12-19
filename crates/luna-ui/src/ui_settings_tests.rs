@@ -320,3 +320,41 @@ fn win_60_61_the_sidebar_fits_its_text_until_the_divider_is_moved() {
     w.settle();
     assert!(w.app().side_width() <= 150.0, "{}", w.app().side_width());
 }
+
+/// SCR-02: with `behavior/smoothScroll` a notch of the wheel is spread over
+/// some frames; without it, it is all there in the first one.
+#[test]
+fn scr_02_the_wheel_is_smooth_or_at_once() {
+    use eframe::App as _;
+    let moved_in_the_first_frame = |name: &str, smooth: bool| {
+        let mut w = window(name, 2, &["a.txt"]);
+        w.app_mut().settings.set("behavior/smoothScroll", smooth);
+        w.h.step();
+        // What the window makes of a notch, given to the toolkit.
+        let mut raw = egui::RawInput {
+            events: vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: vec2(0.0, -1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: NONE,
+            }],
+            ..Default::default()
+        };
+        let ctx = w.h.ctx.clone();
+        w.app_mut().raw_input_hook(&ctx, &mut raw);
+        assert_eq!(raw.events.len(), if smooth { 1 } else { 2 });
+        // In one frame, as they come (the harness would give each event a
+        // frame of its own, a quarter of a second apart).
+        w.h.input_mut().events.extend(raw.events);
+        w.h.step();
+        let notch = w.h.ctx.options(|o| o.input_options.line_scroll_speed);
+        // SCR-03: a notch is the toolkit's, by `behavior/wheelSpeed`.
+        let speed = luna_core::setkeys::int(&w.app().settings, "behavior/wheelSpeed") as f32 / 100.0;
+        (w.h.ctx.input(|i| i.smooth_scroll_delta().y), -notch * speed)
+    };
+    let (first, whole) = moved_in_the_first_frame("wheel-smooth", true);
+    assert!(first.abs() < whole.abs(), "{first} of {whole}");
+    let (first, whole) = moved_in_the_first_frame("wheel-at-once", false);
+    assert_eq!(first, whole);
+}
