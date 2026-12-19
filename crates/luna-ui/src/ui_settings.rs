@@ -61,6 +61,9 @@ pub(super) struct State {
     terminal: Option<String>,
     /// The icon theme in use, to load another only when it changes.
     icon_theme: Option<String>,
+    /// SET-13: what «Seguir al sistema» follows and the themes installed,
+    /// looked for once each time the window opens.
+    icon_themes: Option<(String, Vec<(String, bool)>)>,
     /// THM-12: the watch on the desktop's theme and what it last said.
     theme_watch: Option<luna_platform::watch::Watcher>,
     theme_touched: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -74,6 +77,7 @@ impl App {
     /// SET-10, SET-11: the window, on the page asked for.
     pub(super) fn open_settings(&mut self, page: usize) {
         self.ui_settings.open = true;
+        self.ui_settings.icon_themes = None;
         self.ui_settings.page = page.min(PAGES.len() - 1);
         self.ui_settings.terminal = None;
     }
@@ -434,6 +438,29 @@ impl App {
             ];
             app.choice(ui, "look/iconStyle", "Estilo de iconos:", &styles);
             app.choice(ui, "look/uiFont", "Tipografía:", &["Del sistema", "La de Omarchy, como Files"]);
+            // SET-13: «Tema de iconos GTK:», the system's and those installed.
+            let (system, installed) = app
+                .ui_settings
+                .icon_themes
+                .get_or_insert_with(|| {
+                    if app.fake_bin.is_some() {
+                        ("Adwaita".to_string(), Vec::new()) // the tests hand theirs over
+                    } else {
+                        (crate::icons::system_theme(), crate::icons::installed_themes())
+                    }
+                })
+                .clone();
+            let mut themes = vec![(String::new(), app.t("Seguir al sistema (%1)").replace("%1", &system))];
+            themes.extend(installed.into_iter().map(|(name, ours)| {
+                let shown = if ours {
+                    app.t("%1 (incluido en Luna)").replace("%1", &name)
+                } else {
+                    name.clone()
+                };
+                (name, shown)
+            }));
+            let now = app.settings.text("look/iconTheme");
+            app.pick(ui, "look/iconTheme", "Tema de iconos GTK:", now, &themes);
 
             // The accent: a colour of one's own, or the theme's.
             app.form_label(ui, "Color de acento:");

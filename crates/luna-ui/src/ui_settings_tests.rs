@@ -48,6 +48,37 @@ fn set_02_03_a_change_is_applied_at_once_and_saved_in_a_moment() {
 }
 
 #[test]
+fn set_13_the_icon_theme_is_chosen_from_a_list() {
+    let mut w = window("ajustes-iconos", 2, &["a.txt"]);
+    w.app_mut().open_settings(1);
+    w.h.step();
+    w.h.step();
+    // In a test the system's list is not read: it is handed over.
+    w.app_mut().ui_settings.icon_themes = Some(("Yaru".to_string(), vec![("Papirus".to_string(), false), ("Solo".to_string(), true)]));
+    w.h.step();
+    let open_list = |w: &mut super::super::window_tests::Window| {
+        let row = w.h.get_by_label("Tema de iconos GTK:").rect().center().y;
+        let list =
+            w.h.get_all_by_role(egui::accesskit::Role::ComboBox)
+                .find(|n| n.rect().y_range().contains(row))
+                .unwrap();
+        list.click();
+        w.h.step();
+        w.h.step();
+    };
+    open_list(&mut w);
+    assert!(w.h.query_by_label("Seguir al sistema (Yaru)").is_some());
+    assert!(w.h.query_by_label("Papirus").is_some());
+    w.button("Solo (incluido en Luna)");
+    w.h.step();
+    assert_eq!(w.app().settings.text("look/iconTheme"), "Solo");
+    open_list(&mut w);
+    w.button("Seguir al sistema (Yaru)");
+    w.h.step();
+    assert_eq!(w.app().settings.text("look/iconTheme"), "");
+}
+
+#[test]
 fn set_15_the_editor_of_the_header() {
     let mut w = window("ajustes-barra", 2, &["a.txt"]);
     w.app_mut().open_settings(PAGE_TOOLBAR);

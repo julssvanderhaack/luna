@@ -30,29 +30,73 @@ const LOGO: &[u8] = include_bytes!("../../../data/luna.svg");
 /// and then those that come with Luna (ICO-05), so that a theme installed on
 /// the system wins over Luna's copy of it.
 fn theme_roots() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = Vec::new();
+    theme_roots_marked().into_iter().map(|(p, _)| p).collect()
+}
+
+/// The same folders, each told whether it is one of Luna's own (where the
+/// icons that come with it are) or the system's.
+fn theme_roots_marked() -> Vec<(PathBuf, bool)> {
+    let mut v: Vec<(PathBuf, bool)> = Vec::new();
+    let mut system: Vec<PathBuf> = Vec::new();
     if let Some(dir) = std::env::var_os("LUNA_ICONS") {
-        v.push(dir.into());
+        v.push((dir.into(), true));
     }
     if let Some(home) = luna_platform::home() {
-        v.push(home.join(".icons"));
-        v.push(home.join(".local/share/icons"));
+        system.push(home.join(".icons"));
+        system.push(home.join(".local/share/icons"));
     }
     let data: Vec<PathBuf> = std::env::var_os("XDG_DATA_DIRS")
         .map(|d| std::env::split_paths(&d).collect())
         .unwrap_or_default();
-    v.extend(data.iter().map(|d| d.join("icons")));
-    v.push("/usr/share/icons".into());
+    system.extend(data.iter().map(|d| d.join("icons")));
+    system.push("/usr/share/icons".into());
+    v.extend(system.into_iter().map(|p| (p, false)));
     if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_owned)) {
-        v.push(exe.join("../share/luna/icons"));
-        v.push(exe.join("icons")); // beside the program, as on Windows
-        v.push(exe.join("../Resources/icons")); // inside a macOS bundle
+        v.push((exe.join("../share/luna/icons"), true));
+        v.push((exe.join("icons"), true)); // beside the program, as on Windows
+        v.push((exe.join("../Resources/icons"), true)); // inside a macOS bundle
     }
-    v.extend(data.iter().map(|d| d.join("luna/icons")));
+    v.extend(data.iter().map(|d| (d.join("luna/icons"), true)));
     // A development build run from the source tree.
-    v.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons"));
-    v.retain(|p| p.is_dir());
+    v.push((Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons"), true));
+    v.retain(|(p, _)| p.is_dir());
     v
+}
+
+/// SET-13: the icon themes installed, by name, as Luna 1.5.1's
+/// `Icons::installedThemes`: each folder with an `index.theme` that has
+/// icons (not a cursor theme), not `default` nor `hicolor`, sorted without
+/// minding capitals. Each says whether only Luna has it («incluido en Luna»).
+pub fn installed_themes() -> Vec<(String, bool)> {
+    installed_themes_in(&theme_roots_marked())
+}
+
+fn installed_themes_in(roots: &[(PathBuf, bool)]) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    for (root, bundled) in roots {
+        let Ok(dir) = std::fs::read_dir(root) else { continue };
+        for entry in dir.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "default" || name == "hicolor" {
+                continue;
+            }
+            let is_theme = std::fs::read_to_string(entry.path().join("index.theme")).is_ok_and(|index| index.lines().any(|l| l.starts_with("Directories=")));
+            if !is_theme {
+                continue;
+            }
+            match out.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, only_luna)) => *only_luna &= *bundled, // the system has it too
+                None => out.push((name, *bundled)),
+            }
+        }
+    }
+    out.sort_by_key(|(n, _)| n.to_lowercase());
+    out
+}
+
+/// What «Seguir al sistema» follows now: the desktop's theme, or Adwaita.
+pub fn system_theme() -> String {
+    luna_platform::desktop_icon_theme().unwrap_or_else(|| "Adwaita".to_string())
 }
 
 /// The folder of a theme and the names of those it inherits from (ICO-04, ICO-07).
@@ -289,6 +333,37 @@ impl Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_13_the_icon_themes_installed() {
+        let root = std::env::temp_dir().join(format!("luna-rs-temas-{}", std::process::id()));
+        let (system, ours) = (root.join("sistema"), root.join("luna"));
+        let theme = |base: &Path, name: &str, index: &str| {
+            std::fs::create_dir_all(base.join(name)).unwrap();
+            std::fs::write(base.join(name).join("index.theme"), index).unwrap();
+        };
+        let icons = "[Icon Theme]\nName=X\nDirectories=48x48/apps\n";
+        theme(&system, "Papirus", icons);
+        theme(&system, "adwaita", icons);
+        theme(&system, "Yaru", icons);
+        theme(&system, "hicolor", icons);
+        theme(&system, "default", icons);
+        theme(&system, "Bibata", "[Icon Theme]\nName=Bibata cursors\n"); // a cursor theme
+        std::fs::create_dir_all(system.join("sin-index")).unwrap();
+        theme(&ours, "Yaru", icons);
+        theme(&ours, "Solo-Luna", icons);
+        let found = installed_themes_in(&[(system.clone(), false), (ours.clone(), true)]);
+        assert_eq!(
+            found,
+            [
+                ("adwaita".to_string(), false),
+                ("Papirus".to_string(), false),
+                ("Solo-Luna".to_string(), true),
+                ("Yaru".to_string(), false), // the system has it too
+            ]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn theme_folders_tell_their_size() {
