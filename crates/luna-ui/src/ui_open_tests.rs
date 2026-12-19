@@ -494,3 +494,34 @@ fn fallo_08_passing_through_the_octal_field_changes_nothing() {
     w.settle();
     assert_eq!((mode(&a), mode(&b)), (0o640, 0o600));
 }
+
+/// MNU-33, APP-30, APP-31: «Abrir en el escritorio», only on Hyprland.
+#[test]
+fn mnu_33_open_on_another_workspace() {
+    // Not on Hyprland: no such row.
+    let (mut w, _) = with_apps("open-workspace-none", &["a.txt"]);
+    menu(&mut w, "a.txt");
+    assert!(w.h.query_by_label("Abrir en el escritorio").is_none());
+    let (mut w, env) = with_apps("open-workspace", &["a.txt"]);
+    w.app_mut().ui_open.hyprctl = Some((
+        r#"{"id": 2, "windows": 3}"#.to_string(),
+        r#"[{"id": 3, "windows": 1}, {"id": 1, "windows": 4}, {"id": 2, "windows": 3}, {"id": -98, "windows": 1}]"#.to_string(),
+    ));
+    let w = &mut w;
+    menu(w, "a.txt");
+    w.button("Abrir en el escritorio");
+    w.h.step();
+    w.h.get_by_label("Escritorio 1  ·  4 ventanas");
+    w.h.get_by_label("Escritorio 3  ·  1 ventana");
+    assert!(w.h.query_by_label("Escritorio 2  ·  3 ventanas").is_none()); // the one we are on
+    w.button("Escritorio nuevo (4)");
+    let a = w.dir.join("a.txt");
+    let line = format!("hl.dsp.exec_cmd(\"editor '--new' '{}'\", {{ workspace = \"4 silent\" }})", a.display());
+    assert_eq!(
+        launched(w),
+        [Launch {
+            argv: vec!["hyprctl".into(), "dispatch".into(), line.into()],
+            dir: env.home
+        }]
+    );
+}

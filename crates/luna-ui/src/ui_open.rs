@@ -95,6 +95,15 @@ pub(super) struct State {
     picker: Option<dialogs::Picker>,
     props: Vec<props::Props>,
     serial: u64,
+    /// APP-30: Hyprland's workspaces for the submenu that is open: what
+    /// came, the file and the frame they were last asked or shown for, and
+    /// where the answer comes.
+    workspaces: Option<luna_platform::workspaces::Workspaces>,
+    workspaces_for: Option<(PathBuf, u64)>,
+    workspaces_rx: Option<Receiver<luna_platform::workspaces::Workspaces>>,
+    /// The tests: what `hyprctl -j` would answer (the current workspace,
+    /// all of them). With it Hyprland is «there».
+    pub(super) hyprctl: Option<(String, String)>,
 }
 
 /// What was asked for while drawing, done at the end of the frame.
@@ -110,6 +119,8 @@ pub(super) enum Act {
     Sonata(Vec<PathBuf>),
     /// MNU-07, MNU-46: julss.disk says what takes up the space of this folder.
     DiskUsage(PathBuf),
+    /// MNU-33: with their default applications, on that workspace.
+    Workspace { files: Vec<PathBuf>, id: i64 },
     /// PRO-01.
     Properties(Vec<PathBuf>),
     /// MNU-31: into a folder.
@@ -123,6 +134,7 @@ impl App {
     pub(super) fn ui_open_act(&mut self, ctx: &egui::Context, act: Act) {
         match act {
             Act::OpenWith { id, files } => self.ui_open_with_app(&id, &files),
+            Act::Workspace { files, id } => self.ui_open_on_workspace(files, id),
             Act::OtherApp { files, always } => self.ui_open_other_app(files, always),
             Act::Terminal(dir) => {
                 let launch = self.ui_open_launcher().terminal_here(&dir);
@@ -153,6 +165,10 @@ impl App {
 
     /// At the start of each frame: what worker threads have sent.
     pub(super) fn ui_open_poll(&mut self, ctx: &egui::Context) {
+        if let Some(found) = self.ui_open.workspaces_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.ui_open.workspaces = Some(found);
+            self.ui_open.workspaces_rx = None;
+        }
         // The tests never read the system's applications: they hand theirs over.
         if !self.ui_open.load_started && self.fake_bin.is_none() {
             self.ui_open.load_started = true;
@@ -533,7 +549,122 @@ impl App {
                 }));
             }
         });
+        self.ui_open_workspace_menu(ui, &files);
         true
+    }
+
+    /// Is this Hyprland (Omarchy's desktop), with its `hyprctl`?
+    fn ui_open_hyprland(&self) -> bool {
+        if self.fake_bin.is_some() {
+            return self.ui_open.hyprctl.is_some();
+        }
+        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() && self.ui_open_program("hyprctl")
+    }
+
+    /// MNU-33, APP-30: «Abrir en el escritorio», only on Hyprland. The
+    /// workspaces are asked for when the submenu opens, in a thread; its
+    /// rows are there when the answer is.
+    fn ui_open_workspace_menu(&mut self, ui: &mut egui::Ui, files: &[PathBuf]) {
+        if !self.ui_open_hyprland() {
+            return;
+        }
+        let files = files.to_vec();
+        self.ui_open_submenu(ui, "split", self.t("Abrir en el escritorio"), |app, ui| {
+            app.ui_open_workspaces_ask(ui.ctx(), &files[0]);
+            let Some(found) = app.ui_open.workspaces.clone() else {
+                return;
+            };
+            let mut go = None;
+            for (id, windows) in &found.others {
+                let count = match windows {
+                    1 => app.t("1 ventana").to_string(),
+                    n => fill(app.t("%1 ventanas"), &[&n.to_string()]),
+                };
+                let label = fill(app.t("Escritorio %1  ·  %2"), &[&id.to_string(), &count]);
+                if app.menu_row(ui, "", &label, "", true) {
+                    go = Some(*id);
+                }
+            }
+            if !found.others.is_empty() {
+                app.menu_line(ui);
+            }
+            let label = fill(app.t("Escritorio nuevo (%1)"), &[&found.new.to_string()]);
+            if app.menu_row(ui, "", &label, "", true) {
+                go = Some(found.new);
+            }
+            if let Some(id) = go {
+                app.acts.push(super::Act::UiOpen(Act::Workspace { files: files.clone(), id }));
+            }
+        });
+    }
+
+    /// APP-30: asks `hyprctl` once for each time the submenu opens (1 s for
+    /// each question at most), never on the interface's thread.
+    fn ui_open_workspaces_ask(&mut self, ctx: &egui::Context, first: &Path) {
+        let frame = ctx.cumulative_pass_nr();
+        let shown = matches!(&self.ui_open.workspaces_for, Some((path, at)) if path == first && frame <= at + 1);
+        self.ui_open.workspaces_for = Some((first.to_owned(), frame));
+        if shown {
+            return;
+        }
+        self.ui_open.workspaces = None;
+        if let Some((active, all)) = &self.ui_open.hyprctl {
+            self.ui_open.workspaces = Some(luna_platform::workspaces::read(active, all));
+            return;
+        }
+        let (tx, rx) = channel();
+        self.ui_open.workspaces_rx = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let ask = |what: &str| {
+                let cmd = luna_core::proc::Cmd::new("hyprctl").args(["-j", what]);
+                luna_core::proc::run(&cmd, None, Some(Duration::from_secs(1)), None)
+                    .map(|out| out.stdout_text())
+                    .unwrap_or_default()
+            };
+            let found = luna_platform::workspaces::read(&ask("activeworkspace"), &ask("workspaces"));
+            if tx.send(found).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// MNU-33, APP-31: the files with their default applications, started
+    /// by Hyprland on workspace `id` while one stays here.
+    fn ui_open_on_workspace(&mut self, files: Vec<PathBuf>, id: i64) {
+        self.ui_open_note_recent(&files);
+        let typed: Vec<(PathBuf, Vec<String>)> = files.iter().map(|f| (f.clone(), chain_of(&type_of(f)))).collect();
+        let launcher = self.ui_open_launcher();
+        let Some(apps) = self.ui_open.apps.as_ref() else { return };
+        let (groups, none) = apps.group_by_default(&typed);
+        let mut launches = Vec::new();
+        for (app, files) in groups {
+            if let Some(app) = apps.by_id(&app) {
+                launches.extend(launcher.open_with(app, &files));
+            }
+        }
+        if !none.is_empty() {
+            self.note = Some(self.t("No hay una aplicación predeterminada para abrirlo.").to_string());
+        }
+        for launch in launches {
+            let (first, second) = luna_platform::workspaces::commands(&launch, id);
+            if self.fake_bin.is_some() {
+                self.ui_open.launched.push(Launch { argv: first, dir: launch.dir });
+                continue;
+            }
+            std::thread::spawn(move || {
+                let run = |argv: &[OsString]| {
+                    let cmd = luna_core::proc::Cmd::new(&argv[0]).args(&argv[1..]);
+                    luna_core::proc::run(&cmd, None, Some(Duration::from_secs(2)), None)
+                        .map(|out| out.stdout_text())
+                        .unwrap_or_default()
+                };
+                // Hyprland 0.56+ answers `ok`; the one before does not know it.
+                if run(&first).trim() != "ok" {
+                    run(&second);
+                }
+            });
+        }
     }
 
     /// MNU-05: after the rows that open, for folders.

@@ -76,4 +76,8 @@ pub(crate) const EN: &[(&str, &str)] = &[
     ("Aplicación predeterminada para «%1» (%2):", "Default application for “%1” (%2):"),
     ("  ✓ predeterminada", "  ✓ default"),
     ("Establecer como predeterminada", "Set as Default"),
+    (
+        "No hay una aplicación predeterminada para abrirlo.",
+        "There is no default application to open it.",
+    ),
 ];

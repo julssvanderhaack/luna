@@ -16,6 +16,7 @@ pub mod remote;
 pub mod run;
 pub mod trashbin;
 pub mod watch;
+pub mod workspaces;
 
 use std::path::{Path, PathBuf};
 
