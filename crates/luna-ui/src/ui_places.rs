@@ -58,6 +58,9 @@ pub(super) struct State {
     confirm_empty: bool,
     /// A restore or an emptying is under way.
     busy: bool,
+    /// OPS-04, OPS-07: the row of a restore or an emptying in the list of
+    /// jobs: its title, how far it is (and its ✕), and since when.
+    job: Option<(String, Arc<Control>, Instant)>,
     /// SID-03: where the bookmarks are kept (a file of its own in the tests).
     bookmarks_file: Option<PathBuf>,
     /// SID-26: the bookmark being renamed, the name being typed, and
@@ -91,6 +94,7 @@ impl Default for State {
             trash_full: false,
             confirm_empty: false,
             busy: false,
+            job: None,
             bookmarks_file: None,
             renaming: None,
             moving: None,
@@ -266,11 +270,13 @@ impl App {
             match done {
                 Done::Restored { back, errors } => {
                     self.ui_places.busy = false;
+                    self.ui_places.job = None;
                     self.history.record(luna_core::undo::Step::Restore(back)); // UND-02
                     self.ui_places_after(ctx, errors);
                 }
                 Done::Emptied { errors } => {
                     self.ui_places.busy = false;
+                    self.ui_places.job = None;
                     self.ui_places_after(ctx, errors);
                 }
                 Done::Unmounted(scan, list) => {
@@ -757,11 +763,23 @@ impl App {
             return;
         }
         self.ui_places.busy = true;
+        // OPS-04: «Restaurando «a.txt»» or «Restaurando 3 elementos».
+        let what = match items.as_slice() {
+            [one] => format!("«{}»", one.name.to_string_lossy()),
+            many => format!("{} {}", many.len(), self.t("elementos")),
+        };
+        let control = Arc::new(Control::default());
+        control.update(|p| p.files_total = items.len() as u64);
+        self.ui_places.job = Some((format!("{} {what}", self.t("Restaurando")), control.clone(), Instant::now()));
         let (tx, ctx, lang, test) = (self.ui_places.tx.clone(), ctx.clone(), self.lang, self.fake_bin.is_some());
         std::thread::spawn(move || {
-            let control = Control::default();
             let (mut back, mut errors) = (Vec::new(), Vec::new());
             for item in &items {
+                // OPS-09: only cancelling stops it, between items.
+                if control.cancelled() {
+                    errors.push(luna_core::i18n::tr(lang, "Cancelado.").to_string());
+                    break;
+                }
                 let restored = if test {
                     trashbin::restore(item, lang, &control)
                 } else {
@@ -771,6 +789,8 @@ impl App {
                     Ok(at) => back.push(at),
                     Err(e) => errors.push(e),
                 }
+                control.update(|p| p.files_done += 1);
+                ctx.request_repaint();
             }
             let _ = tx.send(Done::Restored { back, errors });
             ctx.request_repaint();
@@ -783,9 +803,10 @@ impl App {
             return;
         }
         self.ui_places.busy = true;
+        let control = Arc::new(Control::default());
+        self.ui_places.job = Some((self.t("Vaciando la papelera").to_string(), control.clone(), Instant::now()));
         let (tx, ctx, lang, bin) = (self.ui_places.tx.clone(), ctx.clone(), self.lang, self.ui_places_test_bin());
         std::thread::spawn(move || {
-            let control = Control::default();
             let errors = match bin {
                 Some(dir) => trashbin::empty(&dir, lang, &control),
                 None => trashbin::empty_all(lang, &control),
@@ -795,10 +816,26 @@ impl App {
         });
     }
 
+    /// OPS-07: the row of a restore or an emptying, as a copy's.
+    pub(super) fn ui_places_job_rows(&mut self, ui: &mut egui::Ui) {
+        let Some((title, control, started)) = self.ui_places.job.clone() else {
+            return;
+        };
+        if self.job_row(ui, &title, &control.progress(), started) {
+            control.cancel();
+        }
+    }
+
+    pub(super) fn ui_places_has_job(&self) -> bool {
+        self.ui_places.job.is_some()
+    }
+
     /// After a restore or an emptying: every panel is listed again and
     /// what went wrong is told (WIN-92).
     fn ui_places_after(&mut self, ctx: &egui::Context, errors: Vec<String>) {
-        if !errors.is_empty() {
+        // OPS-08: one that was only cancelled says nothing.
+        let only_cancelled = errors.len() == 1 && errors[0] == self.t("Cancelado.");
+        if !errors.is_empty() && !only_cancelled {
             self.problems = errors;
         }
         self.ui_places_trash_changed();

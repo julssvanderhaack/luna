@@ -1576,19 +1576,15 @@ impl App {
         if self.ui_places_no_new() {
             return;
         }
-        let mut made = Vec::new();
-        for source in sources {
-            match ops::link(&source, folder, self.lang) {
-                Ok(at) => made.push((source, at)),
-                Err(e) => {
-                    let name = source.file_name().unwrap_or_default().to_string_lossy();
-                    self.note = Some(format!("{} «{name}»: {e}", self.t("No se pudo crear el enlace a")));
-                }
-            }
-        }
-        self.select_after = made.iter().map(|m| m.1.clone()).filter(|at| at.parent() == Some(self.path.as_path())).collect();
-        self.history.record(Step::Link(made));
-        self.reload(ctx);
+        // OPS-01, OPS-04: a job of its own, «Enlazando …», in the list.
+        let request = Request {
+            kind: Kind::Link,
+            sources,
+            dest: folder.to_owned(),
+            lang: self.lang,
+            exact: Vec::new(),
+        };
+        self.start_job(ctx, request, Purpose::Plain);
     }
 
     fn paste_into(&mut self, ctx: &egui::Context, dest: PathBuf) {
@@ -1709,7 +1705,11 @@ impl App {
                 })
                 .collect()
         };
-        let step = |pairs| if request.kind == Kind::Copy { Step::Copy(pairs) } else { Step::Move(pairs) };
+        let step = |pairs| match request.kind {
+            Kind::Copy => Step::Copy(pairs),
+            Kind::Link => Step::Link(pairs),
+            _ => Step::Move(pairs),
+        };
         let mut told = false;
         match purpose {
             Purpose::Plain if request.kind == Kind::Delete => {}
@@ -1926,6 +1926,7 @@ impl App {
             self.jobs[i].control.cancel();
         }
         self.ui_tools_job_rows(ui);
+        self.ui_places_job_rows(ui);
     }
 
     /// One row of `jobs_list`; `true` when its button to stop was clicked.
@@ -4519,7 +4520,7 @@ impl App {
             ui.painter().hline(r.x_range(), r.top() + 0.5, line);
         }
 
-        if !self.jobs.is_empty() || self.ui_tools_has_jobs() {
+        if !self.jobs.is_empty() || self.ui_tools_has_jobs() || self.ui_places_has_job() {
             let jobs = egui::Panel::bottom("trabajos")
                 .frame(self.ui_look_band(ui_look::Band::Jobs, dark.inner_margin(egui::Margin::symmetric(8, 3))))
                 .show_separator_line(false)

@@ -220,6 +220,31 @@ fn virt_17_to_20_the_trash_as_a_place() {
     assert_eq!(w.on_disk(), "a.txt");
 }
 
+/// OPS-04, OPS-07: a restore or an emptying has its row in the list of
+/// jobs, with a ✕ that stops it; cancelled, it says nothing (OPS-08).
+#[test]
+fn ops_07_the_trash_jobs_have_a_row() {
+    let mut w = window("places-trash-row", 2, &["a.txt"]);
+    let control = Arc::new(Control::default());
+    control.update(|p| {
+        p.files_total = 4;
+        p.files_done = 1;
+    });
+    w.app_mut().ui_places.job = Some(("Vaciando la papelera".into(), control.clone(), Instant::now()));
+    w.settle();
+    // The title and «1 de 4» are painted; the ✕ is a button.
+    w.button("Cancelar");
+    assert!(control.cancelled());
+    // What the thread then sends: «Cancelado.», and no notice.
+    w.app_mut().ui_places.busy = true;
+    let _ = w.app().ui_places.tx.send(Done::Emptied {
+        errors: vec!["Cancelado.".into()],
+    });
+    w.settle();
+    assert!(w.app().ui_places.job.is_none() && w.app().problems.is_empty());
+    assert!(w.h.query_by_label("Cancelar").is_none(), "the row is gone");
+}
+
 #[test]
 fn ops_45_deleting_for_good_in_the_trash() {
     let mut w = window("places-purge", 2, &["a.txt"]);

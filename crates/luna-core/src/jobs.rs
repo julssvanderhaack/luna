@@ -25,6 +25,8 @@ pub enum Kind {
     Move,
     /// Deleting for good; `dest` is not used.
     Delete,
+    /// A link to each source in `dest`, under a free name (OPS-01).
+    Link,
 }
 
 /// What to do: `sources` into the folder `dest`.
@@ -46,6 +48,7 @@ impl Request {
             Kind::Copy => "Copiando",
             Kind::Move => "Moviendo",
             Kind::Delete => "Eliminando",
+            Kind::Link => "Enlazando",
         };
         let what = match self.sources.as_slice() {
             [one] => format!("«{}»", name_of(one)),
@@ -87,7 +90,8 @@ impl Control {
         self.progress.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
-    pub(crate) fn update(&self, change: impl FnOnce(&mut Progress)) {
+    /// Also for jobs the window runs itself (a restore, OPS-07).
+    pub fn update(&self, change: impl FnOnce(&mut Progress)) {
         if let Ok(mut p) = self.progress.lock() {
             change(&mut p);
         }
@@ -168,10 +172,14 @@ pub fn run(request: &Request, control: &Control, ask: &mut dyn FnMut(&Conflict) 
         landed: None,
         out: Outcome::default(),
     };
-    // OPS-05: how much there is, before starting.
+    // OPS-05: how much there is, before starting. A link is one each.
     let (mut files, mut bytes) = (0, 0);
-    for source in &request.sources {
-        job.count(source, &mut files, &mut bytes);
+    if request.kind == Kind::Link {
+        files = request.sources.len() as u64;
+    } else {
+        for source in &request.sources {
+            job.count(source, &mut files, &mut bytes);
+        }
     }
     control.update(|p| {
         p.files_total = files;
@@ -189,6 +197,20 @@ pub fn run(request: &Request, control: &Control, ask: &mut dyn FnMut(&Conflict) 
                 }
             }
             Kind::Copy | Kind::Move => job.source_into(source),
+            Kind::Link => {
+                match crate::ops::link(source, &request.dest, request.lang) {
+                    Ok(to) => job.out.done.push(Done {
+                        from: source.clone(),
+                        to,
+                        merged: false,
+                    }),
+                    Err(e) => job
+                        .out
+                        .errors
+                        .push(format!("{} «{}»: {e}", tr(request.lang, "No se pudo crear el enlace a"), name_of(source))),
+                }
+                control.update(|p| p.files_done += 1);
+            }
             Kind::Delete => {
                 if job.delete(source, &mut deleted) {
                     job.out.done.push(Done {
@@ -877,6 +899,39 @@ mod tests {
             asked,
             progress: control.progress(),
         }
+    }
+
+    /// OPS-01, OPS-04, OPS-05: a link job counts one per item, makes each
+    /// under a free name, and tells what failed without stopping.
+    #[cfg(unix)]
+    #[test]
+    fn ops_01_linking_as_a_job() {
+        let d = temp("link-job");
+        fs::create_dir(d.join("dest")).unwrap();
+        fs::write(d.join("a.txt"), "a").unwrap();
+        fs::write(d.join("dest/a.txt"), "taken").unwrap();
+        fs::create_dir(d.join("dir")).unwrap();
+        let request = |dest: &Path| Request {
+            kind: Kind::Link,
+            sources: vec![d.join("a.txt"), d.join("dir")],
+            dest: dest.to_owned(),
+            lang: Lang::Es,
+            exact: Vec::new(),
+        };
+        assert_eq!(request(&d).title(), "Enlazando 2 elementos");
+        let r = run_job(Kind::Link, &[d.join("a.txt"), d.join("dir")], &d.join("dest"), &[]);
+        assert!(r.out.errors.is_empty() && r.asked.is_empty(), "{:?}", r.out.errors);
+        assert_eq!((r.progress.files_total, r.progress.files_done, r.progress.bytes_total), (2, 2, 0));
+        let made: Vec<_> = r.out.done.iter().map(|done| done.to.clone()).collect();
+        assert_eq!(made, [d.join("dest/a (copia).txt"), d.join("dest/dir")]);
+        assert_eq!(fs::read_link(&made[0]).unwrap(), d.join("a.txt"));
+        assert_eq!(fs::read_to_string(d.join("dest/a.txt")).unwrap(), "taken");
+        // Into a folder that is not there: each fails, and says so.
+        let r = run_job(Kind::Link, &[d.join("a.txt"), d.join("dir")], &d.join("no-esta"), &[]);
+        assert!(r.out.done.is_empty());
+        assert_eq!(r.out.errors.len(), 2);
+        assert!(r.out.errors[0].starts_with("No se pudo crear el enlace a «a.txt»: "), "{:?}", r.out.errors);
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

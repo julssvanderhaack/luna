@@ -780,6 +780,11 @@ pub fn run(request: &Request, control: &Control, admin: &dyn Ops, local: &dyn Op
                     });
                 }
             }
+            // ADM-23: links need a local path.
+            Kind::Link => job
+                .out
+                .errors
+                .push(tr(job.lang, "Eso no está disponible en una carpeta de administrador.").to_string()),
             Kind::Copy | Kind::Move => {
                 // What the helper makes in a plain folder goes to the user.
                 job.give = touches && !is(&request.dest);
