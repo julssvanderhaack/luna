@@ -90,7 +90,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [x] Recientes and Destacados (VIRT-01 to 16)
 - [~] Trash as a place: origin and date, restore (with undo), delete for good, empty, expiry (VIRT-17 to 20, OPS-40 to 47). Missing: the real trash of the system was not tried, only one of the tests' own; on macOS it cannot be listed
 - [~] Colour tags: the menu, the dot on the item, the sidebar section, `tag:///N`; they follow renames, moves and undo (TAG). Missing: in the list views the dot goes on the icon, not where TAG-07 puts it
-- [~] Grouping the icon view by type or date (GRP). Missing: a window test for grouping by date
+- [x] Grouping the icon view by type or date (GRP), with window tests for both (`grp_02_to_07_…`, `grp_10_…`)
 - [~] Search by name below the folder, with date and size limits («Subcarpetas», «Filtros») (SRCH, PAN-60 to 70, MOD-47 to 49). Missing: sorting results by their place (MOD-43); searches in a split window were not tried
 - [~] Search inside files with ripgrep («Contenido») (SRCH-18, 19). Missing: the real `rg` was run only by the tests of the logic, the window's test uses a stand-in
 - [~] Go to a folder, Ctrl+P, with zoxide and the bookmarks; visits told to zoxide (JMP). Missing: the real zoxide was never run

@@ -262,6 +262,31 @@ fn grp_02_to_07_grouping_by_kind() {
     assert_eq!(w.app().levels, [0, 0, 0, 0]);
 }
 
+/// GRP-10: a folder, a PNG and a text of today and a text of 2001 are three
+/// groups by kind and two by date, «Hoy» and «2001».
+#[test]
+fn grp_10_grouping_by_date() {
+    let mut w = window("places-group-date", 0, &["sub/", "b.png", "c.txt", "viejo.txt"]);
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(990_000_000); // May 2001
+    let file = std::fs::File::options().write(true).open(w.dir.join("viejo.txt")).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    w.key(NONE, Key::F5);
+    w.settle();
+    act(&mut w, Act::GroupBy(GroupBy::Kind));
+    w.h.get_by_label("Carpetas");
+    w.h.get_by_label("Imágenes");
+    w.h.get_by_label("Documentos");
+    assert_eq!(w.app().levels, [0, 1, 2, 2]);
+    act(&mut w, Act::GroupBy(GroupBy::Date));
+    assert_eq!(on_file(&w).int(GroupBy::KEY, 0), 2);
+    w.h.get_by_label("Hoy");
+    w.h.get_by_label("2001");
+    assert!(w.h.query_by_label("Carpetas").is_none());
+    assert_eq!(w.app().levels, [0, 0, 0, 1]);
+    assert_eq!(w.shown().split(' ').last(), Some("viejo.txt"));
+}
+
 #[test]
 fn sid_05_06_26_bookmarks() {
     let mut w = window("places-bookmarks", 2, &["a.txt", "sub/"]);
