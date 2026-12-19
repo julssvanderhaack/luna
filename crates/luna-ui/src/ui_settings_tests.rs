@@ -358,3 +358,44 @@ fn scr_02_the_wheel_is_smooth_or_at_once() {
     let (first, whole) = moved_in_the_first_frame("wheel-at-once", false);
     assert_eq!(first, whole);
 }
+
+/// KEY-65, SCR-10: two fingers to a side go back and forward, once.
+#[test]
+fn key_65_scr_10_two_fingers_to_a_side() {
+    let mut w = window("swipe", 2, &["sub/dentro.txt", "a.txt"]);
+    let ctx = w.h.ctx.clone();
+    let (top, sub) = (w.dir.clone(), w.dir.join("sub"));
+    w.app_mut().go(&ctx, sub.clone());
+    w.settle();
+    let swipe = |w: &mut crate::app::window_tests::Window, at: f64, phase, x: f32, y: f32| {
+        let mut raw = egui::RawInput {
+            time: Some(at),
+            events: vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(x, y),
+                phase,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: NONE,
+            }],
+            ..Default::default()
+        };
+        w.app_mut().take_swipe(&ctx, &mut raw);
+        w.settle();
+        raw.events.len()
+    };
+    let (start, moving) = (egui::TouchPhase::Start, egui::TouchPhase::Move);
+    // Not far enough yet: nothing, and the event is left to scroll.
+    assert_eq!(swipe(&mut w, 10.0, start, 60.0, 0.0), 1);
+    assert_eq!(w.app().path, sub);
+    // 100 px to the right: back, once; the rest of the gesture is dropped.
+    assert_eq!(swipe(&mut w, 10.05, moving, 50.0, 5.0), 0);
+    assert_eq!(w.app().path, top);
+    assert_eq!(swipe(&mut w, 10.1, moving, 200.0, 0.0), 0);
+    assert_eq!(w.app().path, top);
+    // A new gesture (300 ms later), to the left: forward.
+    assert_eq!(swipe(&mut w, 11.0, moving, -120.0, 0.0), 0);
+    assert_eq!(w.app().path, sub);
+    // Mostly down: it is scrolling, not a swipe.
+    assert_eq!(swipe(&mut w, 12.0, start, 120.0, 90.0), 1);
+    assert_eq!(w.app().path, sub);
+}

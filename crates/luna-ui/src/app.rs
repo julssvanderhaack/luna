@@ -543,6 +543,9 @@ pub struct App {
     narrow_sidebar: Option<bool>,
     /// WIN-60: the width the sidebar's widest line asks for (measured while
     /// it is drawn), and the one the user gave it by moving the divider.
+    /// SCR-10: the two-finger gesture going on: what it adds up to, when
+    /// its last event came, and whether it already went back or forward.
+    swipe: (egui::Vec2, f64, bool),
     side_need: std::cell::Cell<f32>,
     side_fit: f32,
     side_w: Option<f32>,
@@ -706,6 +709,7 @@ impl App {
             sidebar_visible: settings.bool("sidebar/visible", true),
             window_w: 1280.0,
             narrow_sidebar: None,
+            swipe: (egui::Vec2::ZERO, f64::NEG_INFINITY, false),
             side_need: std::cell::Cell::new(0.0),
             side_fit: 160.0,
             side_w: None,
@@ -4101,6 +4105,7 @@ impl App {
         if levels != 0 {
             self.zoom(levels);
         }
+        self.take_swipe(ctx, raw);
         for event in &raw.events {
             match event {
                 egui::Event::PointerButton {
@@ -4115,6 +4120,52 @@ impl App {
                 } => self.go_forward(ctx),
                 _ => {}
             }
+        }
+    }
+
+    /// KEY-65, SCR-10: two fingers to a side go back (to the right) or
+    /// forward, once for each gesture, when it adds up to 100 px sideways
+    /// and at least twice as much as up or down; what is left of the
+    /// gesture, its inertia too, is dropped. A gesture is new when it says
+    /// so or 300 ms after the last event. Not in the views that scroll
+    /// sideways themselves.
+    fn take_swipe(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if matches!(self.view, View::Compact | View::Columns) {
+            return;
+        }
+        let now = raw.time.unwrap_or_else(|| ctx.input(|i| i.time));
+        let (mut sum, mut last, mut fired) = self.swipe;
+        let mut go = 0.0;
+        raw.events.retain(|event| {
+            let egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta,
+                phase,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            if *phase == egui::TouchPhase::Start || now - last > 0.3 {
+                (sum, fired) = (egui::Vec2::ZERO, false);
+            }
+            last = now;
+            if fired {
+                return false;
+            }
+            sum += *delta;
+            if sum.x.abs() >= 100.0 && sum.x.abs() >= 2.0 * sum.y.abs() {
+                fired = true;
+                go = sum.x;
+                return false;
+            }
+            true
+        });
+        self.swipe = (sum, last, fired);
+        if go > 0.0 {
+            self.go_back(ctx);
+        } else if go < 0.0 {
+            self.go_forward(ctx);
         }
     }
 
