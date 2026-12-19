@@ -2406,6 +2406,20 @@ impl App {
         resp.on_hover_text(tip)
     }
 
+    /// A shortcut as the language names its keys: «Ctrl+Mayús+N» is
+    /// written in the code, «Ctrl+Shift+N» is shown in English.
+    fn keys_text<'a>(&self, keys: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.lang == Lang::Es || !["Mayús", "Intro", "Supr", "Retroceso", "Espacio"].iter().any(|k| keys.contains(k)) {
+            return keys.into();
+        }
+        keys.replace("Mayús", "Shift")
+            .replace("Intro", "Enter")
+            .replace("Supr", "Del")
+            .replace("Retroceso", "Backspace")
+            .replace("Espacio", "Space")
+            .into()
+    }
+
     /// An entry of a menu: drawing, text and, at the right, its shortcut.
     fn menu_row(&self, ui: &mut egui::Ui, icon: &str, text: &str, shortcut: &str, enabled: bool) -> bool {
         let (rect, resp) = ui.allocate_exact_size(
@@ -2427,7 +2441,8 @@ impl App {
         }
         self.text(p, rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, text, TEXT, fg, PLAIN);
         if !shortcut.is_empty() {
-            self.text(p, rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, shortcut, TEXT, dim, PLAIN);
+            let shortcut = self.keys_text(shortcut);
+            self.text(p, rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, &shortcut, TEXT, dim, PLAIN);
         }
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, enabled, text));
         let clicked = resp.clicked();
@@ -2449,7 +2464,7 @@ impl App {
             ui,
             "history",
             redo.as_deref().unwrap_or(self.t("Rehacer")),
-            "Ctrl+Shift+Z",
+            "Ctrl+Mayús+Z",
             free && redo.is_some(),
         ) {
             self.acts.push(Act::Redo);
@@ -2474,7 +2489,7 @@ impl App {
         if self.menu_row(ui, "newtab", self.t("Pestaña nueva"), "Ctrl+T", true) {
             self.new_tab(&ctx, self.path.clone(), true);
         }
-        if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Shift+N", !self.ui_places_no_new()) {
+        if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Mayús+N", !self.ui_places_no_new()) {
             self.acts.push(Act::NewFolder);
         }
         self.menu_line(ui);
@@ -3307,7 +3322,7 @@ impl App {
             self.undo_rows(ui);
             self.menu_line(ui);
             let here = !self.ui_places_no_new();
-            if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Shift+N", here) {
+            if self.menu_row(ui, "newfolder", self.t("Nueva carpeta"), "Ctrl+Mayús+N", here) {
                 self.acts.push(Act::NewFolder);
             }
             if self.menu_row(ui, "file", self.t("Nuevo archivo vacío"), "", here) {
@@ -3447,7 +3462,7 @@ impl App {
             if folder && self.menu_row(ui, "paste", self.t("Pegar dentro"), "", files) {
                 self.acts.push(Act::PasteInto);
             }
-            if self.menu_row(ui, "crumbs", self.t("Copiar la ruta"), "Ctrl+Shift+C", true) {
+            if self.menu_row(ui, "crumbs", self.t("Copiar la ruta"), "Ctrl+Mayús+C", true) {
                 self.acts.push(Act::CopyPaths);
             }
             if self.menu_row(ui, "open", self.t("Crear enlace"), "", !self.ui_places_no_new()) {
