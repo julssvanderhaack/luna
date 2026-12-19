@@ -1228,7 +1228,8 @@ impl App {
     ) -> (Response, bool) {
         // SID-14: icon + {4, 10, 16} by `sidebar/spacing`, never less than the text.
         let icon_px = luna_core::setkeys::int(&self.settings, "sidebar/iconSize") as f32;
-        let row = (icon_px + [4.0, 10.0, 16.0][luna_core::setkeys::int(&self.settings, "sidebar/spacing").clamp(0, 2) as usize]).max(SIDE_TEXT + 6.0);
+        let row = (icon_px + [4.0, 10.0, 16.0][luna_core::setkeys::int(&self.settings, "sidebar/spacing").clamp(0, 2) as usize])
+            .max((self.side_text() * 1.5).round());
         let height = if usage.is_some() { row + 6.0 } else { row };
         let sense = if drag { Sense::click_and_drag() } else { Sense::click() };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
@@ -1250,7 +1251,7 @@ impl App {
         }
         let right = if eject.is_some() { 34.0 } else { 8.0 };
         let text = Rect::from_min_max(pos2(rect.left() + 14.0 + icon_px, rect.top()), pos2(rect.right() - right, rect.top() + row));
-        self.text_in(p, text, false, label, SIDE_TEXT, color, PLAIN);
+        self.text_in(p, text, false, label, self.side_text(), color, PLAIN);
         if let Some(used) = usage {
             // SID-10: 3 px, from under the text to 36 px before the edge; red when over 90 %.
             let track = Rect::from_min_max(

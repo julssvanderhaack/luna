@@ -251,8 +251,8 @@ impl App {
                     self.rename_field(ui, name.expand2(vec2(4.0, -1.0)), false);
                 } else {
                     let face = Face { italic: e.is_link, ..PLAIN };
-                    let text = self.elide_middle(p, &e.display_name(), name.width(), TEXT, face);
-                    self.text_in(p, name, false, &text, TEXT, self.name_color(e), face);
+                    let text = self.elide_middle(p, &e.display_name(), name.width(), self.view_text(), face);
+                    self.text_in(p, name, false, &text, self.view_text(), self.name_color(e), face);
                     let resp = resp.on_hover_text(self.tip(e));
                     self.item_clicks(&resp, e, &shown);
                 }
@@ -329,8 +329,8 @@ impl App {
                                     self.rename_field(ui, name.expand2(vec2(4.0, -2.0)), false);
                                 } else {
                                     let face = Face { italic: e.is_link, ..PLAIN };
-                                    let text = self.elide_middle(p, &e.display_name(), name.width(), TEXT, face);
-                                    self.text_in(p, name, false, &text, TEXT, self.name_color(e), face);
+                                    let text = self.elide_middle(p, &e.display_name(), name.width(), self.view_text(), face);
+                                    self.text_in(p, name, false, &text, self.view_text(), self.name_color(e), face);
                                     if resp.clicked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
                                         chosen = Some(e.path.clone());
                                     }

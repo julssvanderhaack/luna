@@ -137,6 +137,14 @@ fn sid_14_win_23_sizes_from_the_settings() {
     let height = |w: &super::super::window_tests::Window, label: &str| w.h.get_by_label(label).rect().height();
     assert_eq!(height(&w, "Recientes"), 26.0);
     assert_eq!(height(&w, "Buscar (Ctrl+F)"), 36.0);
+    assert_eq!((w.app().view_text(), w.app().side_text()), (12.0, 10.67));
+    w.app_mut().settings.set("look/viewFontPt", 12.0);
+    w.app_mut().settings.set("sidebar/fontPt", 3.0); // too small to read: as 0
+    assert_eq!((w.app().view_text(), w.app().side_text()), (16.0, 10.67));
+    w.app_mut().settings.set("sidebar/fontPt", 15.0);
+    assert_eq!(w.app().side_text(), 20.0);
+    w.h.step();
+    w.app_mut().settings.set("sidebar/fontPt", 0.0);
     w.app_mut().settings.set("sidebar/iconSize", 24);
     w.app_mut().settings.set("sidebar/spacing", 2);
     w.app_mut().settings.set("toolbar/iconSize", 2);

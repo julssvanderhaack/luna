@@ -2686,6 +2686,27 @@ impl App {
         }
     }
 
+    /// `look/viewFontPt` (SET-13): the size of the names in the views, in
+    /// pixels; 0 is the usual one.
+    pub(super) fn view_text(&self) -> f32 {
+        let points = luna_core::setkeys::readable_points(luna_core::setkeys::decimal(&self.settings, "look/viewFontPt"));
+        if points > 0.0 {
+            (points * 4.0 / 3.0) as f32
+        } else {
+            TEXT
+        }
+    }
+
+    /// `sidebar/fontPt` (SET-16): the same for the sidebar, «a little smaller» with 0.
+    pub(super) fn side_text(&self) -> f32 {
+        let points = luna_core::setkeys::readable_points(luna_core::setkeys::decimal(&self.settings, "sidebar/fontPt"));
+        if points > 0.0 {
+            (points * 4.0 / 3.0) as f32
+        } else {
+            SIDE_TEXT
+        }
+    }
+
     /// WIN-23: `toolbar/iconSize` 0, 1, 2 = icons of 16, 20, 24 px.
     fn toolbar_icon(&self) -> f32 {
         [16.0, 20.0, 24.0][luna_core::setkeys::int(&self.settings, "toolbar/iconSize").clamp(0, 2) as usize]
@@ -3000,7 +3021,7 @@ impl App {
             rect.left_center() + vec2(14.0, 2.0),
             Align2::LEFT_CENTER,
             &text,
-            SIDE_TEXT * 0.85,
+            self.side_text() * 0.85,
             c(self.theme.fg_dim),
             BOLD,
         );
@@ -3031,7 +3052,8 @@ impl App {
     fn side_row(&self, ui: &mut egui::Ui, symbolic: &str, drawing: &str, label: &str, here: bool, dim: bool, usage: Option<f32>, tip: &str) -> Response {
         // SID-14: icon + {4, 10, 16} by `sidebar/spacing`, never less than the text.
         let icon_px = luna_core::setkeys::int(&self.settings, "sidebar/iconSize") as f32;
-        let row = (icon_px + [4.0, 10.0, 16.0][luna_core::setkeys::int(&self.settings, "sidebar/spacing").clamp(0, 2) as usize]).max(SIDE_TEXT + 6.0);
+        let row = (icon_px + [4.0, 10.0, 16.0][luna_core::setkeys::int(&self.settings, "sidebar/spacing").clamp(0, 2) as usize])
+            .max((self.side_text() * 1.5).round());
         let height = if usage.is_some() { row + 6.0 } else { row };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
         let t = &self.theme;
@@ -3052,7 +3074,7 @@ impl App {
             color,
         );
         let text = Rect::from_min_max(pos2(rect.left() + 14.0 + icon_px, rect.top()), pos2(rect.right() - 8.0, rect.top() + row));
-        self.text_in(p, text, false, label, SIDE_TEXT, color, PLAIN);
+        self.text_in(p, text, false, label, self.side_text(), color, PLAIN);
         if let Some(used) = usage {
             // SID-10: 3 px, from under the text to 36 px before the edge; red when over 90 %.
             let track = Rect::from_min_max(
@@ -3558,7 +3580,7 @@ impl App {
     fn list_view(&mut self, ui: &mut egui::Ui) {
         let t = self.theme.clone();
         let icon = LIST_ICON_SIZES[self.list_zoom];
-        let row_h = (icon + 4.0).max(26.0);
+        let row_h = (icon + 4.0).max(26.0).max((self.view_text() * 1.7).round());
         let full = ui.available_width();
         let cols = columns(self.view == View::Detailed, full, &self.col_layout);
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -3697,7 +3719,7 @@ impl App {
                     );
                     for &(col, x, w) in &cols {
                         let cell = Rect::from_min_size(pos2(rect.left() + x, rect.top()), vec2(w, row_h));
-                        let size = if col == Col::Perms { 11.5 } else { TEXT };
+                        let size = if col == Col::Perms { self.view_text() - 0.5 } else { self.view_text() };
                         let face = Face {
                             italic: col == Col::Name && e.is_link,
                             mono: col == Col::Perms,
@@ -3754,7 +3776,12 @@ impl App {
         }
         let t = self.theme.clone();
         let icon = ICON_SIZES[self.icon_zoom];
-        let line_h = self.galley(ui.painter(), "Ág", TEXT, Color32::WHITE, PLAIN).size().y.max((TEXT * 1.42).round());
+        let text_px = self.view_text();
+        let line_h = self
+            .galley(ui.painter(), "Ág", text_px, Color32::WHITE, PLAIN)
+            .size()
+            .y
+            .max((text_px * 1.42).round());
         let cell = vec2((icon + 60.0).max(128.0), (icon + 3.0 * line_h + 22.0).round());
         // Luna's grid keeps room for the scroll bar: 775 px hold five cells of 128, not six.
         let per_row = (((ui.available_width() - 12.0) / cell.x).floor() as usize).max(1);
@@ -3795,7 +3822,7 @@ impl App {
                         let space = Rect::from_min_size(pos2(band.left() + k as f32 * cell.x, band.top()), cell);
                         let selected = self.selection.contains(&e.path);
                         let editing = self.renaming.as_ref().is_some_and(|r| r.path == e.path);
-                        let mut job = self.job(&e.display_name(), TEXT, self.name_color(e), PLAIN);
+                        let mut job = self.job(&e.display_name(), text_px, self.name_color(e), PLAIN);
                         job.halign = Align::Center;
                         job.wrap = TextWrapping {
                             max_width: cell.x - 14.0,
