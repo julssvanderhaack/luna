@@ -675,8 +675,8 @@ fn ico_23_24_special_folders() {
     assert_eq!(app.ui_look_special(&of("Projects")), Some("projects"));
     assert_eq!(app.ui_look_special(&of("papelera")), Some("trash"));
     assert_eq!(app.ui_look_special(&of("otra")), None);
-    assert_eq!(app.ui_look_folder_line(&dir), "home");
-    assert_eq!(app.ui_look_folder_line(&dir.join("otra")), "folder");
+    assert_eq!(app.ui_look_special_path(&dir, None), Some("home"));
+    assert_eq!(app.ui_look_special_path(&dir.join("otra"), None), None);
     // The views paint them otherwise, in the three styles (style 0: the
     // theme's, if it has them; the lines and glyphs always).
     for s in 1..3i64 {

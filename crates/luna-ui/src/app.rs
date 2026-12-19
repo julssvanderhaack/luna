@@ -2533,6 +2533,22 @@ impl App {
     }
 
     fn menu_row(&self, ui: &mut egui::Ui, icon: &str, text: &str, shortcut: &str, enabled: bool) -> bool {
+        let paint = |p: &Painter, rect: Rect, fg: Color32| {
+            if !icon.is_empty() {
+                lineicons::paint(p, rect, icon, fg);
+            }
+        };
+        self.menu_row_painted(ui, &paint, text, shortcut, enabled)
+    }
+
+    /// A menu row for a folder: its icon as the sidebar would draw it, in
+    /// the icon style (as Luna's `Icons::forFolder` and `place`).
+    pub(super) fn menu_folder_row(&self, ui: &mut egui::Ui, folder: &Path, text: &str) -> bool {
+        let paint = |p: &Painter, rect: Rect, _fg: Color32| self.ui_look_folder_icon(p, rect, folder);
+        self.menu_row_painted(ui, &paint, text, "", true)
+    }
+
+    fn menu_row_painted(&self, ui: &mut egui::Ui, icon: &dyn Fn(&Painter, Rect, Color32), text: &str, shortcut: &str, enabled: bool) -> bool {
         let (rect, resp) = ui.allocate_exact_size(
             vec2(ui.available_width().max(250.0), self.menu_row_h()),
             if enabled { Sense::click() } else { Sense::hover() },
@@ -2547,9 +2563,7 @@ impl App {
         } else {
             (alpha(t.fg, 110), alpha(t.fg_dim, 110))
         };
-        if !icon.is_empty() {
-            lineicons::paint(p, Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(16.0, 16.0)), icon, fg);
-        }
+        icon(p, Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(16.0, 16.0)), fg);
         self.text(p, rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, text, self.ui_text(), fg, PLAIN);
         if !shortcut.is_empty() {
             let shortcut = self.keys_text(shortcut);

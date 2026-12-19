@@ -162,12 +162,9 @@ impl App {
                             } else if row.hovered() {
                                 p.rect_filled(rect, look::radius_small(), look::hover(&t));
                             }
-                            lineicons::paint(
-                                p,
-                                Rect::from_center_size(rect.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0)),
-                                self.ui_look_folder_line(&place.path), // ICO-24
-                                c(t.fg),
-                            );
+                            // ICO-24: in the icon style.
+                            let icon = Rect::from_center_size(rect.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0));
+                            self.ui_look_folder_icon(p, icon, &place.path);
                             let room = Rect::from_min_max(rect.left_top() + vec2(30.0, 0.0), rect.right_bottom() - vec2(6.0, 0.0));
                             self.text_in(p, room, false, &text, self.ui_text(), c(t.fg), PLAIN);
                             if i == jump.current && jump.scroll {

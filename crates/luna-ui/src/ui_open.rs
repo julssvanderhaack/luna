@@ -785,7 +785,7 @@ impl App {
             self.ui_open_submenu(ui, icon, self.t(title), move |app, ui| {
                 for group in app.ui_open_targets(&sources) {
                     for (label, dest) in group {
-                        if app.menu_row(ui, app.ui_look_folder_line(&dest), &label, "", true) {
+                        if app.menu_folder_row(ui, &dest, &label) {
                             app.acts.push(super::Act::UiOpen(Act::Transfer {
                                 copy,
                                 dest,
@@ -811,7 +811,7 @@ impl App {
         self.ui_open_submenu(ui, "copy", self.t("Copiar a"), move |app, ui| {
             for group in app.ui_open_targets(&sources) {
                 for (label, dest) in group {
-                    if app.menu_row(ui, app.ui_look_folder_line(&dest), &label, "", true) {
+                    if app.menu_folder_row(ui, &dest, &label) {
                         app.acts.push(super::Act::UiOpen(Act::Transfer {
                             copy: true,
                             dest,

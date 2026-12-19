@@ -823,10 +823,13 @@ impl App {
 
     /// ICO-24: the line drawing of a folder in a menu or a list of
     /// folders: its place's if it is a special one (ICO-23), else a folder.
-    pub(super) fn ui_look_folder_line(&self, path: &Path) -> &'static str {
-        match self.ui_look_special_path(path, None) {
-            Some(kind) if !lineicons::path(kind, true).is_empty() => kind,
-            _ => "folder",
+    /// A folder's icon where menus list places: the kind of place it is (or
+    /// a folder), in the icon style and the accent (ICO-19).
+    pub(super) fn ui_look_folder_icon(&self, p: &Painter, rect: Rect, path: &Path) {
+        let kind = self.ui_look_special_path(path, None).unwrap_or("folder");
+        let accent = c(self.theme.accent);
+        if !self.ui_look_place(p, rect, kind, accent) {
+            lineicons::paint(p, rect, Self::ui_look_place_line(kind), accent);
         }
     }
 
