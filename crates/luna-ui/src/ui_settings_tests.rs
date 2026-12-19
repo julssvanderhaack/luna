@@ -210,6 +210,38 @@ fn thm_26_the_roundness_of_the_corners() {
 }
 
 #[test]
+fn win_62_the_sidebar_hides_in_a_narrow_window() {
+    let mut w = window("ajustes-estrecha", 2, &["a.txt"]);
+    w.app_mut().settings.set("sidebar/autoHide", true);
+    w.h.step();
+    assert!(w.app().sidebar_shown(), "a wide window keeps it");
+    w.h.set_size(vec2(640.0, 600.0));
+    w.h.step();
+    w.h.step();
+    assert!(!w.app().sidebar_shown());
+    assert!(w.h.query_by_label("Recientes").is_none());
+    // F9 shows it for now, and the setting does not change.
+    w.key(NONE, Key::F9);
+    w.h.step();
+    assert!(w.app().sidebar_shown() && w.app().sidebar_visible);
+    w.h.get_by_label("Recientes");
+    w.key(NONE, Key::F9);
+    assert!(!w.app().sidebar_shown() && w.app().sidebar_visible);
+    // Wide again: it is back, and what F9 said is forgotten.
+    w.key(NONE, Key::F9);
+    w.h.set_size(vec2(1000.0, 600.0));
+    w.h.step();
+    w.h.step();
+    assert!(w.app().sidebar_shown() && w.app().narrow_sidebar.is_none());
+    // Without the setting a narrow window keeps the sidebar.
+    w.app_mut().settings.set("sidebar/autoHide", false);
+    w.h.set_size(vec2(640.0, 600.0));
+    w.h.step();
+    w.h.step();
+    assert!(w.app().sidebar_shown());
+}
+
+#[test]
 fn win_95_the_shortcuts() {
     let mut w = window("atajos", 2, &["a.txt"]);
     w.app_mut().open_shortcuts();

@@ -532,6 +532,10 @@ pub struct App {
     dates: DateStyle,
     sidebar_right: bool,
     sidebar_visible: bool,
+    /// WIN-62: the width of the window, and what F9 last asked for while it
+    /// is narrow and the sidebar hides by itself.
+    window_w: f32,
+    narrow_sidebar: Option<bool>,
     /// The path bar shows a text field (PATH-02); `path_typing` is the field
     /// opened for a moment over the buttons (PATH-03).
     pathbar_text: bool,
@@ -681,6 +685,8 @@ impl App {
             dates: DateStyle::from_setting(settings.int("view/dateFormat", 0)),
             sidebar_right: settings.bool("sidebar/right", true),
             sidebar_visible: settings.bool("sidebar/visible", true),
+            window_w: 1280.0,
+            narrow_sidebar: None,
             pathbar_text: settings.bool("view/pathbarText", false),
             path_typing: false,
             path_text: String::new(),
@@ -2193,8 +2199,7 @@ impl App {
             self.filter_open = true;
             self.filter_focus = true;
         } else if pressed(none, Key::F9) {
-            self.sidebar_visible = !self.sidebar_visible;
-            self.save_settings();
+            self.toggle_sidebar();
         } else if pressed(none, Key::Escape) {
             if self.dragging.is_some() {
                 self.dragging = None; // what was being dragged stays where it was
@@ -2683,6 +2688,32 @@ impl App {
             for (item, r) in side {
                 self.header_item(ui, item, r, narrow, with_text, joined);
             }
+        }
+    }
+
+    /// WIN-62: is the window narrow and the sidebar set to hide then?
+    fn sidebar_hides(&self) -> bool {
+        self.window_w < 720.0 && luna_core::setkeys::flag(&self.settings, "sidebar/autoHide")
+    }
+
+    /// Whether the sidebar is drawn: `sidebar/visible`, or what F9 last said
+    /// while the window is narrow and it hides by itself (WIN-62).
+    pub(super) fn sidebar_shown(&self) -> bool {
+        if self.sidebar_hides() {
+            self.narrow_sidebar.unwrap_or(false)
+        } else {
+            self.sidebar_visible
+        }
+    }
+
+    /// F9 and its button: in a narrow window that hides it, only for now;
+    /// otherwise it is the setting that changes.
+    fn toggle_sidebar(&mut self) {
+        if self.sidebar_hides() {
+            self.narrow_sidebar = Some(!self.sidebar_shown());
+        } else {
+            self.sidebar_visible = !self.sidebar_visible;
+            self.save_settings();
         }
     }
 
@@ -3200,11 +3231,10 @@ impl App {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
         let button = |k: usize| Rect::from_min_size(pos2(rect.left() + 2.0 + 30.0 * k as f32, rect.center().y - 11.0), vec2(24.0, 22.0));
         if self
-            .tool(ui, button(0), "sidebar", 14.0, true, self.sidebar_visible, self.t("Barra lateral (F9)"))
+            .tool(ui, button(0), "sidebar", 14.0, true, self.sidebar_shown(), self.t("Barra lateral (F9)"))
             .clicked()
         {
-            self.sidebar_visible = !self.sidebar_visible;
-            self.save_settings();
+            self.toggle_sidebar();
         }
         if self
             .tool(ui, button(1), "split", 14.0, true, self.is_split(), self.t("Vista dividida (F3)"))
@@ -3954,6 +3984,10 @@ impl App {
     /// draw it with no screen.
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        self.window_w = ui.max_rect().width();
+        if self.window_w >= 720.0 {
+            self.narrow_sidebar = None; // WIN-62: wide again, that is forgotten
+        }
         self.take_listings(&ctx);
         self.each_other(|app| {
             app.take_listings(&ctx);
@@ -4025,7 +4059,7 @@ impl App {
             ui.painter().hline(r.x_range(), r.top() + 0.5, line);
         }
 
-        if self.sidebar_visible {
+        if self.sidebar_shown() {
             // SID-13, SID-16: 120 to 300 px, on the side `sidebar/right` says;
             // the line of the divider goes against the content (WIN-04).
             let side = if self.sidebar_right {
