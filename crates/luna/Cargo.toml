@@ -15,4 +15,10 @@ name = "luna-rs"
 path = "src/main.rs"
 
 [dependencies]
-luna-ui = { path = "../luna-ui" }
+luna-ui = { path = "../luna-ui", default-features = false }
+
+[features]
+# CLP-01: the clip of a song in the preview (needs the system's sound
+# library to build: ALSA on Linux).
+default = ["sound"]
+sound = ["luna-ui/sound"]

@@ -71,9 +71,14 @@ looked over and corrected.
 - **Typing with `typeToSearch` off resets after 400 ms** (Qt's default, which
   Luna 1.5.1 inherits).
 - **The preview is a window of its own** (a second viewport), as PRV says.
-- **No sound in the preview yet**: the 30-second clip needs ALSA in
-  `flake.nix` and the `cpal` crate. Left for Jenny to see first, as it adds a
-  system library to the package (she allowed it; it is simply not done yet).
+- **Sound in the preview** (done later the same night): the clip of a song
+  is decoded by the `ffmpeg` program and played with the `cpal` crate on
+  ALSA. **flake.nix**: `alsa-lib` added to the build inputs, to the
+  binary's library path and to the dev shell (`soundLibs`). It is the cargo
+  feature `sound`, on by default; without it there is no player and no
+  setting. **It has never sounded**: nothing was played overnight. First
+  thing to try with Jenny. The PipeWire node name (CLP-11) is not done:
+  cpal's PipeWire side needs libpipewire and libclang at build time.
 - **Thumbnails go to the system's shared cache** (`$XDG_CACHE_HOME/thumbnails`),
   as Luna 1.5.1 and other file managers do; failures that are not the file's
   fault (missing program, cancelled) leave no «failed» mark there.

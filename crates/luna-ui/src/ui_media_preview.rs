@@ -325,6 +325,7 @@ impl App {
     fn load_preview(&mut self, ctx: &egui::Context) {
         let folders = self.media_folders();
         let (programs, lang, audio) = (self.programs(), self.lang, self.settings.bool("behavior/previewAudio", true));
+        self.ui_media_choose_sound(ctx);
         self.ui_media.player.stop();
         let request = self.ui_media.requests.next();
         let Some(p) = &mut self.ui_media.preview else { return };
@@ -556,6 +557,10 @@ impl App {
             .on_hover_text(p.entry.path.to_string_lossy());
         ui.add(egui::Label::new(RichText::new(self.preview_line(&p)).color(dim)).truncate());
         let player = self.ui_media.player.status();
+        // CLP-06: while the clip opens or sounds, the window looks again.
+        if let Some(ms) = self.ui_media.player.poll_ms() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(ms));
+        }
         ui.with_layout(egui::Layout::bottom_up(Align::Center), |ui| {
             let hint = clip::hint(player.is_some(), self.lang);
             let hint = shown_text(ui.ctx(), hint.to_string(), &hint.replace('←', "<").replace('→', ">"));
@@ -621,9 +626,14 @@ impl App {
     fn player_ui(&mut self, ui: &mut egui::Ui, state: clip::State, position: f64, plan: clip::Plan) {
         let lang = self.lang;
         ui.horizontal(|ui| {
-            let icon = if state == clip::State::Playing { "||" } else { ">" };
-            let button = egui::Button::new(RichText::new(icon).size(18.0)).min_size(vec2(32.0, 32.0));
-            if ui.add(button).on_hover_text(clip::button_tip(state, lang)).clicked() {
+            // 32 × 32 with an icon of 26, never taking the keys' focus.
+            let (rect, button) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::CLICK);
+            if button.hovered() {
+                ui.painter().rect_filled(rect, 4.0, c(self.theme.bg_light));
+            }
+            let icon = if state == clip::State::Playing { "pause" } else { "play" };
+            lineicons::paint(ui.painter(), rect.shrink(3.0), icon, c(self.theme.fg));
+            if button.on_hover_text(clip::button_tip(state, lang)).clicked() {
                 self.ui_media.player.toggle();
             }
             let fraction = clip::bar_value(position, plan) as f32 / 1000.0;

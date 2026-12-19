@@ -44,8 +44,13 @@ pub(super) struct State {
     brief: Option<(String, Option<Option<String>>)>,
     /// STA-05: the selection of photos it was asked for, and the answer.
     photos: Option<(u64, Option<String>)>,
-    /// CLP: the 30 seconds of a song. Silent in this build (see [`Player`]).
+    /// CLP: the 30 seconds of a song (see [`Player`]); chosen the first
+    /// time a preview loads (`sound_chosen`).
     player: Box<dyn Player>,
+    sound_chosen: bool,
+    /// The tests' stand-in for the sound output, which they play by hand.
+    #[cfg_attr(not(test), allow(dead_code))]
+    recorder: Option<luna_media::player::Recorder>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -62,6 +67,8 @@ impl Default for State {
             brief: None,
             photos: None,
             player: Box::new(Silent),
+            sound_chosen: false,
+            recorder: None,
             tx,
             rx,
         }
@@ -260,10 +267,9 @@ pub(super) fn mime_of(e: &Entry) -> String {
 // ---- the 30 seconds of a song (CLP) ----
 
 /// CLP-01: what plays the clip of a song. Luna 1.5.1 had it as an option
-/// at build time (PRV-51); this build has no audio output, so the only one
-/// is [`Silent`], which never sounds: the player stays hidden (CLP-09,
-/// CLP-10) and the preview works the same without it. An output (`cpal`
-/// with ALSA or PipeWire) would implement this with `luna_media::clip`.
+/// at build time (PRV-51): with the feature `sound` it is [`Sound`];
+/// without it, [`Silent`], which never sounds, so the player stays hidden
+/// and the preview works the same without it.
 pub(super) trait Player {
     /// PRV-42: starts the clip of a song as the preview shows it.
     fn start(&mut self, path: &Path);
@@ -274,6 +280,10 @@ pub(super) trait Player {
     /// What is shown while it sounds: state, position in the song and the
     /// clip's plan. `None` hides the player.
     fn status(&self) -> Option<(luna_media::clip::State, f64, luna_media::clip::Plan)>;
+    /// CLP-06: in how many milliseconds the window should look again.
+    fn poll_ms(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// No sound at all.
@@ -285,6 +295,94 @@ impl Player for Silent {
     fn toggle(&mut self) {}
     fn status(&self) -> Option<(luna_media::clip::State, f64, luna_media::clip::Plan)> {
         None
+    }
+}
+
+/// What a song is played from and into: in the program, `ffmpeg` and the
+/// system's output; in the tests, a constant level into a recorder.
+type Opener = Box<dyn Fn(&Path) -> (luna_media::player::Source, luna_media::player::Device)>;
+
+/// CLP-05 to 10: the clip through `luna_media::player`, on a thread for
+/// each song; the window only reads its state.
+pub(super) struct Sound {
+    open: Opener,
+    ctx: egui::Context,
+    clip: Option<luna_media::player::Clip>,
+    path: Option<PathBuf>,
+}
+
+impl Sound {
+    fn new(ctx: &egui::Context, open: Opener) -> Sound {
+        Sound {
+            open,
+            ctx: ctx.clone(),
+            clip: None,
+            path: None,
+        }
+    }
+}
+
+impl Player for Sound {
+    fn start(&mut self, path: &Path) {
+        self.stop();
+        let (source, device) = (self.open)(path);
+        let ctx = self.ctx.clone();
+        let (clip, worker) = luna_media::player::Clip::new(source, device, Box::new(move || ctx.request_repaint()));
+        std::thread::spawn(move || worker.run());
+        self.clip = Some(clip);
+        self.path = Some(path.to_path_buf());
+    }
+
+    fn stop(&mut self) {
+        // CLP-07: never waits; the worker closes the output on its thread.
+        if let Some(clip) = self.clip.take() {
+            clip.stop();
+        }
+    }
+
+    fn toggle(&mut self) {
+        let Some(clip) = &self.clip else { return };
+        if clip.toggle() {
+            return;
+        }
+        // CLP-09: P after the end plays it again from its start.
+        if let (Some(luna_media::clip::State::Finished), Some(path)) = (self.status().map(|s| s.0), self.path.clone()) {
+            self.start(&path);
+        }
+    }
+
+    fn status(&self) -> Option<(luna_media::clip::State, f64, luna_media::clip::Plan)> {
+        match self.clip.as_ref()?.status() {
+            luna_media::player::Status::Sounding { state, position, plan } => Some((state, position, plan)),
+            _ => None,
+        }
+    }
+
+    fn poll_ms(&self) -> Option<u64> {
+        self.clip.as_ref()?.status().poll_ms()
+    }
+}
+
+impl App {
+    /// CLP-01: the player of this build, chosen once. The tests never open
+    /// a sound output nor start `ffmpeg`: they get two seconds of a constant
+    /// level at 100 Hz into a recorder they play by hand.
+    pub(super) fn ui_media_choose_sound(&mut self, ctx: &egui::Context) {
+        if std::mem::replace(&mut self.ui_media.sound_chosen, true) || !cfg!(feature = "sound") {
+            return;
+        }
+        if self.fake_bin.is_some() {
+            let rec = luna_media::player::Recorder::default();
+            self.ui_media.recorder = Some(rec.clone());
+            let open: Opener = Box::new(move |_| (luna_media::player::constant_source(2.0, 100, 1.0), rec.device()));
+            self.ui_media.player = Box::new(Sound::new(ctx, open));
+        } else {
+            #[cfg(feature = "sound")]
+            {
+                let open: Opener = Box::new(|path| (luna_media::player::song(path.to_path_buf()), luna_media::sound::device()));
+                self.ui_media.player = Box::new(Sound::new(ctx, open));
+            }
+        }
     }
 }
 

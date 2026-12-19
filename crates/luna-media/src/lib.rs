@@ -26,8 +26,11 @@ pub mod markdown;
 pub mod meta;
 pub mod office;
 pub mod pdf;
+pub mod player;
 pub mod preview;
 pub mod run;
+#[cfg(feature = "sound")]
+pub mod sound;
 pub mod text;
 pub mod thumb;
 pub mod uri;

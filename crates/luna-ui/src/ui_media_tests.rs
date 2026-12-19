@@ -369,3 +369,140 @@ fn mime_of_knows_archives_and_fonts_without_the_database() {
         assert_eq!(mime_of(&e("x.png")), "image/png");
     }
 }
+
+// ---- the 30 seconds of a song (CLP): no sound output is opened and no
+// `ffmpeg` is started; the window gets two seconds of a constant level at
+// 100 Hz into a recorder that the test plays by hand ----
+
+#[cfg(feature = "sound")]
+fn sounding(a: &App) -> Option<luna_media::clip::State> {
+    a.ui_media.player.status().map(|s| s.0)
+}
+
+#[cfg(feature = "sound")]
+fn recorder(w: &Window) -> luna_media::player::Recorder {
+    w.app().ui_media.recorder.clone().expect("the tests' recorder")
+}
+
+#[cfg(feature = "sound")]
+#[test]
+fn clp_01_06_09_a_song_sounds_alone_p_pauses_and_the_next_file_stops_it() {
+    use egui_kittest::kittest::Queryable as _;
+    use luna_media::clip::State;
+    let files = [("canción.mp3", vec![0u8; 16]), ("nota.txt", b"hola\n".to_vec())];
+    let mut w = window("fragmento", 2, "", &files);
+    w.select(&["canción.mp3"]);
+    w.key(Key::Space);
+    // CLP-01, PRV-42: it starts by itself; CLP-09: the player shows once
+    // it sounds, with P in the line of keys.
+    w.until("the player", |a| sounding(a) == Some(State::Playing));
+    let rec = recorder(&w);
+    assert_eq!(rec.events(), ["open 100"]);
+    w.h.step();
+    w.h.get_by_label("0:00 · fragmento 0:00–0:02");
+    assert!(w.h.query_all_by_label_contains("P pausa").next().is_some());
+    // CLP-06: while it sounds the window looks again every 250 ms.
+    assert_eq!(w.app().ui_media.player.poll_ms(), Some(250));
+    // CLP-08: the position is what the output took.
+    rec.pull(100, 2);
+    assert_eq!(w.app().ui_media.player.status().map(|s| s.1), Some(1.0));
+    // P pauses and goes on.
+    w.key(Key::P);
+    assert_eq!(sounding(w.app()), Some(State::Paused));
+    w.until("the output paused", |_| rec.events().contains(&"pause".to_string()));
+    w.key(Key::P);
+    assert_eq!(sounding(w.app()), Some(State::Playing));
+    // PRV-13, CLP-07: the next file stops it at once and the player hides;
+    // the output fades its last block and is closed on the worker's thread.
+    w.key(Key::ArrowRight);
+    assert_eq!(w.preview().unwrap().entry.display_name(), "nota.txt");
+    assert!(sounding(w.app()).is_none());
+    assert!(w.h.query_all_by_label_contains("P pausa").next().is_none());
+    rec.pull(10, 2);
+    w.until("the output closed", |_| rec.events().last().map(String::as_str) == Some("close"));
+    // P is nothing without a player.
+    w.key(Key::P);
+    assert!(sounding(w.app()).is_none());
+    // Back to the song: from its start again; Esc closes it.
+    w.key(Key::ArrowLeft);
+    w.until("the player again", |a| sounding(a) == Some(State::Playing));
+    assert_eq!(rec.events().iter().filter(|e| *e == "open 100").count(), 2);
+    w.key(Key::Escape);
+    assert!(w.preview().is_none());
+    rec.pull(10, 2);
+    w.until("closed again", |_| rec.events().iter().filter(|e| *e == "close").count() == 2);
+}
+
+#[cfg(feature = "sound")]
+#[test]
+fn clp_09_p_after_the_end_plays_it_again() {
+    use luna_media::clip::State;
+    let mut w = window("otra-vez", 2, "", &[("corta.ogg", vec![0u8; 16])]);
+    w.select(&["corta.ogg"]);
+    w.key(Key::Space);
+    w.until("the player", |a| sounding(a) == Some(State::Playing));
+    let rec = recorder(&w);
+    // All of it: 200 frames.
+    for _ in 0..20 {
+        rec.pull(10, 2);
+    }
+    w.until("the end", |a| sounding(a) == Some(State::Finished));
+    let (_, position, plan) = w.app().ui_media.player.status().unwrap();
+    assert_eq!((position, plan.length), (2.0, 2.0));
+    // Finished, nobody asks any more, and the player stays with its tip.
+    assert_eq!(w.app().ui_media.player.poll_ms(), None);
+    w.until("the output closed", |_| rec.events().last().map(String::as_str) == Some("close"));
+    w.key(Key::P);
+    w.until("playing again", |a| sounding(a) == Some(State::Playing));
+    assert_eq!(rec.events(), ["open 100", "close", "open 100"]);
+}
+
+#[cfg(feature = "sound")]
+#[test]
+fn prv_42_with_the_setting_off_a_song_is_silent() {
+    let mut w = window("sin-fragmento", 2, "[behavior]\npreviewAudio=false\n", &[("canción.mp3", vec![0u8; 16])]);
+    w.select(&["canción.mp3"]);
+    w.key(Key::Space);
+    assert!(w.preview().is_some());
+    for _ in 0..10 {
+        w.h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(w.app().ui_media.player.status().is_none());
+    assert!(recorder(&w).events().is_empty());
+    // And not P either.
+    w.key(Key::P);
+    assert!(recorder(&w).events().is_empty());
+}
+
+#[cfg(feature = "sound")]
+#[test]
+fn clp_01_set_17_the_setting_is_there_with_sound() {
+    use egui_kittest::kittest::Queryable as _;
+    let mut w = super::super::window_tests::window("ajuste-fragmento", 2, &["a.txt"]);
+    w.key(egui::Modifiers::COMMAND, Key::Comma);
+    w.button("Comportamiento");
+    w.h.get_by_label("En la vista previa de una canción, escuchar 30 segundos de la mitad");
+}
+
+#[cfg(not(feature = "sound"))]
+#[test]
+fn clp_01_without_sound_there_is_no_player_nor_its_setting() {
+    use egui_kittest::kittest::Queryable as _;
+    let mut w = window("sin-sonido", 2, "", &[("canción.mp3", vec![0u8; 16])]);
+    w.select(&["canción.mp3"]);
+    w.key(Key::Space);
+    assert!(w.preview().is_some());
+    w.h.step();
+    assert!(w.app().ui_media.player.status().is_none() && w.app().ui_media.recorder.is_none());
+    assert!(w.h.query_all_by_label_contains("P pausa").next().is_none());
+    drop(w);
+    let mut w = super::super::window_tests::window("sin-ajuste-fragmento", 2, &["a.txt"]);
+    w.key(egui::Modifiers::COMMAND, Key::Comma);
+    w.button("Comportamiento");
+    w.h.get_by_label("Abrir con un solo clic");
+    assert!(w
+        .h
+        .query_by_label("En la vista previa de una canción, escuchar 30 segundos de la mitad")
+        .is_none());
+}

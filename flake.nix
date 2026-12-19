@@ -23,6 +23,10 @@
         libxrandr
       ];
 
+      # CLP-01: the sound output of the clip of a song (cpal on ALSA), linked
+      # by the default feature `sound`.
+      soundLibs = pkgs: with pkgs; [ alsa-lib ];
+
       # Programs Luna starts when it needs them (thumbnails of PDF and video,
       # archives, GnuPG, git, searching, devices, the terminal). They go at the
       # END of its PATH, so the user's own win. The same list as the package
@@ -61,7 +65,7 @@
           };
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper ];
-          buildInputs = windowLibs pkgs;
+          buildInputs = windowLibs pkgs ++ soundLibs pkgs;
           # The tests of git make repositories of their own with it.
           nativeCheckInputs = [ pkgs.git ];
           preCheck = "export HOME=$TMPDIR";
@@ -72,7 +76,7 @@
             cp -r data/icons $out/share/luna/icons
           '';
           postFixup = ''
-            patchelf --add-rpath ${pkgs.lib.makeLibraryPath (windowLibs pkgs)} $out/bin/luna-rs
+            patchelf --add-rpath ${pkgs.lib.makeLibraryPath (windowLibs pkgs ++ soundLibs pkgs)} $out/bin/luna-rs
             wrapProgram $out/bin/luna-rs --suffix PATH : ${pkgs.lib.makeBinPath (helperPrograms pkgs)}
           '';
           meta = {
@@ -99,8 +103,8 @@
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [ cargo rustc rustfmt clippy pkg-config git ];
-          buildInputs = windowLibs pkgs;
-          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (windowLibs pkgs);
+          buildInputs = windowLibs pkgs ++ soundLibs pkgs;
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (windowLibs pkgs ++ soundLibs pkgs);
         };
       });
     };

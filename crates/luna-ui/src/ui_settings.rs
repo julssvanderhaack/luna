@@ -662,11 +662,14 @@ impl App {
                 .collect();
             app.pick(ui, "behavior/trashDays", "Vaciar la papelera sola:", days, &texts);
             app.check(ui, "behavior/restoreSession", "Recordar las pestañas al cerrar");
-            app.check(
-                ui,
-                "behavior/previewAudio",
-                "En la vista previa de una canción, escuchar 30 segundos de la mitad",
-            );
+            if cfg!(feature = "sound") {
+                // CLP-01: only where there is sound.
+                app.check(
+                    ui,
+                    "behavior/previewAudio",
+                    "En la vista previa de una canción, escuchar 30 segundos de la mitad",
+                );
+            }
             app.choice(
                 ui,
                 "behavior/executableText",

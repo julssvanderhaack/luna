@@ -37,6 +37,13 @@ flate2 = "1"
 roxmltree = "0.21"
 # Markdown, for the preview.
 pulldown-cmark = { version = "0.13", default-features = false }
+# CLP-01: the system's sound output for the clip of a song, only with the
+# feature `sound` (ALSA on Linux, WASAPI on Windows, CoreAudio on macOS).
+cpal = { version = "0.18", optional = true }
+
+[features]
+# CLP-01: without it there is no player (see `player` and `sound`).
+sound = ["dep:cpal"]
 
 [dev-dependencies]
 # Two type faces to make samples of in the tests (font files and nothing

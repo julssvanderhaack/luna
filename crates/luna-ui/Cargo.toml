@@ -29,6 +29,12 @@ fontdb = "0.24"
 # The integrated terminal's emulation: xterm, scrollback, selection (TER-20).
 alacritty_terminal = { version = "0.26", default-features = false }
 
+[features]
+# CLP-01: the 30 seconds of a song in the preview, and its setting. Without
+# it there is no player (and no sound library is needed to build).
+default = ["sound"]
+sound = ["luna-media/sound"]
+
 [dev-dependencies]
 # Drives the window in the tests, with no screen.
 egui_kittest = { version = "0.38", default-features = false }
