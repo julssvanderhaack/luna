@@ -157,7 +157,8 @@ fn ter_20_to_22_colours_and_cursor_movement_land_in_their_cells() {
     let mut w = window("term-cells", 2, &["a.txt"]);
     w.open_terminal();
     // Through the shell: the cursor moved to row 3, column 5.
-    w.run("clear; printf '\\033[3;5Hhola\\033[31mR\\033[0m\\033[38;2;1;2;3mT\\033[0m\\n'; sleep 1");
+    // (the screen is cleared by the same printf: `clear` is not everywhere.)
+    w.run("printf '\\033[2J\\033[3;5Hhola\\033[31mR\\033[0m\\033[38;2;1;2;3mT\\033[0m\\n'; sleep 1");
     w.until_screen("hola at row 3, column 5", |row| row == "    holaRT");
     let app = w.app();
     let s = app.ui_term.session.as_ref().unwrap();

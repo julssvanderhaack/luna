@@ -265,3 +265,58 @@ fn set_13_an_accent_of_ones_own() {
     w.app_mut().apply_settings(&ctx);
     assert_eq!(w.app().theme.accent, theme);
 }
+
+/// WIN-60, WIN-61: the sidebar is as wide as its widest line asks, again
+/// when the text changes, until the divider is moved; in a narrow window it
+/// never starts wider than half of it.
+#[test]
+fn win_60_61_the_sidebar_fits_its_text_until_the_divider_is_moved() {
+    let mut w = window("side-width", 2, &["a.txt"]);
+    w.h.set_size(vec2(1000.0, 700.0));
+    w.settle();
+    let fit = w.app().side_width();
+    assert!((120.0..=300.0).contains(&fit), "{fit}");
+    assert_eq!(w.h.get_by_label("Recientes").rect().width().round(), fit);
+    w.app_mut().settings.set("sidebar/fontPt", 15.0);
+    w.settle();
+    let big = w.app().side_width();
+    assert!(big > fit, "{big} > {fit}");
+    w.app_mut().settings.set("sidebar/fontPt", 0.0);
+    w.settle();
+    assert_eq!(w.app().side_width(), fit);
+    // The divider, 50 px to the left: wider, and now it stays.
+    let row = w.h.get_by_label("Recientes").rect();
+    let edge = if row.left() < 500.0 { row.right() } else { row.left() };
+    let from = egui::pos2(edge, 300.0);
+    w.h.hover_at(from);
+    w.h.step();
+    w.h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: NONE,
+    });
+    w.h.step();
+    for dx in [10.0, 30.0, 50.0] {
+        w.h.hover_at(from - vec2(dx, 0.0));
+        w.h.step();
+    }
+    w.h.event(egui::Event::PointerButton {
+        pos: from - vec2(50.0, 0.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: NONE,
+    });
+    w.settle();
+    let moved = w.app().side_width();
+    assert!((moved - (fit + 50.0)).abs() <= 2.0, "{moved} against {fit} + 50");
+    w.app_mut().settings.set("sidebar/fontPt", 15.0);
+    w.settle();
+    assert_eq!(w.app().side_width(), moved);
+    // WIN-61: a narrow window.
+    let mut w = window("side-width-narrow", 2, &["a.txt"]);
+    w.app_mut().settings.set("sidebar/fontPt", 15.0);
+    w.h.set_size(vec2(300.0, 600.0));
+    w.settle();
+    assert!(w.app().side_width() <= 150.0, "{}", w.app().side_width());
+}

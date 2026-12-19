@@ -537,6 +537,11 @@ pub struct App {
     /// is narrow and the sidebar hides by itself.
     window_w: f32,
     narrow_sidebar: Option<bool>,
+    /// WIN-60: the width the sidebar's widest line asks for (measured while
+    /// it is drawn), and the one the user gave it by moving the divider.
+    side_need: std::cell::Cell<f32>,
+    side_fit: f32,
+    side_w: Option<f32>,
     /// The path bar shows a text field (PATH-02); `path_typing` is the field
     /// opened for a moment over the buttons (PATH-03).
     pathbar_text: bool,
@@ -689,6 +694,9 @@ impl App {
             sidebar_visible: settings.bool("sidebar/visible", true),
             window_w: 1280.0,
             narrow_sidebar: None,
+            side_need: std::cell::Cell::new(0.0),
+            side_fit: 160.0,
+            side_w: None,
             pathbar_text: settings.bool("view/pathbarText", false),
             path_typing: false,
             path_text: String::new(),
@@ -3063,10 +3071,35 @@ impl App {
 
     // ---- sidebar ----
 
+    /// WIN-60: notes how wide a line of the sidebar would like to be: what is
+    /// before its text, the text and what comes after it.
+    pub(super) fn side_wants(&self, ui: &egui::Ui, before: f32, label: &str, size: f32, after: f32) {
+        let text = ui.painter().layout_job(self.job(label, size, Color32::WHITE, PLAIN)).size().x;
+        self.side_need.set(self.side_need.get().max(before + text + after));
+    }
+
+    /// WIN-60, WIN-61: the sidebar's width: the one the user gave it, or the
+    /// one its widest line asks for (never more than half a narrow window);
+    /// always from 120 to 300 px.
+    pub(super) fn side_width(&self) -> f32 {
+        match self.side_w {
+            Some(w) => w.clamp(120.0, 300.0),
+            None => {
+                let fit = self.side_fit.clamp(120.0, 300.0);
+                if self.window_w < 720.0 {
+                    fit.min((self.window_w / 2.0).max(120.0))
+                } else {
+                    fit
+                }
+            }
+        }
+    }
+
     /// SID-01: a section title, in capitals, bold, 85 % of the size and dimmed.
     fn side_header(&self, ui: &mut egui::Ui, title: &'static str) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
         let text = self.t(title).to_uppercase();
+        self.side_wants(ui, 14.0, &text, self.side_text() * 0.85, 8.0);
         self.text(
             ui.painter(),
             rect.left_center() + vec2(14.0, 2.0),
@@ -3125,6 +3158,7 @@ impl App {
             color,
         );
         let text = Rect::from_min_max(pos2(rect.left() + 14.0 + icon_px, rect.top()), pos2(rect.right() - 8.0, rect.top() + row));
+        self.side_wants(ui, 14.0 + icon_px, label, self.side_text(), 8.0);
         self.text_in(p, text, false, label, self.side_text(), color, PLAIN);
         if let Some(used) = usage {
             // SID-10: 3 px, from under the text to 36 px before the edge; red when over 90 %.
@@ -4079,6 +4113,7 @@ impl App {
             ui.painter().hline(r.x_range(), r.top() + 0.5, line);
         }
 
+        let mut side_edge = None;
         if self.sidebar_shown() {
             // SID-13, SID-16: 120 to 300 px, on the side `sidebar/right` says;
             // the line of the divider goes against the content (WIN-04).
@@ -4087,19 +4122,42 @@ impl App {
             } else {
                 egui::Panel::left("lateral")
             };
+            // WIN-60: as wide as its widest line until the divider is moved.
+            let width = self.side_width();
+            self.side_need.set(0.0);
             let shown = side
                 .frame(dark)
-                .default_size(160.0)
-                .size_range(120.0..=300.0)
+                .resizable(false)
+                .exact_size(width)
                 .show_separator_line(false)
                 .show(ui, |ui| self.sidebar(ui));
+            let fit = self.side_need.get().ceil();
+            if fit > 0.0 && fit != self.side_fit {
+                self.side_fit = fit;
+                ui.ctx().request_repaint();
+            }
             let r = shown.response.rect;
             let x = if self.sidebar_right { r.left() + 0.5 } else { r.right() - 0.5 };
             ui.painter().vline(x, r.y_range(), line);
+            side_edge = Some((x, r));
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(c(t.bg)))
             .show(ui, |ui| self.ui_term_and_panels(ui));
+        // The divider of the sidebar, after the panels so that it is on top
+        // of what they draw at their edge.
+        if let Some((x, r)) = side_edge {
+            let grip = Rect::from_min_max(pos2(x - 3.0, r.top()), pos2(x + 3.0, r.bottom()));
+            let divider = ui
+                .interact(grip, egui::Id::unique("lateral-divisor"), Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            if divider.dragged() {
+                if let Some(at) = divider.interact_pointer_pos() {
+                    let asked = if self.sidebar_right { r.right() - at.x } else { at.x - r.left() };
+                    self.side_w = Some(asked.clamp(120.0, 300.0));
+                }
+            }
+        }
         if self.about_open {
             self.about(&ctx);
         }

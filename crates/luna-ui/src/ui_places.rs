@@ -1251,6 +1251,7 @@ impl App {
         }
         let right = if eject.is_some() { 34.0 } else { 8.0 };
         let text = Rect::from_min_max(pos2(rect.left() + 14.0 + icon_px, rect.top()), pos2(rect.right() - right, rect.top() + row));
+        self.side_wants(ui, 14.0 + icon_px, label, self.side_text(), right);
         self.text_in(p, text, false, label, self.side_text(), color, PLAIN);
         if let Some(used) = usage {
             // SID-10: 3 px, from under the text to 36 px before the edge; red when over 90 %.

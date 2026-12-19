@@ -81,7 +81,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Settings window (Ctrl+,) with its seven pages and every key of the table, applied at once and saved half a second later with all keys (SET-02 to 21, `setkeys.rs`). Missing — keys that are kept but nothing obeys yet: `look/iconStyle`, `look/uiFont`, `look/moduleGap`, `smoothScroll`; «Tema de iconos GTK» has no list; «Reiniciar ahora» (the language changes at once instead); the file chooser tick (SET-19)
 - [~] Shortcuts window (WIN-95) and «Barra superior…», which opens the editor of the header in Settings (SET-14, 15). The header follows `toolbar/layout`. It has its three styles (WIN-24) and icon sizes (WIN-23). rows are moved with buttons, not dragged; the menu of the header (MNU-70)
 - [~] The desktop's theme followed live (THM-12 to 15): Omarchy's folder is watched, 600 ms of quiet, only when the theme itself is another; seen in a real window with a scratch home. Missing: the desktop's font from gsettings (THM-17 to 20) and Omarchy's font (THM-21); Windows' and macOS' own colours
-- [~] Sidebar: add (Ctrl+D, the menu, dropping a folder), rename, remove and reorder bookmarks; the menu of each row (SID-21 to 33). Missing: reordering and dropping were tried only through the tests, not with a real mouse
+- [~] Sidebar: add (Ctrl+D, the menu, dropping a folder), rename, remove and reorder bookmarks; the menu of each row (SID-21 to 33). Missing: reordering and dropping were tried only through the tests, not with a real mouse. Its width (WIN-60, 61): the one its widest line asks for, from 120 to 300 px, again when the text or the icons change, until the divider is dragged; not saved (as Luna)
 - [~] Devices: partitions that are not mounted are listed, mounted with a click, unmounted and ejected (SID-08, 09, 22, 24), Linux only. Missing: never tried against a real disk (the tests only check the command asked for)
 - [~] Session: the tabs and the split are saved on closing and come back when started with no folders; several folders on the command line open as tabs (WIN-81 to 83). Missing: the rest of the command line (CLI); Ctrl+N opens another process, not another window of the same one (WIN-80)
 
@@ -92,7 +92,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Colour tags: the menu, the dot on the item, the sidebar section, `tag:///N`; they follow renames, moves and undo (TAG). Missing: in the list views the dot goes on the icon, not where TAG-07 puts it
 - [x] Grouping the icon view by type or date (GRP), with window tests for both (`grp_02_to_07_…`, `grp_10_…`)
 - [~] Search by name below the folder, with date and size limits («Subcarpetas», «Filtros») (SRCH, PAN-60 to 70, MOD-47 to 49). Missing: sorting results by their place (MOD-43); searches in a split window were not tried
-- [~] Search inside files with ripgrep («Contenido») (SRCH-18, 19). Missing: the real `rg` was run only by the tests of the logic, the window's test uses a stand-in
+- [x] Search inside files with ripgrep («Contenido») (SRCH-18, 19); seen in a real window with the real `rg` (the window's test uses a stand-in)
 - [~] Go to a folder, Ctrl+P, with zoxide and the bookmarks; visits told to zoxide (JMP). Missing: the real zoxide was never run
 - [~] Find duplicates: the window with groups, ticks and «mover a la papelera», undoable (DUP). Missing: a double click on a row was not tested
 
@@ -108,7 +108,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 
 ## 5. Tools
 
-- [~] Compress and extract: «Comprimir…», «Extraer aquí», «Extraer en…», with progress and cancel (ARC-20 to 23). Missing: 7z and rar (they need 7z or unrar, never run); «Extraer en…» takes a typed folder; not recorded for undo
+- [~] Compress and extract: «Comprimir…», «Extraer aquí», «Extraer en…», with progress and cancel (ARC-20 to 23). A .zip made from the menu in a real window with the real bsdtar. Missing: 7z and rar (they need 7z or unrar, never run); «Extraer en…» takes a typed folder; not recorded for undo
 - [~] Batch rename, F2 with several items: four modes, live preview, one undo step (REN). Missing: undoing a swap of two names fails as in Luna 1.5.1 (FALLO 16); only the template mode has a window test
 - [~] Encrypt and decrypt with GnuPG: by password or for keys, signing, making and importing keys (GPG). Missing: **the real gpg was never run from the window** (only by an ignored test of the logic)
 - [x] git: colours in the list, summary in the status bar, with nothing of the repository run before it is trusted (GIT-01 to 05, MOD-55 to 62); seen in a real window, and a test with a hostile repository proves nothing of it runs
