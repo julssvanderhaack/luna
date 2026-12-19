@@ -988,3 +988,27 @@ fn key_08_a_new_window_in_the_personal_folder() {
     let home = w.app().home.clone().unwrap();
     assert_eq!(w.app().opened.last(), Some(&home));
 }
+
+#[test]
+fn key_shift_f10_and_the_menu_key_open_the_menus() {
+    let mut w = window("menu-teclado", 2, &["a.txt", "b.txt"]);
+    // Nothing selected: the folder's menu.
+    w.key(Modifiers::SHIFT, Key::F10);
+    w.h.get_by_label("Nueva carpeta");
+    assert!(w.h.query_by_label("Propiedades").is_some() || w.h.query_by_label("Pegar").is_some());
+    w.key(Modifiers::NONE, Key::Escape);
+    assert!(w.h.query_by_label("Nueva carpeta").is_none());
+    assert!(w.app().key_menu.is_none());
+    // An item selected: its menu, by it.
+    w.click("b.txt", Modifiers::NONE);
+    w.key(Modifiers::NONE, Key::Menu);
+    w.h.get_by_label("Renombrar…");
+    let row = w.h.get_by_label("b.txt").rect();
+    let menu = w.h.get_by_label("Renombrar…").rect();
+    assert!(menu.top() >= row.top() && menu.top() < row.bottom() + 120.0, "{row:?} {menu:?}");
+    // It works like the one of the mouse: F2 from it renames b.txt.
+    w.h.get_by_label("Renombrar…").click();
+    w.h.step();
+    w.h.step();
+    assert!(w.app().renaming.is_some());
+}

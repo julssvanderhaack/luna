@@ -513,6 +513,9 @@ pub struct App {
     page_rows: usize,
     /// The keyboard moved the current item: the view scrolls to it.
     scroll_to_current: bool,
+    /// KEY: the menu asked for with Shift+F10 or the menu key: of this
+    /// item (None: of the folder), and whether it has been opened.
+    key_menu: Option<(Option<PathBuf>, bool)>,
     watcher: Watcher,
     /// When the folder is listed again after a change (MOD-23).
     refresh_at: Option<Instant>,
@@ -678,6 +681,7 @@ impl App {
             across: 1,
             page_rows: 10,
             scroll_to_current: false,
+            key_menu: None,
             watcher: {
                 let (tx, ctx) = (tx.clone(), ctx.clone());
                 Watcher::new(move || {
@@ -2238,8 +2242,12 @@ impl App {
     // ---- keyboard ----
 
     fn keys(&mut self, ctx: &egui::Context) {
-        // A question on screen takes the keys.
+        // A question on screen takes the keys; so does an open menu, which
+        // closes with Esc (it was taken here before the menu saw it).
         if self.asking.is_some() || self.confirm_delete.is_some() || self.confirm_trash.is_some() {
+            return;
+        }
+        if egui::Popup::is_any_open(ctx) {
             return;
         }
         if self.ui_admin_keys(ctx)
@@ -2298,6 +2306,13 @@ impl App {
             self.acts.push(Act::Redo);
         } else if pressed(ctrl, Key::Z) {
             self.acts.push(Act::Undo);
+        }
+        if pressed(shift, Key::F10) || pressed(none, Key::Menu) {
+            // KEY: the menu of the item being worked on, by it; with
+            // nothing selected, the folder's.
+            let item = self.selection.current().filter(|p| self.selection.contains(p)).map(Path::to_path_buf);
+            self.scroll_to_current = item.is_some();
+            self.key_menu = Some((item, false));
         }
         if pressed(ctrl | shift, Key::C) {
             self.acts.push(Act::CopyPaths); // OPS-84; before Ctrl+C, which it would also be
@@ -3447,7 +3462,8 @@ impl App {
             self.drop_target = Some((self.path.clone(), empty.rect));
         }
         // MNU-41, the part of it there is.
-        egui::Popup::context_menu(&empty).show(|ui| {
+        let popup = self.key_menu_popup(egui::Popup::context_menu(&empty), None, empty.rect);
+        let shown = popup.show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if self.ui_places_trash_folder_menu(ui) || self.ui_admin_folder_menu(ui) {
                 return; // OPS-80: in the trash, only «Vaciar papelera»; ADM-22
@@ -3484,6 +3500,7 @@ impl App {
             self.ui_media_folder_menu(ui);
             self.ui_tools_folder_menu(ui);
         });
+        self.key_menu_shown(None, shown.is_some());
         match self.view {
             View::Icons => self.icon_view(ui),
             View::Compact => self.compact_view(ui),
@@ -3562,7 +3579,8 @@ impl App {
         if resp.secondary_clicked() && !self.selection.contains(&e.path) {
             self.selection.only(&e.path);
         }
-        egui::Popup::context_menu(resp).show(|ui| {
+        let popup = self.key_menu_popup(egui::Popup::context_menu(resp), Some(&e.path), resp.rect);
+        let shown = popup.show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if self.ui_places_trash_item_menu(ui) || self.ui_admin_item_menu(ui, e) {
                 return; // OPS-80: what the trash's items offer; OPS-82
@@ -3618,6 +3636,36 @@ impl App {
             }
             self.ui_open_item_menu_end(ui);
         });
+        self.key_menu_shown(Some(&e.path), shown.is_some());
+    }
+
+    /// KEY: a menu asked for from the keyboard opens by its item (or at the
+    /// top of the view for the folder's), not at the pointer.
+    fn key_menu_popup<'a>(&mut self, popup: egui::Popup<'a>, of: Option<&Path>, rect: Rect) -> egui::Popup<'a> {
+        match &mut self.key_menu {
+            Some((item, opened)) if item.as_deref() == of => {
+                let at = if of.is_some() {
+                    rect.left_bottom() + vec2(16.0, 0.0)
+                } else {
+                    rect.left_top() + vec2(16.0, 8.0)
+                };
+                let popup = popup.at_position(at);
+                if *opened {
+                    popup
+                } else {
+                    *opened = true;
+                    popup.open_memory(Some(egui::SetOpenCommand::Bool(true)))
+                }
+            }
+            _ => popup,
+        }
+    }
+
+    /// Once the menu asked for from the keyboard is closed, it is forgotten.
+    fn key_menu_shown(&mut self, of: Option<&Path>, open: bool) {
+        if !open && matches!(&self.key_menu, Some((item, true)) if item.as_deref() == of) {
+            self.key_menu = None;
+        }
     }
 
     /// MOD-51: the text field over the name being edited. Intro, or a click
