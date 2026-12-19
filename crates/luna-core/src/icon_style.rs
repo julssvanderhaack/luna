@@ -8,6 +8,7 @@ use crate::group::Class;
 use crate::theme::{Rgb, Theme};
 use crate::Entry;
 use chrono::{Local, TimeZone};
+use std::path::Path;
 
 /// ICO-01: `look/iconStyle`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,10 +348,144 @@ pub fn tile_radius(r: u8, side: f32) -> f32 {
     }
 }
 
+// ---- places and special folders (ICO-23, ICO-24)
+
+/// ICO-23: the kind of a special folder, only by its exact path: one of
+/// the user's folders (`xdg`, kind and path, as the sidebar has them; the
+/// ones that are the home itself are not special), `~/Projects`,
+/// `~/Dropbox` and the trash's files (`trash-full` when it has `items`).
+pub fn special_kind(path: &Path, home: Option<&Path>, xdg: &[(&'static str, &Path)], trash: Option<&Path>, items: Option<u64>) -> Option<&'static str> {
+    if trash == Some(path) {
+        return Some(if items.unwrap_or(0) > 0 { "trash-full" } else { "trash" });
+    }
+    if let Some(home) = home {
+        if path == home {
+            return Some("home");
+        }
+        if path == home.join("Projects") {
+            return Some("projects");
+        }
+        if path == home.join("Dropbox") {
+            return Some("dropbox");
+        }
+    }
+    xdg.iter().find(|(_, p)| *p == path && Some(*p) != home).map(|(kind, _)| *kind)
+}
+
+/// ICO-24: the names of the icon theme for a place, in the order they are
+/// tried (style 0); `folder` for what the table does not name.
+pub fn place_theme_names(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "home" => &["user-home", "folder-home", "go-home"],
+        "desktop" => &["user-desktop", "folder-desktop"],
+        "documents" => &["folder-documents"],
+        "downloads" => &["folder-download", "folder-downloads"],
+        "music" => &["folder-music"],
+        "pictures" => &["folder-pictures", "folder-images"],
+        "videos" => &["folder-videos", "folder-video"],
+        "trash" => &["user-trash", "trash-empty"],
+        "trash-full" => &["user-trash-full", "user-trash"],
+        "drive" => &["drive-harddisk", "drive-harddisk-system"],
+        "root" => &["drive-harddisk-system", "drive-harddisk"],
+        "usb" => &["drive-removable-media-usb", "drive-removable-media", "media-removable"],
+        "projects" => &["folder-development", "folder-code", "folder-projects", "folder"],
+        "dropbox" => &["folder-dropbox", "dropbox", "folder"],
+        "network" => &["network-workgroup", "folder-remote"],
+        "recent" => &["document-open-recent", "folder-recent"],
+        "starred" => &["starred", "emblem-favorite", "folder"],
+        _ => &["folder"],
+    }
+}
+
+/// ICO-24: the Nerd Font glyph of a place (style 1, in the accent);
+/// a folder's for what the table does not name.
+pub fn place_glyph(kind: &str) -> char {
+    let code = match kind {
+        "home" => 0xF015,
+        "desktop" => 0xF108,
+        "documents" => 0xF15C,
+        "downloads" => 0xF019,
+        "music" => 0xF001,
+        "pictures" => 0xF03E,
+        "videos" => 0xF03D,
+        "trash" | "trash-full" => 0xF1F8,
+        "drive" | "root" => 0xF0A0,
+        "usb" => 0xF287,
+        "projects" => 0xF121,
+        "dropbox" => 0xF16B,
+        "network" => 0xF0E8,
+        "recent" => 0xF017,
+        "starred" => 0xF005,
+        _ => 0xF07B,
+    };
+    char::from_u32(code).unwrap_or('?')
+}
+
+/// ICO-10, TIL-11: the red disc of «no read permission» over the icon
+/// whose box is `(x, y, w, h)`: its left, top and diameter. On an icon,
+/// max(7, 42 % of the height) in the lower right corner; on a tile, 30 %
+/// of the height from 10 to 30 px, sticking out by a fifth.
+pub fn unreadable_disc(icon: (f32, f32, f32, f32), tile: bool) -> (f32, f32, f32) {
+    let (x, y, w, h) = icon;
+    if tile {
+        let d = (h * 0.3).clamp(10.0, 30.0);
+        (x + w - d * 0.8, y + h - d * 0.8, d)
+    } else {
+        let d = (h * 0.42).max(7.0);
+        (x + w - d, y + h - d, d)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
+
+    /// ICO-23: only exact paths, the home's own folders not twice.
+    #[test]
+    fn ico_23_special_folders_by_exact_path() {
+        let home = Path::new("/home/ana");
+        let docs = Path::new("/home/ana/Documentos");
+        let xdg = [("documents", docs), ("desktop", home)];
+        let trash = Path::new("/home/ana/.local/share/Trash/files");
+        let kind = |p: &str, items| special_kind(Path::new(p), Some(home), &xdg, Some(trash), items);
+        assert_eq!(kind("/home/ana", None), Some("home"), "the desktop that is the home is the home");
+        assert_eq!(kind("/home/ana/Documentos", None), Some("documents"));
+        assert_eq!(kind("/home/ana/Documentos/sub", None), None);
+        assert_eq!(kind("/home/ana/Projects", None), Some("projects"));
+        assert_eq!(kind("/home/ana/Dropbox", None), Some("dropbox"));
+        assert_eq!(kind("/home/ana/.local/share/Trash/files", Some(0)), Some("trash"));
+        assert_eq!(kind("/home/ana/.local/share/Trash/files", Some(3)), Some("trash-full"));
+        assert_eq!(kind("/home/otra/Projects", None), None);
+        assert_eq!(special_kind(Path::new("/x"), None, &[], None, None), None);
+    }
+
+    /// ICO-24: the table of names and glyphs, with the folder for the rest.
+    #[test]
+    fn ico_24_place_names_and_glyphs() {
+        assert_eq!(place_theme_names("home")[0], "user-home");
+        assert_eq!(place_theme_names("trash-full"), ["user-trash-full", "user-trash"]);
+        assert_eq!(place_theme_names("root")[0], "drive-harddisk-system");
+        assert_eq!(*place_theme_names("projects").last().unwrap(), "folder");
+        assert_eq!(place_theme_names("lo-que-sea"), ["folder"]);
+        assert_eq!(place_glyph("home"), '\u{F015}');
+        assert_eq!(place_glyph("trash-full"), place_glyph("trash"));
+        assert_eq!(place_glyph("lo-que-sea"), '\u{F07B}');
+    }
+
+    /// ICO-10, TIL-11: where the disc goes and how big it is.
+    #[test]
+    fn ico_10_til_11_the_disc() {
+        // A 48 px icon: 20.16 px in its corner.
+        let (x, y, d) = unreadable_disc((0.0, 0.0, 48.0, 48.0), false);
+        assert!((d - 20.16).abs() < 0.01 && (x + d - 48.0).abs() < 0.01 && (y + d - 48.0).abs() < 0.01);
+        assert_eq!(unreadable_disc((0.0, 0.0, 12.0, 12.0), false).2, 7.0);
+        // A tile 96 high: 28.8, a fifth of it outside.
+        let (x, y, d) = unreadable_disc((0.0, 0.0, 128.0, 96.0), true);
+        assert!((d - 28.8).abs() < 0.01 && (x + d - 128.0 - d * 0.2).abs() < 0.01 && (y + d - 96.0 - d * 0.2).abs() < 0.01);
+        assert_eq!(unreadable_disc((0.0, 0.0, 10.0, 10.0), true).2, 10.0);
+        assert_eq!(unreadable_disc((0.0, 0.0, 300.0, 300.0), true).2, 30.0);
+    }
 
     fn kind_of(mime: &str) -> &'static str {
         kind_name(Class::of_mime(mime))

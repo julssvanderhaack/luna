@@ -165,7 +165,7 @@ impl App {
                             lineicons::paint(
                                 p,
                                 Rect::from_center_size(rect.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0)),
-                                "folder",
+                                self.ui_look_folder_line(&place.path), // ICO-24
                                 c(t.fg),
                             );
                             let room = Rect::from_min_max(rect.left_top() + vec2(30.0, 0.0), rect.right_bottom() - vec2(6.0, 0.0));

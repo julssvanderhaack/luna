@@ -34,6 +34,8 @@ pub(super) struct State {
     blink: Option<Blink>,
     /// ICO-21: a Nerd Font is installed as `fonts::GLYPHS`.
     glyphs: bool,
+    /// ICO-10: the user Luna runs as, asked once.
+    me: std::cell::OnceCell<Option<u32>>,
 }
 
 /// What the thread of the fonts found.
@@ -235,29 +237,10 @@ impl App {
     /// PAN-35: with `look/iconStyle` = 2 the icon view is a grid of tiles;
     /// `false` with the other styles (the usual grid).
     pub(super) fn ui_look_tiles(&mut self, ui: &mut egui::Ui) -> bool {
-        if self.ui_look_style() != Style::Lines {
+        let Some(measure) = self.ui_look_measure(ui) else {
             return false;
-        }
-        let icon = ICON_SIZES[self.icon_zoom];
-        let text_px = self.view_text();
-        let detail_px = style::detail_px(text_px);
-        let line_h = self.galley(ui.painter(), "Ág", text_px, Color32::WHITE, PLAIN).size().y;
-        let detail_h = self.galley(ui.painter(), "Ág", detail_px, Color32::WHITE, PLAIN).size().y;
-        // TIL-13: a short detail («3,9 MB · 12/12/26») is 19 average characters.
-        let char_w = self.galley(ui.painter(), "0123456789", detail_px, Color32::WHITE, PLAIN).size().x / 10.0;
-        let (aw, ah) = style::art_size(icon);
-        let (cw, ch) = style::cell_size(icon, line_h, detail_h);
-        let cell = vec2(cw, ch.round());
-        let measure = Measure {
-            icon,
-            cell,
-            art: vec2(aw, ah),
-            line_h,
-            detail_h,
-            detail_px,
-            char_w,
-            text_px,
         };
+        let cell = measure.cell;
         let per_row = (((ui.available_width() - 12.0) / cell.x).floor() as usize).max(1);
         let rows = self.shown.len().div_ceil(per_row);
 
@@ -301,9 +284,38 @@ impl App {
         true
     }
 
+    /// TIL-01, TIL-02, TIL-13: the measures of the tiles of this frame;
+    /// `None` unless `look/iconStyle` is 2 (the grouped view lays them out
+    /// too, GRP-05).
+    pub(super) fn ui_look_measure(&self, ui: &egui::Ui) -> Option<Measure> {
+        if self.ui_look_style() != Style::Lines {
+            return None;
+        }
+        let icon = ICON_SIZES[self.icon_zoom];
+        let text_px = self.view_text();
+        let detail_px = style::detail_px(text_px);
+        let line_h = self.galley(ui.painter(), "Ág", text_px, Color32::WHITE, PLAIN).size().y;
+        let detail_h = self.galley(ui.painter(), "Ág", detail_px, Color32::WHITE, PLAIN).size().y;
+        // TIL-13: a short detail («3,9 MB · 12/12/26») is 19 average characters.
+        let char_w = self.galley(ui.painter(), "0123456789", detail_px, Color32::WHITE, PLAIN).size().x / 10.0;
+        let (aw, ah) = style::art_size(icon);
+        let (cw, ch) = style::cell_size(icon, line_h, detail_h);
+        Some(Measure {
+            icon,
+            cell: vec2(cw, ch.round()),
+            art: vec2(aw, ah),
+            line_h,
+            detail_h,
+            detail_px,
+            char_w,
+            text_px,
+        })
+    }
+
     /// One tile in its cell `space`: the drawing, the name on up to two
-    /// lines and the detail under it (TIL-03).
-    fn ui_look_tile(&mut self, ui: &mut egui::Ui, space: Rect, m: &Measure, e: &Entry, shown: &[Entry], at: (usize, usize)) {
+    /// lines and the detail under it (TIL-03). The grouped view paints its
+    /// items with it too (GRP-05); `at` tells them apart.
+    pub(super) fn ui_look_tile(&mut self, ui: &mut egui::Ui, space: Rect, m: &Measure, e: &Entry, shown: &[Entry], at: (usize, usize)) {
         let t = self.theme.clone();
         let selected = self.selection.contains(&e.path);
         let editing = self.renaming.as_ref().is_some_and(|r| r.path == e.path);
@@ -330,6 +342,9 @@ impl App {
             faded.multiply_opacity(0.55);
         }
         let drawn = self.ui_look_art(&faded, art, e, selected, resp.hovered());
+        if !self.ui_look_readable(e) {
+            self.ui_look_paint_unreadable(p, drawn, true); // TIL-11
+        }
         self.ui_places_dot(p, drawn, e); // TAG-07, TIL-11
         let name_top = art.bottom() + style::ART_GAP;
         if editing {
@@ -381,13 +396,24 @@ impl App {
             return self.ui_look_folder(p, art, selected, hover);
         }
         // TIL-05, TIL-07: the thumbnail or the first lines, where there are.
-        if self.ui_media_icon(p, art, e) {
-            if selected || hover {
-                let (width, color) = if selected { (2.5, c(t.accent)) } else { (1.0, alpha(t.fg, 89)) };
-                let corner = style::tile_radius(r, art.width().min(art.height()));
-                p.rect_stroke(art, corner, Stroke::new(width, color), egui::StrokeKind::Inside);
+        let picture = std::cell::Cell::new(None);
+        let paint = |p: &Painter, art: Rect, tex: &egui::TextureHandle| picture.set(Some(self.ui_look_picture(p, art, tex, e, selected, hover)));
+        if self.ui_media_icon_with(p, art, e, &paint) {
+            if let Some(drawn) = picture.get() {
+                return drawn;
             }
-            return art;
+            // TIL-07, TIL-09: the page of first lines, marked as the square of the others.
+            let side = (art.height() * 0.94).min(art.width());
+            let square = Rect::from_center_size(art.center(), vec2(side, side));
+            if selected || hover {
+                let corner = look::radius_small();
+                if selected {
+                    p.rect_filled(square, corner, alpha(t.accent, 40));
+                }
+                let (width, color) = if selected { (2.0, c(t.accent)) } else { (1.0, alpha(t.fg, 41)) };
+                p.rect_stroke(square, corner, Stroke::new(width, color), egui::StrokeKind::Inside);
+            }
+            return square;
         }
         // TIL-08, TIL-09: the drawing of its kind on a square, the extension on a badge.
         let side = (art.height() * 0.94).min(art.width());
@@ -480,6 +506,354 @@ impl App {
         }
         Rect::from_min_size(pos2(x, y), vec2(w, h))
     }
+}
+
+/// WIN-05, THM-30: the room around and between the cards, in px.
+pub(super) const GAP: f32 = 6.0;
+
+/// The bands of the window (WIN-02), each with its frame (`ui_look_band`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Band {
+    Header,
+    Tabs,
+    Status,
+    Jobs,
+    Side,
+    Center,
+}
+
+impl App {
+    // ---- the modules together or as cards (WIN-05, THM-29, THM-30)
+
+    /// `look/moduleGap`: 0 together, with thin lines between the bands
+    /// (THM-29); 1 apart, every band a card (THM-30). Read every frame, so
+    /// a change is seen at once.
+    pub(super) fn ui_look_cards(&self) -> bool {
+        luna_core::setkeys::int(&self.settings, "look/moduleGap") == 1
+    }
+
+    /// The frame of a band: `together` as it is with the modules together;
+    /// as cards, fill `bg`, a border of 1 px `muted` and the radius R, with
+    /// 6 px of window around (6, 6, 6 and, under the status bar, nothing:
+    /// it keeps 2 px above it and no line, THM-30). The sidebar keeps its
+    /// `bgDark` (requirements, doubt 15: its own sheet wins in Luna 1.5.1)
+    /// and has 4 px inside; the middle is not a card, its panes are.
+    pub(super) fn ui_look_band(&self, band: Band, together: egui::Frame) -> egui::Frame {
+        if !self.ui_look_cards() {
+            return together;
+        }
+        let t = &self.theme;
+        let g = GAP as i8;
+        let card = |inner: egui::Margin, outer: egui::Margin| {
+            egui::Frame::NONE
+                .fill(c(t.bg))
+                .stroke(Stroke::new(1.0, c(t.muted)))
+                .corner_radius(look::radius())
+                .inner_margin(inner)
+                .outer_margin(outer)
+        };
+        let above = egui::Margin {
+            left: g,
+            right: g,
+            top: g,
+            bottom: 0,
+        };
+        match band {
+            Band::Header => card(
+                egui::Margin {
+                    left: 6,
+                    right: 6,
+                    top: 4,
+                    bottom: 4,
+                },
+                above,
+            ),
+            Band::Tabs => card(egui::Margin::ZERO, above),
+            Band::Jobs => card(egui::Margin::symmetric(8, 3), above),
+            Band::Status => together.outer_margin(egui::Margin { top: 2, ..egui::Margin::ZERO }),
+            Band::Side => card(egui::Margin::same(4), above).fill(c(t.bg_dark)),
+            Band::Center => {
+                let (left, right) = match (self.sidebar_shown(), self.sidebar_right) {
+                    (false, _) => (g, g),
+                    (true, true) => (g, 0),
+                    (true, false) => (0, g),
+                };
+                egui::Frame::NONE.outer_margin(egui::Margin {
+                    left,
+                    right,
+                    top: g,
+                    bottom: 0,
+                })
+            }
+        }
+    }
+
+    /// As cards, the window under them is `bgDark` (the gaps between them).
+    pub(super) fn ui_look_window_back(&self, ui: &egui::Ui) {
+        if self.ui_look_cards() {
+            ui.painter().rect_filled(ui.max_rect(), 0.0, c(self.theme.bg_dark));
+        }
+    }
+
+    /// WIN-60 as cards: what the sidebar's panel has around its rows (the
+    /// window's 6 px, the gap of 6, the border and the 4 px inside, on
+    /// both sides), so that the rows keep the width they ask for.
+    pub(super) fn ui_look_side_extra(&self) -> f32 {
+        if self.ui_look_cards() {
+            2.0 * GAP + 2.0 * 4.0 + 2.0
+        } else {
+            0.0
+        }
+    }
+
+    /// WIN-04, WIN-05: where the sidebar's divider is in its panel `r`:
+    /// together, the line against the content; as cards, the middle of the
+    /// gap (no line).
+    pub(super) fn ui_look_side_edge(&self, r: Rect) -> f32 {
+        let inset = if self.ui_look_cards() { GAP / 2.0 } else { 0.5 };
+        if self.sidebar_right {
+            r.left() + inset
+        } else {
+            r.right() - inset
+        }
+    }
+
+    /// WIN-60: the sidebar's width when its divider is dragged to `asked`
+    /// px from the window's edge (as cards, the card's outside up to the
+    /// middle of the gap is not the sidebar's).
+    pub(super) fn ui_look_side_asked(&self, asked: f32) -> f32 {
+        asked - (self.ui_look_side_extra() - if self.ui_look_cards() { GAP / 2.0 } else { 0.0 })
+    }
+
+    /// THM-30: as cards, paints a card on `rect` and returns what is
+    /// inside its border and `margin`; together, `rect` as it is.
+    pub(super) fn ui_look_card(&self, p: &Painter, rect: Rect, margin: f32) -> Rect {
+        if !self.ui_look_cards() {
+            return rect;
+        }
+        let t = &self.theme;
+        let line = Stroke::new(1.0, c(t.muted));
+        p.add(egui::epaint::RectShape::new(rect, look::radius(), c(t.bg), line, egui::StrokeKind::Inside));
+        rect.shrink(1.0 + margin)
+    }
+
+    /// WIN-53 as cards: a lone pane is a card with 3 px inside. `false`
+    /// together (the pane fills the middle).
+    pub(super) fn ui_look_lone_pane(&mut self, ui: &mut egui::Ui) -> bool {
+        if !self.ui_look_cards() {
+            return false;
+        }
+        let whole = ui.available_rect_before_wrap();
+        let body = self.ui_look_card(ui.painter(), whole, 3.0);
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("panel", 0usize)).max_rect(body));
+        child.set_clip_rect(body.intersect(ui.clip_rect()));
+        self.view(&mut child);
+        ui.advance_cursor_after_rect(whole);
+        true
+    }
+
+    /// WIN-54, THM-29, THM-30: the room around the two panes of a split
+    /// tab and between them: 6 and 8 together; 0 and 6 as cards. As cards
+    /// the middle is not filled: each pane fills its own card.
+    pub(super) fn ui_look_split(&self) -> (f32, f32) {
+        if self.ui_look_cards() {
+            (0.0, GAP)
+        } else {
+            (6.0, 8.0)
+        }
+    }
+
+    /// THM-30: a pane of a split tab is filled `bg` as cards.
+    pub(super) fn ui_look_pane_back(&self, p: &Painter, rect: Rect) {
+        if self.ui_look_cards() {
+            p.rect_filled(rect, look::radius(), c(self.theme.bg));
+        }
+    }
+
+    /// The header's fields as cards: the path bar and the groups of
+    /// buttons go `bgDark` on the `bg` card (THM-30); together, `bg`.
+    pub(super) fn ui_look_field(&self) -> Color32 {
+        c(if self.ui_look_cards() { self.theme.bg_dark } else { self.theme.bg })
+    }
+
+    // ---- thumbnails on tiles (TIL-05, TIL-06)
+
+    /// TIL-05, TIL-06: a thumbnail in the box `art` of a tile: whole and
+    /// centred; a video fills the box (3 % less above and below), cut to
+    /// it, with a play mark on a plate. Rounded corners; a border when
+    /// under the pointer or selected, around the picture. Returns what it
+    /// covers.
+    fn ui_look_picture(&self, p: &Painter, art: Rect, tex: &egui::TextureHandle, e: &Entry, selected: bool, hover: bool) -> Rect {
+        let t = &self.theme;
+        let video = super::ui_media::mime_of(e).starts_with("video/");
+        let space = if video { art.shrink2(vec2(0.0, art.height() * 0.03)) } else { art };
+        let (_, drawn, uv) = picture_rects(space, tex.resolution(), video);
+        let corner = style::tile_radius(look::radius(), drawn.width().min(drawn.height()));
+        p.add(egui::epaint::RectShape::filled(drawn, corner, Color32::WHITE).with_texture(tex.id(), uv));
+        if video {
+            let s = (drawn.height() * 0.33).max(14.0);
+            let plate = Rect::from_center_size(drawn.center(), vec2(s, s));
+            p.rect_filled(plate, style::tile_radius(look::radius(), s), alpha(t.bg, 184));
+            let g = (s * 0.56).round().max(8.0);
+            lineicons::paint(p, Rect::from_center_size(plate.center(), vec2(g, g)), "play", c(t.fg));
+        }
+        if selected || hover {
+            let (width, color) = if selected { (2.5, c(t.accent)) } else { (1.0, alpha(t.fg, 89)) };
+            p.rect_stroke(drawn, corner, Stroke::new(width, color), egui::StrokeKind::Inside);
+        }
+        drawn
+    }
+
+    // ---- «no read permission» (ICO-10, TIL-11)
+
+    /// ICO-10: may the user read the item? From what the listing already
+    /// has (bits and owner); an administrator's folder reads everything.
+    pub(super) fn ui_look_readable(&self, e: &Entry) -> bool {
+        let me = *self.ui_look.me.get_or_init(luna_platform::perms::current_uid);
+        luna_core::admin::is(&e.path) || e.readable_by(me)
+    }
+
+    /// ICO-10: the emblem over an item's icon in `rect`, if it cannot be read.
+    pub(super) fn ui_look_unreadable(&self, p: &Painter, rect: Rect, e: &Entry) {
+        if !self.ui_look_readable(e) {
+            self.ui_look_paint_unreadable(p, rect, false);
+        }
+    }
+
+    /// ICO-10, TIL-11: a red disc with a rim and an X of the background
+    /// colour, round ends, at the lower right of `icon`.
+    fn ui_look_paint_unreadable(&self, p: &Painter, icon: Rect, tile: bool) {
+        let t = &self.theme;
+        let (x, y, d) = style::unreadable_disc((icon.left(), icon.top(), icon.width(), icon.height()), tile);
+        let disc = Rect::from_min_size(pos2(x, y), vec2(d, d));
+        let rim = (d * 0.09).max(1.0);
+        p.circle(disc.center(), (d - rim) / 2.0, c(t.red), Stroke::new(rim, c(t.bg)));
+        let (inset, width) = (d * 0.31, (d * 0.14).max(1.2));
+        let lines = [
+            (disc.min + vec2(inset, inset), disc.max - vec2(inset, inset)),
+            (pos2(disc.right() - inset, disc.top() + inset), pos2(disc.left() + inset, disc.bottom() - inset)),
+        ];
+        for (a, b) in lines {
+            p.line_segment([a, b], Stroke::new(width, c(t.bg)));
+            p.circle_filled(a, width / 2.0, c(t.bg));
+            p.circle_filled(b, width / 2.0, c(t.bg));
+        }
+    }
+
+    // ---- special folders and places (ICO-23, ICO-24)
+
+    /// ICO-23: the kind of place of a folder (`home`, `documents`, …,
+    /// `trash`), only by its exact path; the user's folders are those of
+    /// the sidebar's «Lugares».
+    pub(super) fn ui_look_special(&self, e: &Entry) -> Option<&'static str> {
+        e.is_dir.then(|| self.ui_look_special_path(&e.path, e.items)).flatten()
+    }
+
+    /// ICO-23 for a folder's path (`items`: how many it has, for the trash).
+    fn ui_look_special_path(&self, path: &Path, items: Option<u64>) -> Option<&'static str> {
+        let xdg: Vec<(&'static str, &Path)> = self
+            .places
+            .iter()
+            .filter_map(|place| {
+                let kind = match place.kind {
+                    PlaceKind::Home => "home",
+                    PlaceKind::Desktop => "desktop",
+                    PlaceKind::Documents => "documents",
+                    PlaceKind::Downloads => "downloads",
+                    PlaceKind::Music => "music",
+                    PlaceKind::Pictures => "pictures",
+                    PlaceKind::Videos => "videos",
+                    PlaceKind::Computer => return None,
+                };
+                Some((kind, place.path.as_path()))
+            })
+            .collect();
+        style::special_kind(path, self.home.as_deref(), &xdg, self.trash.as_deref(), items)
+    }
+
+    /// ICO-23, ICO-24: paints a special folder's own icon in every style
+    /// and says so; `false` for any other item (or, in style 0, when the
+    /// icon theme has none of its names: then it is a folder).
+    pub(super) fn ui_look_place_icon(&self, p: &Painter, rect: Rect, e: &Entry) -> bool {
+        let Some(kind) = self.ui_look_special(e) else { return false };
+        let accent = if e.hidden { alpha(self.theme.accent, 140) } else { c(self.theme.accent) };
+        self.ui_look_place(p, rect, kind, accent)
+    }
+
+    /// ICO-24: the icon of a place: the theme's (style 0), the glyph in
+    /// `color` (style 1, the lines without a Nerd Font) or the drawing of
+    /// the same name, else a folder (style 2).
+    fn ui_look_place(&self, p: &Painter, rect: Rect, kind: &str, color: Color32) -> bool {
+        match self.ui_look_style() {
+            Style::Theme => self.icons.paint(p, rect, style::place_theme_names(kind), None),
+            Style::Glyphs if self.ui_look_place_glyph(p, rect, kind, color) => true,
+            _ => {
+                lineicons::paint(p, rect, Self::ui_look_place_line(kind), color);
+                true
+            }
+        }
+    }
+
+    fn ui_look_place_glyph(&self, p: &Painter, rect: Rect, kind: &str, color: Color32) -> bool {
+        if !self.ui_look.glyphs {
+            return false;
+        }
+        let ch = style::place_glyph(kind);
+        let font = FontId::new(style::glyph_px(rect.height()), FontFamily::Name(fonts::GLYPHS.into()));
+        if !p.ctx().fonts_mut(|f| f.has_glyph(&font, ch)) {
+            return false;
+        }
+        p.text(rect.center(), Align2::CENTER_CENTER, ch, font, color);
+        true
+    }
+
+    /// ICO-24: the drawing of a place in style 2: its own, else a folder.
+    fn ui_look_place_line(kind: &str) -> &str {
+        if lineicons::path(kind, true).is_empty() {
+            "folder"
+        } else {
+            kind
+        }
+    }
+
+    /// ICO-24: the line drawing of a folder in a menu or a list of
+    /// folders: its place's if it is a special one (ICO-23), else a folder.
+    pub(super) fn ui_look_folder_line(&self, path: &Path) -> &'static str {
+        match self.ui_look_special_path(path, None) {
+            Some(kind) if !lineicons::path(kind, true).is_empty() => kind,
+            _ => "folder",
+        }
+    }
+
+    /// PATH-08, ICO-24: the icon of the first step of the path bar: a
+    /// place (home, the disk, the trash, a server, recent, starred) in the
+    /// icon style, in the accent; anything else (the administrator's lock)
+    /// is drawn in `fg` as before.
+    pub(super) fn ui_look_crumb_icon(&self, p: &Painter, rect: Rect, icon: &str, fg: Color32) {
+        let kind = if icon == "star" { "starred" } else { icon };
+        if style::place_theme_names(kind) == ["folder"] || !self.ui_look_place(p, rect, kind, c(self.theme.accent)) {
+            lineicons::paint(p, rect, icon, fg);
+        }
+    }
+}
+
+/// TIL-05: a picture of `size` px in `space`: where it is drawn whole
+/// (`target`), the part of it that shows and which part of the texture
+/// that is. A photo shows whole; a video (`crop`) fills `space`, cut.
+pub(super) fn picture_rects(space: Rect, size: [usize; 2], crop: bool) -> (Rect, Rect, Rect) {
+    let (w, h) = (size[0].max(1) as f32, size[1].max(1) as f32);
+    let (sx, sy) = (space.width() / w, space.height() / h);
+    let s = if crop { sx.max(sy) } else { sx.min(sy) };
+    let target = Rect::from_center_size(space.center(), vec2(w * s, h * s));
+    let drawn = target.intersect(space);
+    let uv = Rect::from_min_max(
+        pos2((drawn.left() - target.left()) / target.width(), (drawn.top() - target.top()) / target.height()),
+        pos2(
+            (drawn.right() - target.left()) / target.width(),
+            (drawn.bottom() - target.top()) / target.height(),
+        ),
+    );
+    (target, drawn, uv)
 }
 
 /// The measures of the tiles of one frame (TIL-01, TIL-02).

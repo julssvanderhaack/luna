@@ -1045,7 +1045,11 @@ impl App {
         let t = self.theme.clone();
         let icon = ICON_SIZES[self.icon_zoom];
         let line_h = self.galley(ui.painter(), "Ág", TEXT, Color32::WHITE, PLAIN).size().y.max((TEXT * 1.42).round());
-        let cell = vec2((icon + 60.0).max(128.0), (icon + 3.0 * line_h + 22.0).round());
+        // PAN-35: with `look/iconStyle` = 2, the tiles of the icon view (ui_look.rs).
+        let tiles = self.ui_look_measure(ui);
+        let cell = tiles
+            .as_ref()
+            .map_or(vec2((icon + 60.0).max(128.0), (icon + 3.0 * line_h + 22.0).round()), |m| m.cell);
         let margin = 4.0;
         let per_row = (((ui.available_width() - 12.0 - 2.0 * margin) / cell.x).floor() as usize).max(1);
         let head_h = 2.0 * line_h + 8.0;
@@ -1092,7 +1096,10 @@ impl App {
             if let Some(band) = self.band_rect(ui, origin.y) {
                 let hits = (0..shown.len()).filter(|&i| {
                     place(i).is_some_and(|space| {
-                        let item = Rect::from_min_size(pos2(space.center().x - icon / 2.0 - 7.0, space.top()), vec2(icon + 14.0, icon + 14.0 + line_h));
+                        let item = match &tiles {
+                            Some(m) => m.item(space, 0.0, 1),
+                            None => Rect::from_min_size(pos2(space.center().x - icon / 2.0 - 7.0, space.top()), vec2(icon + 14.0, icon + 14.0 + line_h)),
+                        };
                         band.intersects(item)
                     })
                 });
@@ -1137,7 +1144,10 @@ impl App {
                 }
                 for i in start..end {
                     let space = Rect::from_min_size(pos2(left + (i - start) as f32 * cell.x, origin.y + top), cell);
-                    self.ui_places_icon_cell(ui, &shown, i, space, icon, line_h);
+                    match &tiles {
+                        Some(m) => self.ui_look_tile(ui, space, m, &shown[i], &shown, (r, i - start)),
+                        None => self.ui_places_icon_cell(ui, &shown, i, space, icon, line_h),
+                    }
                 }
             }
         });

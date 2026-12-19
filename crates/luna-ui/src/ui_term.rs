@@ -516,17 +516,23 @@ impl App {
         let highest = (room - ROOM_ABOVE).max(LOWEST);
         let height = self.ui_term.height.clamp(LOWEST, highest).max(MIN_HEIGHT);
         let t = self.theme.clone();
+        // THM-30: as cards, the gap of 6 px is the divider, with no line.
+        let cards = self.ui_look_cards();
+        let strip = if cards { super::ui_look::GAP } else { DIVIDER };
         egui::Panel::bottom("terminal")
-            .exact_size(height + DIVIDER)
+            .exact_size(height + strip)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::NONE.fill(c(t.bg)))
+            .frame(if cards { egui::Frame::NONE } else { egui::Frame::NONE.fill(c(t.bg)) })
             .show(ui, |ui| {
                 let whole = ui.max_rect();
-                let divider = Rect::from_min_size(whole.min, vec2(whole.width(), DIVIDER));
+                let divider = Rect::from_min_size(whole.min, vec2(whole.width(), strip));
                 let area = Rect::from_min_max(pos2(whole.left(), divider.bottom()), whole.max);
                 // THM-29: a line against the files, over a strip to drag.
-                ui.painter().hline(divider.x_range(), divider.top() + 0.5, Stroke::new(1.0, c(t.muted)));
+                if !cards {
+                    ui.painter().hline(divider.x_range(), divider.top() + 0.5, Stroke::new(1.0, c(t.muted)));
+                }
+                let area = self.ui_look_card(ui.painter(), area, 3.0); // WIN-05: 3 px inside the card
                 let drag = ui.interact(divider, term_id().with("divisor"), Sense::drag());
                 if drag.hovered() || drag.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);

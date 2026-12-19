@@ -2673,7 +2673,7 @@ impl App {
     fn header(&mut self, ui: &mut egui::Ui) {
         let h = self.toolbar_icon() + 16.0; // WIN-23
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-        let window_w = rect.width() + 12.0;
+        let window_w = self.window_w; // (as cards the header is narrower than the window)
         let narrow = window_w < 560.0; // WIN-25, WIN-26
         let name = self.galley(ui.painter(), "Luna", TEXT, c(self.theme.fg), BOLD);
         let logo_w = if narrow { 38.0 } else { 8.0 + 18.0 + 5.0 + name.size().x + 5.0 + 7.0 + 8.0 };
@@ -2738,6 +2738,7 @@ impl App {
                 let border = Stroke::new(1.0, c(self.theme.muted));
                 let close = |run: &mut Option<Rect>| {
                     if let Some(r) = run.take() {
+                        ui.painter().rect_filled(r.shrink2(vec2(0.0, 1.0)), look::radius_small(), self.ui_look_field());
                         ui.painter()
                             .rect_stroke(r.shrink2(vec2(0.0, 1.0)), look::radius_small(), border, egui::StrokeKind::Inside);
                     }
@@ -2904,7 +2905,7 @@ impl App {
                 out.push(Crumb {
                     label: self.t("Carpeta personal").to_string(),
                     path: p.to_owned(),
-                    icon: None,
+                    icon: Some("home"), // ICO-24
                 });
                 break;
             }
@@ -2947,7 +2948,7 @@ impl App {
         let t = self.theme.clone();
         let typing = self.pathbar_text || self.path_typing;
         let p = ui.painter().clone();
-        p.rect_filled(bar, look::radius(), c(t.bg));
+        p.rect_filled(bar, look::radius(), self.ui_look_field()); // THM-30
         let border = if typing { t.accent } else { t.muted };
         p.rect_stroke(bar, look::radius(), Stroke::new(1.0, c(border)), egui::StrokeKind::Inside);
 
@@ -3094,7 +3095,7 @@ impl App {
             let (r, clicked) = crumb(ui, &mut x, w, k, crumbs[k].path.to_string_lossy().into_owned());
             let mut tx = r.left() + 11.0;
             if let Some(icon) = crumbs[k].icon {
-                lineicons::paint(&p, Rect::from_center_size(pos2(tx + 8.0, r.center().y), vec2(16.0, 16.0)), icon, fg);
+                self.ui_look_crumb_icon(&p, Rect::from_center_size(pos2(tx + 8.0, r.center().y), vec2(16.0, 16.0)), icon, fg);
                 tx += 20.0;
             }
             if w < width(k) {
@@ -3673,16 +3674,19 @@ impl App {
     /// The item's icon from the theme, or Luna's own drawing without one.
     fn file_icon(&self, p: &Painter, rect: Rect, e: &Entry) {
         if self.ui_media_icon(p, rect, e) {
+            self.ui_look_unreadable(p, rect, e); // ICO-10
             return; // its thumbnail or first lines (MOD-39, THB-30)
         }
-        if self.ui_look_icon(p, rect, e) {
+        if self.ui_look_place_icon(p, rect, e) || self.ui_look_icon(p, rect, e) {
+            self.ui_look_unreadable(p, rect, e); // ICO-10
             self.ui_places_dot(p, rect, e);
-            return; // ICO-01: lines or glyphs
+            return; // ICO-23: a special folder; ICO-01: lines or glyphs
         }
         let names = if e.broken { vec!["text-x-generic".to_string()] } else { kind::icon_names(e) };
         if !self.icons.paint(p, rect, &names, None) {
             draw::icon(p, rect, e, &self.theme);
         }
+        self.ui_look_unreadable(p, rect, e); // ICO-10
         self.ui_places_dot(p, rect, e); // TAG-07
     }
 
@@ -4149,52 +4153,69 @@ impl App {
         let t = self.theme.clone();
         let line = Stroke::new(1.0, c(t.muted));
         let dark = egui::Frame::NONE.fill(c(t.bg_dark));
+        // WIN-05, THM-29, THM-30: together, lines between the bands; apart, cards.
+        let cards = self.ui_look_cards();
+        self.ui_look_window_back(ui);
         // WIN-22: 6 px at the sides, 4 above and below; a line under it (THM-27).
         let header = egui::Panel::top("cabecera")
-            .frame(dark.inner_margin(egui::Margin {
-                left: 6,
-                right: 6,
-                top: 4,
-                bottom: 5,
-            }))
+            .frame(self.ui_look_band(
+                ui_look::Band::Header,
+                dark.inner_margin(egui::Margin {
+                    left: 6,
+                    right: 6,
+                    top: 4,
+                    bottom: 5,
+                }),
+            ))
             .show_separator_line(false)
             .resizable(false)
             .show(ui, |ui| self.header(ui));
         let r = header.response.rect;
-        ui.painter().hline(r.x_range(), r.bottom() - 0.5, line);
+        if !cards {
+            ui.painter().hline(r.x_range(), r.bottom() - 0.5, line);
+        }
 
         // WIN-02, WIN-41: the row of tabs, only with two or more.
         if self.tab_count() >= 2 {
             let tabs = egui::Panel::top("pestañas")
-                .frame(dark)
+                .frame(self.ui_look_band(ui_look::Band::Tabs, dark))
                 .show_separator_line(false)
                 .resizable(false)
                 .show(ui, |ui| self.tab_row(ui));
             let r = tabs.response.rect;
-            ui.painter().hline(r.x_range(), r.bottom() - 0.5, line);
+            if !cards {
+                ui.painter().hline(r.x_range(), r.bottom() - 0.5, line);
+            }
         }
 
         let status = egui::Panel::bottom("estado")
-            .frame(dark.inner_margin(egui::Margin {
-                left: 0,
-                right: 0,
-                top: 1,
-                bottom: 0,
-            }))
+            .frame(self.ui_look_band(
+                ui_look::Band::Status,
+                dark.inner_margin(egui::Margin {
+                    left: 0,
+                    right: 0,
+                    top: 1,
+                    bottom: 0,
+                }),
+            ))
             .show_separator_line(false)
             .resizable(false)
             .show(ui, |ui| self.status(ui));
         let r = status.response.rect;
-        ui.painter().hline(r.x_range(), r.top() + 0.5, line);
+        if !cards {
+            ui.painter().hline(r.x_range(), r.top() + 0.5, line);
+        }
 
         if !self.jobs.is_empty() || self.ui_tools_has_jobs() {
             let jobs = egui::Panel::bottom("trabajos")
-                .frame(dark.inner_margin(egui::Margin::symmetric(8, 3)))
+                .frame(self.ui_look_band(ui_look::Band::Jobs, dark.inner_margin(egui::Margin::symmetric(8, 3))))
                 .show_separator_line(false)
                 .resizable(false)
                 .show(ui, |ui| self.jobs_list(ui));
             let r = jobs.response.rect;
-            ui.painter().hline(r.x_range(), r.top() + 0.5, line);
+            if !cards {
+                ui.painter().hline(r.x_range(), r.top() + 0.5, line);
+            }
         }
 
         let mut side_edge = None;
@@ -4210,9 +4231,9 @@ impl App {
             let width = self.side_width();
             self.side_need.set(0.0);
             let shown = side
-                .frame(dark)
+                .frame(self.ui_look_band(ui_look::Band::Side, dark))
                 .resizable(false)
-                .exact_size(width)
+                .exact_size(width + self.ui_look_side_extra())
                 .show_separator_line(false)
                 .show(ui, |ui| self.sidebar(ui));
             let fit = self.side_need.get().ceil();
@@ -4221,12 +4242,14 @@ impl App {
                 ui.ctx().request_repaint();
             }
             let r = shown.response.rect;
-            let x = if self.sidebar_right { r.left() + 0.5 } else { r.right() - 0.5 };
-            ui.painter().vline(x, r.y_range(), line);
+            let x = self.ui_look_side_edge(r);
+            if !cards {
+                ui.painter().vline(x, r.y_range(), line);
+            }
             side_edge = Some((x, r));
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(c(t.bg)))
+            .frame(self.ui_look_band(ui_look::Band::Center, egui::Frame::NONE.fill(c(t.bg))))
             .show(ui, |ui| self.ui_term_and_panels(ui));
         // The divider of the sidebar, after the panels so that it is on top
         // of what they draw at their edge.
@@ -4238,7 +4261,7 @@ impl App {
             if divider.dragged() {
                 if let Some(at) = divider.interact_pointer_pos() {
                     let asked = if self.sidebar_right { r.right() - at.x } else { at.x - r.left() };
-                    self.side_w = Some(asked.clamp(120.0, 300.0));
+                    self.side_w = Some(self.ui_look_side_asked(asked).clamp(120.0, 300.0));
                 }
             }
         }

@@ -424,15 +424,18 @@ impl App {
     /// The middle of the window: one panel, or two side by side.
     pub(super) fn panels(&mut self, ui: &mut egui::Ui) {
         if self.other.is_none() {
-            self.view(ui);
+            if !self.ui_look_lone_pane(ui) {
+                self.view(ui);
+            }
             return;
         }
-        // WIN-54: 6 px around and 8 between them.
-        let full = ui.available_rect_before_wrap().shrink(6.0);
-        let half = (full.width() - 8.0) / 2.0;
+        // WIN-54: 6 px around and 8 between them (as cards, 0 and 6).
+        let (around, between) = self.ui_look_split();
+        let full = ui.available_rect_before_wrap().shrink(around);
+        let half = (full.width() - between) / 2.0;
         let sides = [
             Rect::from_min_size(full.min, vec2(half, full.height())),
-            Rect::from_min_size(pos2(full.left() + half + 8.0, full.top()), vec2(half, full.height())),
+            Rect::from_min_size(pos2(full.left() + half + between, full.top()), vec2(half, full.height())),
         ];
         // WIN-55: any button of the mouse pressed on a panel makes it the
         // active one, before the panel itself hears of the press.
@@ -457,6 +460,7 @@ impl App {
     fn panel(&mut self, ui: &mut egui::Ui, rect: Rect, side: usize, active: bool) {
         let t = self.theme.clone();
         let edge = c(if active { t.accent } else { t.muted });
+        self.ui_look_pane_back(ui.painter(), rect);
         ui.painter().rect_stroke(rect, look::radius(), Stroke::new(2.0, edge), egui::StrokeKind::Inside);
         let inner = rect.shrink(4.0);
         let title = Rect::from_min_size(inner.min, vec2(inner.width(), 20.0)).shrink2(vec2(8.0, 0.0));

@@ -57,6 +57,27 @@ impl Entry {
         !self.is_dir && self.mode & 0o100 != 0
     }
 
+    /// ICO-10: may the user `me` read it (a folder: list it and go in)? Only
+    /// from the bits and the owner the listing already has; nothing is
+    /// opened. The item's group is not kept, so a user who is not the owner
+    /// is refused only when neither its group nor the others may: never an
+    /// emblem on what may be readable. Root reads everything; where the
+    /// system has no such bits (`mode` 0, no owner) everything is readable,
+    /// and so is a broken link (it has its own look).
+    pub fn readable_by(&self, me: Option<u32>) -> bool {
+        let (Some(me), Some(owner)) = (me, self.uid) else { return true };
+        if self.broken || self.mode == 0 || me == 0 {
+            return true;
+        }
+        let need = if self.is_dir { 0o5 } else { 0o4 };
+        let may = |shift: u32| (self.mode >> shift) & need == need;
+        if owner == me {
+            may(6)
+        } else {
+            may(3) || may(0)
+        }
+    }
+
     /// Reads one item. It never fails: what cannot be read comes back `broken` (MOD-03).
     pub fn read(path: &Path) -> Entry {
         let name = path.file_name().map(OsString::from).unwrap_or_else(|| path.as_os_str().to_owned());
@@ -221,6 +242,57 @@ mod tests {
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].name.as_bytes(), b"caf\xe9.txt");
         assert!(v[0].path.exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// ICO-10: who may read what, by the bits and the owner only.
+    #[test]
+    fn ico_10_readable_by_the_bits_and_the_owner() {
+        let e = |is_dir: bool, mode: u32, uid: u32| Entry {
+            is_dir,
+            mode,
+            uid: Some(uid),
+            ..Entry::read(Path::new("/no/existe/de/ninguna/manera"))
+        };
+        let me = Some(1000);
+        let fix = |mut x: Entry| {
+            x.broken = false;
+            x
+        };
+        // The owner: its own bits, whatever the others may.
+        assert!(fix(e(false, 0o100400, 1000)).readable_by(me));
+        assert!(!fix(e(false, 0o100044, 1000)).readable_by(me));
+        // A folder needs r and x.
+        assert!(fix(e(true, 0o40700, 1000)).readable_by(me));
+        assert!(!fix(e(true, 0o40600, 1000)).readable_by(me));
+        assert!(!fix(e(true, 0o40300, 1000)).readable_by(me));
+        // Someone else's: the group or the others.
+        assert!(fix(e(false, 0o100640, 0)).readable_by(me));
+        assert!(fix(e(false, 0o100604, 0)).readable_by(me));
+        assert!(!fix(e(false, 0o100600, 0)).readable_by(me));
+        assert!(!fix(e(true, 0o40744, 0)).readable_by(me));
+        // Root reads everything; no bits or no user: no emblem; nor on a broken link.
+        assert!(fix(e(false, 0o100000, 1000)).readable_by(Some(0)));
+        assert!(fix(e(false, 0, 1000)).readable_by(me));
+        assert!(fix(e(false, 0o100000, 1000)).readable_by(None));
+        assert!(e(false, 0o100000, 1000).readable_by(me));
+    }
+
+    /// ICO-10: a real file whose owner took away its own reading, read
+    /// back from the disk as the listing does.
+    #[cfg(unix)]
+    #[test]
+    fn ico_10_a_file_without_reading() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let d = temp("ilegible");
+        let f = d.join("secreto.txt");
+        std::fs::write(&f, b"x").unwrap();
+        let me = Some(std::fs::metadata(&f).unwrap().uid());
+        assert!(Entry::read(&f).readable_by(me));
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o200)).unwrap();
+        let e = Entry::read(&f);
+        assert!(!e.readable_by(me) || me == Some(0));
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
     }
 

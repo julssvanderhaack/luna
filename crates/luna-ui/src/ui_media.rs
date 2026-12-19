@@ -538,6 +538,12 @@ impl App {
     /// in memory, or its first lines (THB-30, TIL-07); asks for what is
     /// missing. `false`: the icon of its kind is to be drawn.
     pub(super) fn ui_media_icon(&self, p: &Painter, rect: Rect, e: &Entry) -> bool {
+        self.ui_media_icon_with(p, rect, e, &paint_texture)
+    }
+
+    /// `ui_media_icon`, with `paint` drawing the thumbnail (the tiles round
+    /// it and frame it, TIL-05, ui_look.rs).
+    pub(super) fn ui_media_icon_with(&self, p: &Painter, rect: Rect, e: &Entry, paint: &dyn Fn(&Painter, Rect, &egui::TextureHandle)) -> bool {
         if e.is_dir || e.broken {
             return false;
         }
@@ -545,7 +551,7 @@ impl App {
         let size = e.size.unwrap_or(0);
         // REM-19: no thumbnails on a server. (Administrator places do not
         // exist in this version yet.)
-        let (remote, readable) = (self.ui_remote_is_remote(&e.path), true);
+        let (remote, readable) = (self.ui_remote_is_remote(&e.path), self.ui_look_readable(e));
         let mime = mime_of(e);
         let key = thumb::key(&e.path, e.mtime);
         let Some(folders) = self.media_folders() else {
@@ -554,7 +560,7 @@ impl App {
         let mut thumbs = self.ui_media.thumbs.borrow_mut();
         if thumb::may_ask(false, remote, readable, &o) && thumb::can_thumb(&mime, size, &o) {
             if let Some(tex) = thumbs.pictures.get(&key) {
-                paint_texture(p, rect, tex);
+                paint(p, rect, tex);
                 return true;
             }
             if !thumbs.failed.contains(&key) {
