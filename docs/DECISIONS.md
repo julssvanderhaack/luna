@@ -190,3 +190,12 @@ looked over and corrected.
   Several egui windows in one event loop would share Ids (scroll places,
   panel sizes) and need the drag and drop hooked to each; not worth the
   risk now. It can be looked at again.
+- **The clip goes to PipeWire itself** (CLP-11, flake change): cpal's
+  own PipeWire output names its node `cpal-playback-<pid>` and cannot be
+  given properties, so on Linux luna-media has a small output of its own
+  over the `pipewire` crate (0.10, the one cpal uses; its API is safe, the
+  crate's `unsafe` stays inside it). It is tried first; cpal stays for
+  systems with no PipeWire and for Windows and macOS. The flake adds
+  `pipewire` to the libraries and `rustPlatform.bindgenHook` (clang, for
+  the crate's bindings) to the build and the dev shell. As in Luna's test
+  builds, a debug build sends the clip to `LUNA_AUDIO_TARGET` when set.

@@ -31,6 +31,8 @@ pub mod preview;
 pub mod run;
 #[cfg(feature = "sound")]
 pub mod sound;
+#[cfg(all(feature = "sound", target_os = "linux"))]
+mod sound_pw;
 pub mod text;
 pub mod thumb;
 pub mod uri;

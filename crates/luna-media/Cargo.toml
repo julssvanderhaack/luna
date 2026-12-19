@@ -41,9 +41,14 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # feature `sound` (ALSA on Linux, WASAPI on Windows, CoreAudio on macOS).
 cpal = { version = "0.18", optional = true }
 
+# CLP-11: on Linux the clip goes to PipeWire itself when it runs, as a node
+# named `luna-preview` (cpal's own PipeWire output cannot be named).
+[target.'cfg(target_os = "linux")'.dependencies]
+pipewire = { version = "0.10", optional = true, features = ["v0_3_53"] }
+
 [features]
 # CLP-01: without it there is no player (see `player` and `sound`).
-sound = ["dep:cpal"]
+sound = ["dep:cpal", "dep:pipewire"]
 
 [dev-dependencies]
 # Two type faces to make samples of in the tests (font files and nothing
