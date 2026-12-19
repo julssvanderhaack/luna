@@ -638,7 +638,7 @@ fn ops_32_links_from_the_menu_and_by_dragging() {
 
 #[test]
 fn pan_15_the_rubber_band_and_ctrl_arrows() {
-    for mode in [2, 0] {
+    for mode in [2, 0, 5] {
         let mut w = window(&format!("band{mode}"), mode, &["a.txt", "b.txt", "c.txt", "d.txt"]);
         // From the empty part under and right of everything, up to the
         // second item: in the list it takes the rows it crosses, in the
@@ -679,7 +679,7 @@ fn pan_15_the_rubber_band_and_ctrl_arrows() {
         w.key(CTRL, Key::ArrowDown);
         assert_eq!(w.selected(), "a.txt");
         w.key(CTRL, Key::Space);
-        assert_eq!(w.selected(), if mode == 2 { "a.txt c.txt" } else { "a.txt d.txt" });
+        assert_eq!(w.selected(), if mode == 0 { "a.txt d.txt" } else { "a.txt c.txt" });
     }
 }
 

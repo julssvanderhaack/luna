@@ -302,7 +302,7 @@ fn pan_61_typing_in_the_view() {
 /// (it scrolls sideways).
 #[test]
 fn scroll_kept_per_folder_going_back() {
-    for mode in [2, 1] {
+    for mode in [2, 1, 5] {
         let names: Vec<String> = (0..600).map(|i| format!("f{i:03}.txt")).chain(["sub/s.txt".to_string()]).collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut w = window(&format!("scroll{mode}"), mode, &refs);
@@ -310,6 +310,8 @@ fn scroll_kept_per_folder_going_back() {
         w.h.step();
         let dir = w.dir.clone();
         let offset = |w: &Window| w.app().ui_search.offsets.get(&dir).copied();
+        w.h.step();
+        w.h.step();
         let before = offset(&w).unwrap_or(0.0);
         assert!(before > 100.0, "view {mode}: {before}");
         let ctx = w.h.ctx.clone();

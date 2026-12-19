@@ -172,8 +172,8 @@ impl App {
                 let rows: Vec<usize> = (0..self.shown.len()).filter(|&k| level(k) == column).collect();
                 let here = at.and_then(|i| rows.iter().position(|&k| k == i));
                 let to = match (key, here) {
-                    (Key::Home, _) | (_, None) => rows.first(),
                     (Key::End, _) => rows.last(),
+                    (Key::Home, _) | (_, None) => rows.first(),
                     (Key::ArrowUp, Some(h)) => rows.get(h.saturating_sub(1)),
                     (_, Some(h)) => rows.get((h + 1).min(rows.len().saturating_sub(1))),
                 };
@@ -307,11 +307,12 @@ impl App {
         self.per_row = 1;
         self.across = 1;
         self.page_rows = ((ui.available_height() / row_h) as usize).max(1);
-        self.band = None; // no rubber band between columns
         let count = self.chain.len() + 1;
         let current = self.selection.current().and_then(|c| shown.iter().position(|e| e.path == c));
         let height = ui.available_height();
         let mut chosen = None;
+        let back = self.ui_search_scroll_back();
+        let mut first_y = None;
         egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             ui.horizontal_top(|ui| {
@@ -343,15 +344,43 @@ impl App {
                     // another folder starts at its top, not where the one
                     // before it was left.
                     let folder = if column == 0 { Some(&self.path) } else { self.chain.get(column - 1) };
-                    egui::ScrollArea::vertical().id_salt(("columna", folder)).auto_shrink([false, false]).show_rows(
-                        &mut child,
-                        row_h,
-                        rows.len(),
-                        |ui, range| {
+                    // PAN-15: a rubber band stays in the column it began in.
+                    let band_here = match self.band.as_mut() {
+                        Some(b) => {
+                            if b.column.is_none() && b.pressed.is_some_and(|p| rect.x_range().contains(p.x)) {
+                                b.column = Some(column);
+                            }
+                            b.column == Some(column)
+                        }
+                        None => false,
+                    };
+                    // KEY: the first column is scrolled back to where it was
+                    // when the history goes back to its folder.
+                    let scrolled = egui::ScrollArea::vertical()
+                        .id_salt(("columna", folder))
+                        .auto_shrink([false, false])
+                        .restored(if column == 0 { back } else { None })
+                        .show_rows(&mut child, row_h, rows.len(), |ui, range| {
                             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                             let top = ui.max_rect().top() - range.start as f32 * row_h;
                             if let (true, Some(at)) = (self.scroll_to_current, current.and_then(|c| rows.iter().position(|&i| i == c))) {
                                 self.scroll_to(ui, top, at, row_h);
+                            }
+                            if band_here {
+                                if let Some(band) = self.band_rect(ui, top) {
+                                    let left = ui.max_rect().left();
+                                    let hits: Vec<usize> = rows
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(k, _)| {
+                                            let row = Rect::from_min_size(pos2(left, top + *k as f32 * row_h), vec2(width, row_h));
+                                            band.intersects(row)
+                                        })
+                                        .map(|(_, &i)| i)
+                                        .collect();
+                                    let kept = self.band.as_ref().map(|b| b.kept.clone()).unwrap_or_default();
+                                    self.selection.band(&shown, &kept, hits.into_iter());
+                                }
                             }
                             for &i in &rows[range] {
                                 let e = &shown[i];
@@ -392,11 +421,16 @@ impl App {
                                     self.item_clicks(&resp, e, &shown);
                                 }
                             }
-                        },
-                    );
+                        });
+                    if column == 0 {
+                        first_y = Some(scrolled.state.clamped_offset().y);
+                    }
                 }
             });
         });
+        if let Some(y) = first_y {
+            self.ui_search_scrolled(y);
+        }
         self.scroll_to_current = false;
         self.shown = shown;
         self.levels = levels;

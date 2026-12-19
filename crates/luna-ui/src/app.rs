@@ -399,6 +399,8 @@ struct Band {
     from: egui::Vec2,
     /// What was selected when it began with Ctrl or Shift.
     kept: Vec<PathBuf>,
+    /// In the columns view, the column it began in: it stays in it.
+    column: Option<usize>,
 }
 
 /// A name being edited in its place (MOD-51).
@@ -3556,6 +3558,7 @@ impl App {
                 pressed: Some(p),
                 from: egui::Vec2::ZERO,
                 kept,
+                column: None,
             });
         }
         if !ui.input(|i| i.pointer.primary_down()) {
