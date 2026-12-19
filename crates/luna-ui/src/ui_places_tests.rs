@@ -284,7 +284,7 @@ fn grp_10_grouping_by_date() {
     w.h.get_by_label("2001");
     assert!(w.h.query_by_label("Carpetas").is_none());
     assert_eq!(w.app().levels, [0, 0, 0, 1]);
-    assert_eq!(w.shown().split(' ').last(), Some("viejo.txt"));
+    assert_eq!(w.shown().split(' ').next_back(), Some("viejo.txt"));
 }
 
 #[test]
