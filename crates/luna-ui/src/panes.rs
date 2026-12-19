@@ -316,8 +316,8 @@ impl App {
             let name = self.place_name(&path);
             let cross = if current { 22.0 } else { 0.0 };
             let p = ui.painter().clone();
-            let text = self.elide_middle(&p, &name, widest - 20.0 - cross, TEXT, PLAIN);
-            let width = (self.galley(&p, &text, TEXT, Color32::WHITE, PLAIN).size().x + 20.0 + cross).min(widest);
+            let text = self.elide_middle(&p, &name, widest - 20.0 - cross, self.ui_text(), PLAIN);
+            let width = (self.galley(&p, &text, self.ui_text(), Color32::WHITE, PLAIN).size().x + 20.0 + cross).min(widest);
             let rect = Rect::from_min_size(pos2(x, row.top() + 3.0), vec2(width, height - 3.0));
             let resp = ui.interact(rect, ui.scope_id().with(("pestaña", i)), Sense::click_and_drag());
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, current, &name));
@@ -330,7 +330,7 @@ impl App {
             };
             p.rect_filled(rect, egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, fill);
             let room = Rect::from_min_max(rect.left_top() + vec2(10.0, 0.0), rect.right_bottom() - vec2(6.0 + cross, 0.0));
-            self.text_in(&p, room, false, &text, TEXT, c(if current { t.fg } else { t.fg_dim }), PLAIN);
+            self.text_in(&p, room, false, &text, self.ui_text(), c(if current { t.fg } else { t.fg_dim }), PLAIN);
             if current {
                 // WIN-41: the cross, 18×18, only on the tab that is showing.
                 let button = Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), vec2(18.0, 18.0));
@@ -467,18 +467,18 @@ impl App {
         let p = ui.painter().with_clip_rect(title);
         let name = self.place_name(&self.path.clone());
         let name_color = c(if active { t.accent } else { t.fg });
-        let name_w = self.galley(&p, &name, TEXT, name_color, BOLD).size().x;
+        let name_w = self.galley(&p, &name, self.ui_text(), name_color, BOLD).size().x;
         if name_w > title.width() {
-            let cut = self.elide_middle(&p, &name, title.width(), TEXT, BOLD);
-            self.text_in(&p, title, false, &cut, TEXT, name_color, BOLD);
+            let cut = self.elide_middle(&p, &name, title.width(), self.ui_text(), BOLD);
+            self.text_in(&p, title, false, &cut, self.ui_text(), name_color, BOLD);
         } else {
-            self.text_in(&p, title, false, &name, TEXT, name_color, BOLD);
+            self.text_in(&p, title, false, &name, self.ui_text(), name_color, BOLD);
             // The path, cut in the middle; gone when only «/…/» would fit.
             let room = Rect::from_min_max(pos2(title.left() + name_w + 10.0, title.top()), title.max);
             let whole = self.path.to_string_lossy().into_owned();
-            let cut = self.elide_middle(&p, &whole, room.width(), TEXT, PLAIN);
+            let cut = self.elide_middle(&p, &whole, room.width(), self.ui_text(), PLAIN);
             if room.width() > 40.0 && cut.chars().count() > 5 {
-                self.text_in(&p, room, false, &cut, TEXT, c(t.fg_dim), PLAIN);
+                self.text_in(&p, room, false, &cut, self.ui_text(), c(t.fg_dim), PLAIN);
             }
         }
         ui.interact(title, ui.scope_id().with(("título", side)), Sense::hover())

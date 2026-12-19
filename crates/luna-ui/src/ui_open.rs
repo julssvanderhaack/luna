@@ -454,7 +454,15 @@ impl App {
         if app_icon.is_empty() || !self.icons.paint(p, icon, &[app_icon], None) {
             lineicons::paint(p, icon, "executable", c(t.fg));
         }
-        self.text(p, rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, text, TEXT, c(t.fg), PLAIN);
+        self.text(
+            p,
+            rect.left_center() + vec2(32.0, 0.0),
+            Align2::LEFT_CENTER,
+            text,
+            self.ui_text(),
+            c(t.fg),
+            PLAIN,
+        );
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, text));
         let clicked = resp.clicked();
         if clicked {
@@ -474,7 +482,15 @@ impl App {
         if !icon.is_empty() {
             lineicons::paint(p, Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(16.0, 16.0)), icon, c(t.fg));
         }
-        self.text(p, rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, text, TEXT, c(t.fg), PLAIN);
+        self.text(
+            p,
+            rect.left_center() + vec2(32.0, 0.0),
+            Align2::LEFT_CENTER,
+            text,
+            self.ui_text(),
+            c(t.fg),
+            PLAIN,
+        );
         let arrow = Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), vec2(8.0, 8.0));
         p.add(egui::containers::menu::SubMenuButton::arrow_shape(arrow, c(t.fg_dim)));
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, text));

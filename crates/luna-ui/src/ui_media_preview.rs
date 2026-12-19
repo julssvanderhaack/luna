@@ -552,7 +552,10 @@ impl App {
             n if n.is_empty() => p.entry.path.to_string_lossy().into_owned(),
             n => n,
         };
-        let title = RichText::new(name).size(15.0).family(FontFamily::Name(fonts::BOLD.into())).color(c(t.fg));
+        let title = RichText::new(name)
+            .size(self.scaled(15.0))
+            .family(FontFamily::Name(fonts::BOLD.into()))
+            .color(c(t.fg));
         ui.add(egui::Label::new(title).selectable(true).truncate())
             .on_hover_text(p.entry.path.to_string_lossy());
         ui.add(egui::Label::new(RichText::new(self.preview_line(&p)).color(dim)).truncate());
@@ -564,7 +567,7 @@ impl App {
         ui.with_layout(egui::Layout::bottom_up(Align::Center), |ui| {
             let hint = clip::hint(player.is_some(), self.lang);
             let hint = shown_text(ui.ctx(), hint.to_string(), &hint.replace('←', "<").replace('→', ">"));
-            ui.label(RichText::new(hint).size(11.0).color(dim));
+            ui.label(RichText::new(hint).size(self.scaled(11.0)).color(dim));
             let facts = self.facts_job(&p, dim);
             if !facts.text.is_empty() {
                 ui.add(egui::Label::new(facts).wrap());
@@ -596,8 +599,18 @@ impl App {
     /// a film or a song in bold.
     fn facts_job(&self, p: &Preview, dim: Color32) -> LayoutJob {
         let mut job = LayoutJob::default();
-        let plain = self.job("", TEXT, dim, PLAIN).sections.first().map(|s| s.format.clone()).unwrap_or_default();
-        let bold = self.job("", TEXT, dim, BOLD).sections.first().map(|s| s.format.clone()).unwrap_or_default();
+        let plain = self
+            .job("", self.ui_text(), dim, PLAIN)
+            .sections
+            .first()
+            .map(|s| s.format.clone())
+            .unwrap_or_default();
+        let bold = self
+            .job("", self.ui_text(), dim, BOLD)
+            .sections
+            .first()
+            .map(|s| s.format.clone())
+            .unwrap_or_default();
         let mut lines: Vec<String> = Vec::new();
         if !p.facts.is_empty() {
             lines.push(p.facts.clone());
@@ -655,7 +668,7 @@ impl App {
                     }
                     let text = RichText::new(p.text.as_deref().unwrap_or_default())
                         .family(FontFamily::Monospace)
-                        .size(TEXT)
+                        .size(self.ui_text())
                         .color(c(self.theme.fg));
                     ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
                 });
@@ -694,7 +707,7 @@ impl App {
                     let icon = Rect::from_center_size(rect.center() - vec2(0.0, 20.0), vec2(160.0, 160.0));
                     self.file_icon(ui.painter(), icon, &p.entry);
                     if !p.message.is_empty() {
-                        let mut job = self.job(&p.message, TEXT, c(self.theme.fg_dim), PLAIN);
+                        let mut job = self.job(&p.message, self.ui_text(), c(self.theme.fg_dim), PLAIN);
                         job.halign = Align::Center;
                         job.wrap.max_width = (rect.width() - 20.0).max(10.0);
                         let g = ui.painter().layout_job(job);
@@ -730,7 +743,7 @@ impl App {
             } else {
                 cell.shrink2(vec2(6.0, 0.0)).with_max_x(cell.right() - 18.0)
             };
-            self.text_in(ui.painter(), room, column == TreeColumn::Size, text, TEXT, color, PLAIN);
+            self.text_in(ui.painter(), room, column == TreeColumn::Size, text, self.ui_text(), color, PLAIN);
             if view.by == column {
                 // The arrow of the column sorted by, drawn: down while ascending.
                 let m = if column == TreeColumn::Size {
@@ -780,21 +793,21 @@ impl App {
                         draw::icon(p, icon, &e, &t);
                     }
                     let name = Rect::from_min_max(pos2(icon.right() + 6.0, rect.top()), pos2(rect.left() + name_w - 4.0, rect.bottom()));
-                    self.text_in(p, name, false, &shown_text(ui.ctx(), node.label(), &node.name), TEXT, fg, PLAIN);
+                    self.text_in(p, name, false, &shown_text(ui.ctx(), node.label(), &node.name), self.ui_text(), fg, PLAIN);
                     let size = if node.size < 0 {
                         String::new()
                     } else {
                         format::size(node.size as u64, self.size_iec, self.lang)
                     };
                     let size_cell = Rect::from_min_size(pos2(rect.left() + name_w, rect.top()), vec2(size_w, row_h)).shrink2(vec2(6.0, 0.0));
-                    self.text_in(p, size_cell, true, &size, TEXT, dim, PLAIN);
+                    self.text_in(p, size_cell, true, &size, self.ui_text(), dim, PLAIN);
                     let date = if node.mtime == 0 {
                         String::new()
                     } else {
                         format::date(node.mtime, self.dates, self.lang)
                     };
                     let date_cell = Rect::from_min_size(pos2(rect.left() + name_w + size_w, rect.top()), vec2(date_w, row_h)).shrink2(vec2(6.0, 0.0));
-                    self.text_in(p, date_cell, false, &date, TEXT, dim, PLAIN);
+                    self.text_in(p, date_cell, false, &date, self.ui_text(), dim, PLAIN);
                     // PRV-37: a double click opens a file; a folder only
                     // opens or closes.
                     if node.is_dir && (resp.clicked() || resp.double_clicked()) {
@@ -856,7 +869,7 @@ impl App {
                 ui.add(egui::Label::new(self.spans_job(spans, size, true, width)));
             }
             Block::Paragraph(spans) => {
-                ui.add(egui::Label::new(self.spans_job(spans, TEXT + 1.0, false, width)));
+                ui.add(egui::Label::new(self.spans_job(spans, self.ui_text() + 1.0, false, width)));
             }
             Block::Code { text, .. } => {
                 egui::Frame::NONE
@@ -866,7 +879,7 @@ impl App {
                     .show(ui, |ui| {
                         let code = RichText::new(text.trim_end_matches('\n'))
                             .family(FontFamily::Monospace)
-                            .size(TEXT)
+                            .size(self.ui_text())
                             .color(c(t.fg));
                         ui.add(egui::Label::new(code).wrap_mode(egui::TextWrapMode::Extend));
                     });
@@ -902,12 +915,12 @@ impl App {
             Block::Table { head, rows } => {
                 egui::Grid::new(ui.next_auto_id()).striped(true).spacing(vec2(16.0, 4.0)).show(ui, |ui| {
                     for cell in head {
-                        ui.add(egui::Label::new(self.spans_job(cell, TEXT, true, f32::INFINITY)));
+                        ui.add(egui::Label::new(self.spans_job(cell, self.ui_text(), true, f32::INFINITY)));
                     }
                     ui.end_row();
                     for row in rows {
                         for cell in row {
-                            ui.add(egui::Label::new(self.spans_job(cell, TEXT, false, f32::INFINITY)));
+                            ui.add(egui::Label::new(self.spans_job(cell, self.ui_text(), false, f32::INFINITY)));
                         }
                         ui.end_row();
                     }

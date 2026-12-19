@@ -78,13 +78,7 @@ fn find_fonts(ui_font: i64, glyphs: bool) -> Fonts {
     Fonts {
         defs,
         bold_by_axis,
-        // Decision (docs/DECISIONS.md): the desktop gives the family, not
-        // the size. Only the views and the sidebar would follow its size,
-        // and the header, the path and the status bar would stay as they are.
-        text_px: {
-            let _ = points;
-            None
-        },
+        text_px: points.map(ui_font::points_to_px),
         blink: ui_font::cursor_blink(&pairs),
         glyphs,
     }
@@ -96,12 +90,21 @@ impl App {
         Style::from_setting(luna_core::setkeys::int(&self.settings, Style::KEY))
     }
 
-    /// THM-17, THM-21: the text of the views and the sidebar when their
-    /// settings say 0: the desktop's size, or `usual`.
-    pub(super) fn ui_look_text(&self, usual: f32) -> f32 {
-        match self.ui_look.text_px {
-            Some(px) => (px * usual / TEXT).round().max(6.0),
-            None => usual,
+    /// THM-17, THM-21, THM-22: the size of the interface's text, in px: the
+    /// desktop's when it gives one, otherwise the usual 12.
+    /// Whole pixels, so the letters stay sharp (11 pt is 14.67 px: 15).
+    pub(super) fn ui_text(&self) -> f32 {
+        self.ui_look.text_px.map_or(TEXT, |px| px.round().max(6.0))
+    }
+
+    /// A size that is `usual` px with the usual text, in the same proportion
+    /// to the text there is: every text follows the one size.
+    pub(super) fn scaled(&self, usual: f32) -> f32 {
+        let text = self.ui_text();
+        if text == TEXT {
+            usual
+        } else {
+            usual * text / TEXT
         }
     }
 
@@ -151,20 +154,19 @@ impl App {
     /// After `look::apply`: the toolkit's text sizes from the desktop's
     /// (THM-17), and the cursor's blinking (THM-19).
     pub(super) fn ui_look_apply(&mut self, ctx: &egui::Context) {
-        let (px, blink) = (self.ui_look.text_px, self.ui_look.blink);
-        if px.is_none() && blink.is_none() {
-            return;
-        }
+        let blink = self.ui_look.blink;
+        // THM-22: the toolkit's own texts (menus, buttons, fields) too, and
+        // back to the usual ones when the desktop gives no size.
+        let sizes = [
+            (egui::TextStyle::Body, FontId::proportional(self.scaled(12.0))),
+            (egui::TextStyle::Button, FontId::proportional(self.scaled(12.0))),
+            (egui::TextStyle::Small, FontId::proportional(self.scaled(10.0))),
+            (egui::TextStyle::Heading, FontId::proportional(self.scaled(18.0))),
+            (egui::TextStyle::Monospace, FontId::monospace(self.scaled(11.5))),
+        ];
         ctx.all_styles_mut(|s| {
-            if let Some(px) = px {
-                for (text, usual) in [
-                    (egui::TextStyle::Body, 12.0),
-                    (egui::TextStyle::Button, 12.0),
-                    (egui::TextStyle::Small, 10.0),
-                    (egui::TextStyle::Heading, 18.0),
-                ] {
-                    s.text_styles.insert(text, FontId::proportional((px * usual / TEXT).round()));
-                }
+            for (style, font) in &sizes {
+                s.text_styles.insert(style.clone(), font.clone());
             }
             match blink {
                 Some(Blink::Never) => s.visuals.text_cursor.blink = false,

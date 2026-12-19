@@ -127,7 +127,7 @@ impl App {
                 self.dialog_style(ui);
                 ui.set_width(width);
                 ui.set_height(420.0);
-                ui.label(RichText::new(self.t("Ir a una carpeta")).size(15.0).strong());
+                ui.label(RichText::new(self.t("Ir a una carpeta")).size(self.scaled(15.0)).strong());
                 ui.add_space(4.0);
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut jump.text)
@@ -169,7 +169,7 @@ impl App {
                                 c(t.fg),
                             );
                             let room = Rect::from_min_max(rect.left_top() + vec2(30.0, 0.0), rect.right_bottom() - vec2(6.0, 0.0));
-                            self.text_in(p, room, false, &text, TEXT, c(t.fg), PLAIN);
+                            self.text_in(p, room, false, &text, self.ui_text(), c(t.fg), PLAIN);
                             if i == jump.current && jump.scroll {
                                 row.scroll_to_me(None);
                             }
@@ -599,7 +599,7 @@ impl App {
                 self.dialog_style(ui);
                 ui.set_width(720.0);
                 ui.set_height(560.0);
-                ui.label(RichText::new(&title).size(15.0).strong());
+                ui.label(RichText::new(&title).size(self.scaled(15.0)).strong());
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label(self.t("Cambiar:"));

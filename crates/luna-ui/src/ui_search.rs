@@ -526,10 +526,11 @@ impl App {
         if !self.ui_search.fields.contains(&id) {
             self.ui_search.fields.push(id);
         }
+        let size = self.ui_text();
         let edit = egui::TextEdit::singleline(&mut self.filter_text)
             .id(id)
             .frame(egui::Frame::NONE)
-            .font(FontId::proportional(TEXT))
+            .font(FontId::proportional(size))
             .text_color(c(self.theme.fg))
             .hint_text(hint);
         let inner = Rect::from_min_max(field.left_top() + vec2(28.0, 0.0), field.right_bottom() - vec2(8.0, 0.0));
@@ -557,10 +558,10 @@ impl App {
 
     /// A button of the bar, with text, laid from the right.
     fn bar_button(&self, ui: &mut egui::Ui, right: &mut f32, y: f32, text: &str, checked: bool) -> Response {
-        let w = self.galley(ui.painter(), text, TEXT, Color32::WHITE, PLAIN).size().x + 22.0;
+        let w = self.galley(ui.painter(), text, self.ui_text(), Color32::WHITE, PLAIN).size().x + 22.0;
         let rect = Rect::from_min_size(pos2(*right - w, y - 13.0), vec2(w, 26.0));
         *right -= w + 4.0;
-        ui.put(rect, egui::Button::selectable(checked, RichText::new(text).size(TEXT)))
+        ui.put(rect, egui::Button::selectable(checked, RichText::new(text).size(self.ui_text())))
     }
 
     /// SRCH-05, PAN-67: «Modificado» and «Tamaño», one choice in each.

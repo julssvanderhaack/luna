@@ -235,7 +235,7 @@ impl App {
     /// way: the bundled font has no arrows nor box lines, and the toolkit
     /// refuses to draw a character it has no shape for.
     fn spelled_out(&self, ctx: &egui::Context, text: &str) -> String {
-        let font = FontId::proportional(TEXT);
+        let font = FontId::proportional(self.ui_text());
         let mut out = String::with_capacity(text.len());
         for ch in text.chars() {
             if !matches!(ch, '←' | '→' | '↑' | '─' | '−') || ctx.fonts_mut(|f| f.has_glyph(&font, ch)) {
@@ -771,7 +771,7 @@ impl App {
                 self.dialog_style(ui);
                 ui.set_min_size(size - vec2(44.0, 34.0));
                 ui.spacing_mut().item_spacing.y = 12.0;
-                ui.label(RichText::new(self.t("Ajustes")).size(17.3).strong());
+                ui.label(RichText::new(self.t("Ajustes")).size(self.scaled(17.3)).strong());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     for (i, page) in PAGES.iter().enumerate() {

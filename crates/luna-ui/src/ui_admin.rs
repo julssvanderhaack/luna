@@ -842,7 +842,7 @@ impl App {
         };
         let label = self.t(text);
         // The icon at the left, then the text, as Luna's QPushButton.
-        let size = vec2(self.galley(ui.painter(), label, TEXT, Color32::WHITE, PLAIN).size().x + 52.0, 30.0);
+        let size = vec2(self.galley(ui.painter(), label, self.ui_text(), Color32::WHITE, PLAIN).size().x + 52.0, 30.0);
         let rect = Rect::from_center_size(pos2(area.center().x, area.center().y + 24.0 + size.y / 2.0), size);
         let resp = ui.interact(rect, egui::Id::unique("luna-boton-administrador"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
@@ -858,7 +858,15 @@ impl App {
             icon,
             c(t.fg),
         );
-        self.text(p, pos2(rect.left() + 32.0, rect.center().y), Align2::LEFT_CENTER, label, TEXT, c(t.fg), PLAIN);
+        self.text(
+            p,
+            pos2(rect.left() + 32.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            self.ui_text(),
+            c(t.fg),
+            PLAIN,
+        );
         if resp.clicked() {
             let act = if self.ui_admin_here() { Act::Retry } else { Act::Enter(self.path.clone()) };
             self.acts.push(super::Act::UiAdmin(act));

@@ -689,7 +689,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("pregunta-gio")).frame(self.dialog_frame()).show(ctx, |ui| {
             self.dialog_style(ui);
             ui.set_width(420.0);
-            ui.label(RichText::new(self.t("Conectar")).size(15.0).strong());
+            ui.label(RichText::new(self.t("Conectar")).size(self.scaled(15.0)).strong());
             ui.add_space(6.0);
             if let Prompt::Choice { text, choices } = &q.prompt {
                 let text = if text.is_empty() {
@@ -766,7 +766,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("aviso-remoto")).frame(self.dialog_frame()).show(ctx, |ui| {
             self.dialog_style(ui);
             ui.set_width(420.0);
-            ui.label(RichText::new(self.t(title)).size(15.0).strong());
+            ui.label(RichText::new(self.t(title)).size(self.scaled(15.0)).strong());
             ui.add_space(6.0);
             ui.add(egui::Label::new(text.as_str()).wrap());
             ui.add_space(8.0);

@@ -381,7 +381,7 @@ fn act_05_an_action_for_the_selection() {
     w.h.get_by_label("a.txt").click_secondary();
     w.h.step();
     w.h.step();
-    w.h.get_by_label("       Acciones").click();
+    w.h.get_by_label("Acciones").click();
     w.h.step();
     w.h.step();
     assert!(w.h.query_by_label("Contar palabras").is_some());

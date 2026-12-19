@@ -450,7 +450,7 @@ impl App {
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut p.name)
                             .id(egui::Id::unique(("propiedades-nombre", p.id)))
-                            .font(FontId::proportional(TEXT * 1.15))
+                            .font(FontId::proportional(self.ui_text() * 1.15))
                             .desired_width(f32::INFINITY),
                     );
                     let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));

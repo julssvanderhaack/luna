@@ -90,7 +90,7 @@ impl App {
             lineicons::paint(p, icon.shrink(4.0), "executable", c(t.fg));
         }
         let text = Rect::from_min_max(rect.min + vec2(42.0, 0.0), rect.max - vec2(4.0, 0.0));
-        self.text_in(p, text, false, label, TEXT, c(t.fg), PLAIN);
+        self.text_in(p, text, false, label, self.ui_text(), c(t.fg), PLAIN);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, chosen, label));
         if app.3.is_empty() {
             resp
@@ -137,7 +137,7 @@ impl App {
             self.dialog_style(ui);
             ui.set_width(408.0);
             ui.set_max_height(488.0);
-            ui.label(RichText::new(title).size(15.0).strong());
+            ui.label(RichText::new(title).size(self.scaled(15.0)).strong());
             ui.add_space(6.0);
             let search = ui.add(
                 egui::TextEdit::singleline(&mut d.query)
@@ -210,7 +210,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("programa")).frame(self.dialog_frame()).show(ctx, |ui| {
             self.dialog_style(ui);
             ui.set_width(420.0);
-            ui.label(RichText::new(self.t("Archivo ejecutable")).size(15.0).strong());
+            ui.label(RichText::new(self.t("Archivo ejecutable")).size(self.scaled(15.0)).strong());
             ui.add_space(4.0);
             ui.label(fill(self.t("«%1» es un programa. ¿Qué quieres hacer?"), &[&file_name(&file)]));
             ui.add_space(8.0);
@@ -315,7 +315,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("elegir-carpeta")).frame(self.dialog_frame()).show(ctx, |ui| {
             self.dialog_style(ui);
             ui.set_width(460.0);
-            ui.label(RichText::new(&title).size(15.0).strong());
+            ui.label(RichText::new(&title).size(self.scaled(15.0)).strong());
             ui.add_space(6.0);
             let field = ui.add(
                 egui::TextEdit::singleline(&mut d.text)
@@ -339,7 +339,7 @@ impl App {
                         lineicons::paint(p, icon, "newfolder", c(self.theme.fg));
                     }
                     let text = Rect::from_min_max(rect.min + vec2(26.0, 0.0), rect.max);
-                    self.text_in(p, text, false, name, TEXT, c(self.theme.fg), PLAIN);
+                    self.text_in(p, text, false, name, self.ui_text(), c(self.theme.fg), PLAIN);
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListBoxOption, true, name));
                     if resp.clicked() {
                         into = Some(name.clone());

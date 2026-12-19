@@ -30,6 +30,8 @@ use ui_search::Restored as _;
 
 /// The interface text: 9 pt, what Luna 1.5.1 shows where the desktop names
 /// no font (THM-17). The sidebar's is one point less (SID-15).
+/// The usual size of the interface's text, in px, and of the sidebar's;
+/// the desktop's font can make them bigger or smaller (THM-17, THM-21).
 const TEXT: f32 = 12.0;
 const SIDE_TEXT: f32 = 10.67;
 /// `view/iconZoom` and `view/listZoom` (PAN-31).
@@ -148,13 +150,18 @@ struct ColLayout {
     widths: Vec<(Col, f32)>,
     /// The columns after the name, in the order asked for; empty = as they come.
     order: Vec<Col>,
+    /// The size of the views' text against the usual one: the widths a
+    /// column has before the user gives it one grow with the letters
+    /// (THM-22). 0 counts as 1.
+    scale: f32,
 }
 
 impl ColLayout {
     const ALL: [Col; 5] = [Col::Size, Col::Type, Col::Modified, Col::Perms, Col::Owner];
 
     fn width(&self, col: Col) -> f32 {
-        self.widths.iter().find(|(c, _)| *c == col).map_or(col.width(), |(_, w)| *w)
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        self.widths.iter().find(|(c, _)| *c == col).map_or(col.width() * scale, |(_, w)| *w)
     }
 
     /// The separator at the left of `col` dragged `by` pixels to the left:
@@ -1799,7 +1806,7 @@ impl App {
                 Some([one]) => one.file_name().unwrap_or(one.as_os_str()).to_string_lossy().into_owned(),
                 _ => format!("{count} {}", self.t("elementos")),
             };
-            let galley = self.galley(&painter, &text, TEXT, c(t.fg), PLAIN);
+            let galley = self.galley(&painter, &text, self.ui_text(), c(t.fg), PLAIN);
             let label = Rect::from_min_size(pos + vec2(14.0, 10.0), galley.size() + vec2(12.0, 6.0));
             painter.rect_filled(label, look::radius_small(), c(t.bg_light));
             painter.rect_stroke(label, look::radius_small(), Stroke::new(1.0, c(t.muted)), egui::StrokeKind::Inside);
@@ -1881,8 +1888,8 @@ impl App {
                 pos2(detail.left() - 8.0, rect.center().y + 3.0),
             );
             let painter = ui.painter();
-            let text = self.elide_middle(painter, title_text, title.width(), TEXT, PLAIN);
-            self.text_in(painter, title, false, &text, TEXT, c(t.fg), PLAIN);
+            let text = self.elide_middle(painter, title_text, title.width(), self.ui_text(), PLAIN);
+            self.text_in(painter, title, false, &text, self.ui_text(), c(t.fg), PLAIN);
             // Bytes if there are any; if not, files.
             let part = match (p.bytes_total, p.files_total) {
                 (0, 0) => 0.0,
@@ -1899,7 +1906,7 @@ impl App {
                 let speed = format::size((p.bytes_done as f64 / seconds) as u64, self.size_iec, self.lang);
                 text.push_str(&format!("  ·  {speed}/s"));
             }
-            self.text_in(painter, detail, true, &text, TEXT, c(t.fg_dim), PLAIN);
+            self.text_in(painter, detail, true, &text, self.ui_text(), c(t.fg_dim), PLAIN);
             self.tool(ui, stop, "close", 12.0, true, false, self.t("Cancelar")).clicked()
         }
     }
@@ -1955,7 +1962,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("conflicto")).frame(self.dialog_frame()).show(ctx, |ui| {
             self.dialog_style(ui);
             ui.set_width(440.0);
-            ui.label(RichText::new(format!("{} «{name}»", self.t("Ya existe"))).size(15.0).strong());
+            ui.label(RichText::new(format!("{} «{name}»", self.t("Ya existe"))).size(self.scaled(15.0)).strong());
             ui.add_space(4.0);
             ui.label(format!("{} «{name}».", self.t("En el destino ya hay un elemento llamado")));
             ui.add_space(4.0);
@@ -2025,7 +2032,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("eliminar")).frame(self.dialog_frame()).show(ctx, |ui| {
             self.dialog_style(ui);
             ui.set_width(400.0);
-            ui.label(RichText::new(title).size(15.0).strong());
+            ui.label(RichText::new(title).size(self.scaled(15.0)).strong());
             ui.add_space(4.0);
             ui.label(question);
             ui.add_space(8.0);
@@ -2454,7 +2461,7 @@ impl App {
             icon,
             color,
         );
-        let text = self.galley(p, label, TEXT, color, PLAIN);
+        let text = self.galley(p, label, self.ui_text(), color, PLAIN);
         p.galley(pos2(rect.left() + square - 2.0, rect.center().y - text.size().y / 2.0), text, color);
         resp.on_hover_text(tip)
     }
@@ -2492,10 +2499,18 @@ impl App {
         if !icon.is_empty() {
             lineicons::paint(p, Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(16.0, 16.0)), icon, fg);
         }
-        self.text(p, rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, text, TEXT, fg, PLAIN);
+        self.text(p, rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, text, self.ui_text(), fg, PLAIN);
         if !shortcut.is_empty() {
             let shortcut = self.keys_text(shortcut);
-            self.text(p, rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, &shortcut, TEXT, dim, PLAIN);
+            self.text(
+                p,
+                rect.right_center() - vec2(10.0, 0.0),
+                Align2::RIGHT_CENTER,
+                &shortcut,
+                self.ui_text(),
+                dim,
+                PLAIN,
+            );
         }
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, enabled, text));
         let clicked = resp.clicked();
@@ -2579,7 +2594,7 @@ impl App {
         // The themes hang from here too: luna-rs has many to try.
         let theme_label = self.t("Tema");
         ui.spacing_mut().button_padding = vec2(10.0, 6.0);
-        ui.menu_button(format!("       {theme_label}"), |ui| self.theme_menu(ui));
+        ui.menu_button(self.menu_text(theme_label), |ui| self.theme_menu(ui));
         if self.menu_row(ui, "info", self.t("Atajos de teclado"), "", true) {
             self.open_shortcuts();
         }
@@ -2679,7 +2694,7 @@ impl App {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
         let window_w = self.window_w; // (as cards the header is narrower than the window)
         let narrow = window_w < 560.0; // WIN-25, WIN-26
-        let name = self.galley(ui.painter(), "Luna", TEXT, c(self.theme.fg), BOLD);
+        let name = self.galley(ui.painter(), "Luna", self.ui_text(), c(self.theme.fg), BOLD);
         let logo_w = if narrow { 38.0 } else { 8.0 + 18.0 + 5.0 + name.size().x + 5.0 + 7.0 + 8.0 };
         // WIN-24: 0 only icons; 1 icon and text, while the window has 720 px;
         // 2 together, each group in a pill with a border and nothing between.
@@ -2696,7 +2711,7 @@ impl App {
         let (before, after) = shown.split_at(at_path);
         let after = after.get(1..).unwrap_or_default();
         let text_w = |item: &str| match Self::header_label(item) {
-            Some(label) if with_text => self.galley(ui.painter(), self.t(label), TEXT, c(self.theme.fg), PLAIN).size().x + 6.0,
+            Some(label) if with_text => self.galley(ui.painter(), self.t(label), self.ui_text(), c(self.theme.fg), PLAIN).size().x + 6.0,
             _ => 0.0,
         };
         // (Luna 1.5.1 leaves 18 px after the logo, not the 8 of WIN-22.)
@@ -2795,7 +2810,7 @@ impl App {
         if points > 0.0 {
             (points * 4.0 / 3.0) as f32
         } else {
-            self.ui_look_text(TEXT)
+            self.ui_text()
         }
     }
 
@@ -2805,7 +2820,7 @@ impl App {
         if points > 0.0 {
             (points * 4.0 / 3.0) as f32
         } else {
-            self.ui_look_text(SIDE_TEXT)
+            self.scaled(SIDE_TEXT)
         }
     }
 
@@ -2868,7 +2883,7 @@ impl App {
     /// The logo button: Luna's icon and «Luna ▾» in bold; it opens the menu.
     fn header_logo(&mut self, ui: &mut egui::Ui, logo: Rect, narrow: bool) {
         let t = self.theme.clone();
-        let name = self.galley(ui.painter(), "Luna", TEXT, c(t.fg), BOLD);
+        let name = self.galley(ui.painter(), "Luna", self.ui_text(), c(t.fg), BOLD);
         let resp = ui
             .interact(logo, ui.scope_id().with("logo"), Sense::click())
             .on_hover_text(self.t("Menú de Luna"));
@@ -3000,9 +3015,10 @@ impl App {
                 self.path_text = self.path.to_string_lossy().into_owned(); // PATH-07: only while not writing
             }
             let hint = self.t("Ruta o dirección (sftp://usuario@servidor, smb://, ftp://)");
+            let size = self.ui_text();
             let edit = egui::TextEdit::singleline(&mut self.path_text)
                 .frame(egui::Frame::NONE)
-                .font(FontId::proportional(TEXT))
+                .font(FontId::proportional(size))
                 .text_color(c(t.fg))
                 .hint_text(hint)
                 .desired_width(area.width());
@@ -3034,7 +3050,13 @@ impl App {
             .enumerate()
             .map(|(k, cr)| {
                 let last = k + 1 == n;
-                self.galley(&p, &cr.label, TEXT, if last { c(t.accent) } else { fg }, if last { BOLD } else { PLAIN })
+                self.galley(
+                    &p,
+                    &cr.label,
+                    self.ui_text(),
+                    if last { c(t.accent) } else { fg },
+                    if last { BOLD } else { PLAIN },
+                )
             })
             .collect();
         // A step is as wide as Luna's button: its text and 11 px at each side.
@@ -3051,9 +3073,9 @@ impl App {
                     0.0
                 }
         };
-        let slash = self.galley(&p, "/", TEXT, c(t.fg_dim), PLAIN);
+        let slash = self.galley(&p, "/", self.ui_text(), c(t.fg_dim), PLAIN);
         let sep = slash.size().x + 2.0;
-        let dots = self.galley(&p, "…", TEXT, fg, PLAIN);
+        let dots = self.galley(&p, "…", self.ui_text(), fg, PLAIN);
         let dots_w = dots.size().x + 22.0;
         // PATH-10: hide from the start, never the current one.
         let available = (bar.width() - (bar.right() - right) - 14.0).max(60.0);
@@ -3109,7 +3131,7 @@ impl App {
                     Rect::from_min_max(pos2(tx, r.top()), pos2(r.right() - 11.0, r.bottom())),
                     false,
                     &crumbs[k].label,
-                    TEXT,
+                    self.ui_text(),
                     color,
                     face,
                 );
@@ -3126,6 +3148,21 @@ impl App {
         if let Some(path) = target {
             self.go(&ctx, path);
         }
+    }
+
+    /// The text of a submenu row of the toolkit (`menu_button`), where the
+    /// rows drawn by Luna have their icon: 22 px in, after the button's
+    /// 10, so it starts at 32 px like theirs. Spaces would not do: with a
+    /// fixed-width font (Omarchy's) they are wider.
+    pub(super) fn menu_text(&self, text: &str) -> egui::WidgetText {
+        let mut job = egui::text::LayoutJob::default();
+        let format = egui::TextFormat {
+            font_id: FontId::proportional(self.ui_text()),
+            color: Color32::PLACEHOLDER,
+            ..Default::default()
+        };
+        job.append(text, 22.0, format);
+        job.into()
     }
 
     // ---- sidebar ----
@@ -3357,7 +3394,7 @@ impl App {
         self.ui_term_button(ui, button(3));
         let room = Rect::from_min_max(pos2(button(3).right() + 12.0, rect.top()), pos2(rect.right() - 6.0, rect.bottom()));
         let color = if self.note.is_some() { self.theme.fg } else { self.theme.fg_dim };
-        self.text_in(ui.painter(), room, true, &self.status_text(), TEXT, c(color), PLAIN);
+        self.text_in(ui.painter(), room, true, &self.status_text(), self.ui_text(), c(color), PLAIN);
     }
 
     // ---- the view ----
@@ -3369,7 +3406,7 @@ impl App {
         self.ui_places_bar(ui); // VIRT-18
         if let Some(message) = self.central_message() {
             let area = ui.available_rect_before_wrap();
-            ui.centered_and_justified(|ui| ui.label(RichText::new(message).color(c(self.theme.fg_dim)).size(15.0)));
+            ui.centered_and_justified(|ui| ui.label(RichText::new(message).color(c(self.theme.fg_dim)).size(self.scaled(15.0))));
             self.ui_admin_button(ui, area); // PAN-51
             return;
         }
@@ -3595,7 +3632,7 @@ impl App {
         );
         let out = egui::TextEdit::singleline(&mut r.text)
             .id(egui::Id::unique("renombrar"))
-            .font(FontId::proportional(TEXT))
+            .font(FontId::proportional(self.ui_text()))
             .text_color(c(t.fg))
             .frame(egui::Frame::NONE)
             .align(if centered { Align2::CENTER_CENTER } else { Align2::LEFT_CENTER })
@@ -3729,6 +3766,7 @@ impl App {
         let icon = LIST_ICON_SIZES[self.list_zoom];
         let row_h = (icon + 4.0).max(26.0).max((self.view_text() * 1.7).round());
         let full = ui.available_width();
+        self.col_layout.scale = self.view_text() / TEXT;
         let cols = columns(self.view == View::Detailed, full, &self.col_layout);
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
 
@@ -3761,7 +3799,7 @@ impl App {
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColumnHeader, true, title));
             let p = ui.painter();
             let color = c(if resp.hovered() { t.fg } else { t.fg_dim });
-            self.text_in(p, cell.shrink2(vec2(6.0, 0.0)), false, title, TEXT, color, PLAIN);
+            self.text_in(p, cell.shrink2(vec2(6.0, 0.0)), false, title, self.ui_text(), color, PLAIN);
             if col.sorts() == Some(self.order.column) {
                 // The arrow at the right end of the title: down while ascending, as Qt draws it.
                 let m = pos2(cell.right() - 10.0, cell.center().y);
@@ -4024,7 +4062,7 @@ impl App {
                 ui.vertical_centered(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
                     self.icons.paint_logo(ui.painter(), rect);
-                    ui.label(RichText::new(format!("Luna {}", env!("CARGO_PKG_VERSION"))).size(18.0));
+                    ui.label(RichText::new(format!("Luna {}", env!("CARGO_PKG_VERSION"))).size(self.scaled(18.0)));
                     ui.label(RichText::new(self.t("Gestor de archivos. Reescritura en Rust, en desarrollo.")).color(c(self.theme.fg_dim)));
                     ui.add_space(6.0);
                 });

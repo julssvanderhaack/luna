@@ -797,7 +797,7 @@ impl App {
         let button_w = 150.0;
         let text = Rect::from_min_max(rect.left_top() + vec2(10.0, 0.0), pos2(rect.right() - button_w - 12.0, rect.bottom()));
         let label = self.t("Papelera: los elementos se pueden restaurar a su ubicación original.");
-        self.text_in(ui.painter(), text, false, label, TEXT, c(t.fg_dim), PLAIN);
+        self.text_in(ui.painter(), text, false, label, self.ui_text(), c(t.fg_dim), PLAIN);
         let button = Rect::from_min_size(pos2(rect.right() - button_w - 6.0, rect.top() + 4.0), vec2(button_w, 26.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
         self.dialog_style(&mut child);
@@ -848,7 +848,7 @@ impl App {
             .show(ctx, |ui| {
                 self.dialog_style(ui);
                 ui.set_width(400.0);
-                ui.label(RichText::new(self.t("Vaciar papelera")).size(15.0).strong());
+                ui.label(RichText::new(self.t("Vaciar papelera")).size(self.scaled(15.0)).strong());
                 ui.add_space(4.0);
                 ui.label(self.t("¿Eliminar definitivamente todo lo que hay en la papelera?"));
                 ui.add_space(8.0);
@@ -898,7 +898,15 @@ impl App {
             p.rect_filled(rect, look::radius_small(), look::selection(t));
         }
         self.ui_places_paint_dot(p, rect.left_center() + vec2(16.0, 0.0), 16.0 * 0.6 + 2.0, colour);
-        self.text(p, rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, text, TEXT, c(t.fg), PLAIN);
+        self.text(
+            p,
+            rect.left_center() + vec2(32.0, 0.0),
+            Align2::LEFT_CENTER,
+            text,
+            self.ui_text(),
+            c(t.fg),
+            PLAIN,
+        );
         if checked {
             lineicons::paint(
                 p,
@@ -921,7 +929,7 @@ impl App {
         let common = self.ui_places.tags.common(paths);
         let any = self.ui_places.tags.any(paths);
         ui.spacing_mut().button_padding = vec2(10.0, 6.0);
-        let label = format!("       {}", self.t("Etiqueta"));
+        let label = self.menu_text(self.t("Etiqueta"));
         let mut chosen = None;
         let resp = ui.menu_button(label, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -962,7 +970,7 @@ impl App {
         }
         let now = self.ui_places_group_by();
         ui.spacing_mut().button_padding = vec2(10.0, 6.0);
-        let label = format!("       {}", self.t("Agrupar por"));
+        let label = self.menu_text(self.t("Agrupar por"));
         let mut chosen = None;
         ui.menu_button(label, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -1044,7 +1052,11 @@ impl App {
     pub(super) fn ui_places_icon_groups(&mut self, ui: &mut egui::Ui) {
         let t = self.theme.clone();
         let icon = ICON_SIZES[self.icon_zoom];
-        let line_h = self.galley(ui.painter(), "Ág", TEXT, Color32::WHITE, PLAIN).size().y.max((TEXT * 1.42).round());
+        let line_h = self
+            .galley(ui.painter(), "Ág", self.ui_text(), Color32::WHITE, PLAIN)
+            .size()
+            .y
+            .max((self.ui_text() * 1.42).round());
         // PAN-35: with `look/iconStyle` = 2, the tiles of the icon view (ui_look.rs).
         let tiles = self.ui_look_measure(ui);
         let cell = tiles
@@ -1124,13 +1136,13 @@ impl App {
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &title));
                 let p = ui.painter();
                 let at = pos2(origin.x + 6.0, origin.y + top + line_h * 0.5 + 2.0);
-                let name = self.text(p, at, Align2::LEFT_TOP, &title, TEXT, c(t.fg), BOLD);
+                let name = self.text(p, at, Align2::LEFT_TOP, &title, self.ui_text(), c(t.fg), BOLD);
                 self.text(
                     p,
                     pos2(name.right() + 10.0, name.top()),
                     Align2::LEFT_TOP,
                     &count.to_string(),
-                    TEXT,
+                    self.ui_text(),
                     c(t.fg_dim),
                     PLAIN,
                 );
@@ -1162,7 +1174,7 @@ impl App {
         let e = &shown[i];
         let selected = self.selection.contains(&e.path);
         let editing = self.renaming.as_ref().is_some_and(|r| r.path == e.path);
-        let mut job = self.job(&e.display_name(), TEXT, self.name_color(e), PLAIN);
+        let mut job = self.job(&e.display_name(), self.ui_text(), self.name_color(e), PLAIN);
         job.halign = Align::Center;
         job.wrap = TextWrapping {
             max_width: space.width() - 14.0,
@@ -1547,7 +1559,7 @@ impl App {
             .show(ctx, |ui| {
                 self.dialog_style(ui);
                 ui.set_width(380.0);
-                ui.label(RichText::new(self.t("Renombrar marcador")).size(15.0).strong());
+                ui.label(RichText::new(self.t("Renombrar marcador")).size(self.scaled(15.0)).strong());
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label(self.t("Nombre:"));

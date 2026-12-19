@@ -108,11 +108,14 @@ looked over and corrected.
   the C++ Luna has; `makeWrapper` added for it. LibreOffice is left out.
 - **Test rig**: `raton` (luna-dnd's example) learnt the right button; keys
   are pressed with `wtype`, only inside the private headless sway.
-- **The desktop gives the font family, not the text size** (`look/uiFont`).
-  The helper's first version also took the size (11 pt → 15 px), but only
-  the views and the sidebar followed it, and the header, path and status
-  bar stayed at 12 px. Until every text follows one size, Luna's own sizes
-  stay (the size settings of the views and the sidebar still work).
+- **The desktop's font size is taken, for every text** (`look/uiFont`,
+  THM-17, 21, 22; Jenny chose this on 2026-12-19). The first version took it
+  only for the views and the sidebar, and the rest stayed at 12 px, so it
+  was turned off overnight. Now each window has one size (12 px, or the
+  desktop's rounded to whole pixels), and every text is a fixed share of it:
+  the sidebar's, dialog titles, the toolkit's own texts, and the default
+  widths of the list's columns (a width the user drags stays as it is). The
+  size settings of the views and the sidebar still win.
 - **`behavior/smoothScroll` off**: a wheel notch is passed to the toolkit as
   the start of a touch, which it applies at once. With it on, the toolkit's
   own smoothing is used (about 90 % in 100 ms, not Luna's 180 ms cubic).

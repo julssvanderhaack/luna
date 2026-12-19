@@ -417,7 +417,7 @@ impl App {
     /// At the start of each frame: what worker threads have sent.
     pub(super) fn ui_tools_poll(&mut self, ctx: &egui::Context) {
         if self.ui_tools.missing.is_none() {
-            let font = FontId::proportional(TEXT);
+            let font = FontId::proportional(self.ui_text());
             let missing = ctx.fonts_mut(|f| ['←', '→', '↑', '↓', '⚠', '🔒'].into_iter().filter(|ch| !f.has_glyph(&font, *ch)).collect());
             self.ui_tools.missing = Some(missing);
         }
@@ -567,7 +567,7 @@ impl App {
     /// have theirs.
     fn tools_submenu(&mut self, ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut App, &mut egui::Ui)) {
         ui.spacing_mut().button_padding = vec2(10.0, 6.0);
-        ui.menu_button(format!("       {label}"), |ui| {
+        ui.menu_button(self.menu_text(label), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             add(self, ui)
         });
@@ -674,7 +674,7 @@ impl App {
 
     /// A dialog's title.
     fn heading(&self, ui: &mut egui::Ui, text: &str) {
-        ui.label(RichText::new(text).size(15.0).strong());
+        ui.label(RichText::new(text).size(self.scaled(15.0)).strong());
         ui.add_space(4.0);
     }
 

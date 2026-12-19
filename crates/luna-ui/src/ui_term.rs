@@ -554,7 +554,7 @@ impl App {
     /// The cells, and what the mouse and drops do on them.
     fn term_area(&mut self, ui: &mut egui::Ui, area: Rect) {
         let ctx = ui.ctx().clone();
-        let font = FontId::monospace(TEXT);
+        let font = FontId::monospace(self.ui_text());
         let cell = ctx.fonts_mut(|f| vec2(f.glyph_width(&font, 'M').max(1.0).round(), f.row_height(&font).max(1.0).ceil()));
         self.ui_term.cell = cell;
         self.ui_term.area = area;
@@ -759,7 +759,7 @@ impl App {
         let cursor_shown = cursor.shape != alacritty_terminal::vte::ansi::CursorShape::Hidden && offset == 0;
         let colors = content.colors;
         let origin = area.min + vec2(PAD_X, PAD_Y);
-        let font = FontId::monospace(TEXT);
+        let font = FontId::monospace(self.ui_text());
 
         struct Glyph {
             pos: Pos2,
@@ -850,7 +850,7 @@ impl App {
                 italic: g.italic,
                 mono: true,
             };
-            let galley = self.galley(&painter, &g.text, TEXT, g.color, face);
+            let galley = self.galley(&painter, &g.text, self.ui_text(), g.color, face);
             painter.galley(g.pos, galley.clone(), g.color);
             if g.bold {
                 painter.galley(g.pos + vec2(0.6, 0.0), galley, g.color);

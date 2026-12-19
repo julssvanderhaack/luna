@@ -211,6 +211,41 @@ fn thm_17_22_the_font_found_is_applied() {
     // The setting of the views still wins.
     w.app_mut().settings.set("look/viewFontPt", 12.0);
     assert_eq!(w.app().view_text(), 16.0);
+    w.app_mut().settings.set("look/viewFontPt", 0.0);
+    // THM-22: everything else follows the one size too: the interface's
+    // text, the sidebar's, dialog titles, the toolkit's own small and
+    // fixed-width texts.
+    let app = w.app();
+    assert_eq!(app.ui_text(), px);
+    assert_eq!(app.side_text(), 10.67 * px / TEXT);
+    assert_eq!(app.scaled(15.0), 15.0 * px / TEXT);
+    let style = ctx.style_of(ctx.theme());
+    assert_eq!(style.text_styles[&egui::TextStyle::Small].size, 10.0 * px / TEXT);
+    assert_eq!(style.text_styles[&egui::TextStyle::Monospace].size, 11.5 * px / TEXT);
+    // The window still draws at the bigger size, and the columns of the
+    // list are wider by as much as the letters.
+    w.app_mut().view = View::List;
+    w.h.step();
+    w.h.get_by_label("a.txt");
+    assert_eq!(w.app().col_layout.width(Col::Size), 130.0 * px / TEXT);
+    w.app_mut().col_layout.resize(Col::Size, 10.0, 500.0);
+    let given = w.app().col_layout.width(Col::Size);
+    assert_eq!(given, 130.0 * px / TEXT + 10.0); // one given by hand stays
+                                                 // Back to no size from the desktop: every one is the usual again.
+    let mut defs = egui::FontDefinitions::default();
+    let sans = defs.families[&FontFamily::Proportional].clone();
+    defs.families.insert(FontFamily::Name(fonts::BOLD.into()), sans);
+    let found = Fonts {
+        defs,
+        bold_by_axis: false,
+        text_px: None,
+        blink: Blink::Never,
+        glyphs: false,
+    };
+    w.app_mut().ui_look_fonts(&ctx, found);
+    w.h.step();
+    assert_eq!((w.app().ui_text(), w.app().side_text(), w.app().scaled(15.0)), (TEXT, 10.67, 15.0));
+    assert_eq!(ctx.style_of(ctx.theme()).text_styles[&egui::TextStyle::Body].size, TEXT);
 }
 
 /// THM-18: the tests never look the fonts up: no thread, nothing waiting.
