@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 pub struct Watcher {
     inner: Option<notify::RecommendedWatcher>,
     watched: Option<PathBuf>,
+    /// The folders open inside it (the tree's, the columns'), each watched
+    /// on its own (PAN-42).
+    also: Vec<PathBuf>,
 }
 
 impl Watcher {
@@ -42,6 +45,7 @@ impl Watcher {
         Watcher {
             inner: inner.ok(),
             watched: None,
+            also: Vec::new(),
         }
     }
 
@@ -57,6 +61,25 @@ impl Watcher {
             self.watched = Some(folder.to_owned());
         }
         ok
+    }
+
+    /// PAN-42: watches these folders too (not what is inside theirs), and
+    /// no longer those open before that are not among them. The folder of
+    /// `watch` is left as it is.
+    pub fn watch_also(&mut self, folders: &[PathBuf]) {
+        let Some(inner) = &mut self.inner else { return };
+        let main = self.watched.as_deref();
+        for old in self.also.iter().filter(|o| !folders.contains(o)) {
+            if Some(old.as_path()) != main {
+                let _ = inner.unwatch(old);
+            }
+        }
+        self.also.retain(|o| folders.contains(o));
+        for folder in folders {
+            if !self.also.contains(folder) && Some(folder.as_path()) != main && inner.watch(folder, RecursiveMode::NonRecursive).is_ok() {
+                self.also.push(folder.clone());
+            }
+        }
     }
 }
 
@@ -144,5 +167,44 @@ mod tests {
         drop(w);
         std::fs::remove_dir_all(&d).unwrap();
         std::fs::remove_dir_all(&other).unwrap();
+    }
+
+    #[test]
+    fn pan_42_the_open_subfolders_tell_too() {
+        let d = temp("also");
+        for sub in ["uno", "dos"] {
+            std::fs::create_dir(d.join(sub)).unwrap();
+        }
+        let (tx, rx) = channel();
+        let mut w = Watcher::new(move || {
+            let _ = tx.send(());
+        });
+        if !w.watch(&d) {
+            return; // a system with no watches to give
+        }
+        let long = Duration::from_secs(5);
+        let quiet = Duration::from_millis(500);
+        // Not open: a change inside says nothing.
+        std::thread::sleep(Duration::from_millis(200));
+        while rx.try_recv().is_ok() {}
+        std::fs::write(d.join("uno").join("a"), b"x").unwrap();
+        assert!(!told(&rx, quiet), "a closed subfolder is silent");
+        // Open: it tells.
+        w.watch_also(&[d.join("uno"), d.join("dos")]);
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::write(d.join("uno").join("b"), b"x").unwrap();
+        assert!(told(&rx, long), "an open one tells");
+        std::fs::write(d.join("dos").join("c"), b"x").unwrap();
+        assert!(told(&rx, long), "both do");
+        // Closed again: silent; the folder itself still tells.
+        w.watch_also(&[d.join("dos")]);
+        std::thread::sleep(Duration::from_millis(200));
+        while rx.try_recv().is_ok() {}
+        std::fs::write(d.join("uno").join("d"), b"x").unwrap();
+        assert!(!told(&rx, quiet), "closed again");
+        std::fs::write(d.join("e"), b"x").unwrap();
+        assert!(told(&rx, long), "the folder itself");
+        drop(w);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -1126,6 +1126,7 @@ impl App {
         self.subs.clear();
         self.expanded.clear();
         self.chain.clear();
+        self.watch_subs();
         self.note = None;
         self.load(ctx, path);
     }

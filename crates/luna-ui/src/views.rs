@@ -92,6 +92,16 @@ impl App {
         for path in open {
             self.request_sub(ctx, path);
         }
+        self.watch_subs();
+    }
+
+    /// PAN-42: a change in a folder open in the tree or the columns lists
+    /// the panel again like one in its own folder.
+    pub(super) fn watch_subs(&mut self) {
+        let mut open: Vec<PathBuf> = self.expanded.iter().chain(&self.chain).cloned().collect();
+        open.sort();
+        open.dedup();
+        self.watcher.watch_also(&open);
     }
 
     /// PAN-18: in the tree a folder opens and closes where it is.
@@ -102,6 +112,7 @@ impl App {
                 self.request_sub(ctx, path.to_owned());
             }
         }
+        self.watch_subs();
         self.arrange();
     }
 
@@ -121,6 +132,7 @@ impl App {
                 self.request_sub(ctx, path.to_owned());
             }
         }
+        self.watch_subs();
         self.arrange();
     }
 

@@ -698,6 +698,12 @@ fn pan_42_the_tree() {
     w.key(NONE, Key::ArrowRight);
     w.until("the folder to open", |a| a.shown.len() == 6);
     assert_eq!(w.shown(), "otra sub mas hondo.txt dentro.txt a.txt");
+    // An open folder is watched: what another program makes in it shows.
+    std::fs::write(w.dir.join("sub/mas/nuevo.txt"), b"x").unwrap();
+    w.until("the file made outside", |a| a.shown.len() == 7);
+    assert_eq!(w.shown(), "otra sub mas hondo.txt nuevo.txt dentro.txt a.txt");
+    std::fs::remove_file(w.dir.join("sub/mas/nuevo.txt")).unwrap();
+    w.until("the file gone", |a| a.shown.len() == 6);
     // What is inside can be worked with like anything else: it is deleted.
     w.click("hondo.txt", NONE);
     w.key(NONE, Key::Delete);
