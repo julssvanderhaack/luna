@@ -111,3 +111,11 @@ looked over and corrected.
 - **`behavior/smoothScroll` off**: a wheel notch is passed to the toolkit as
   the start of a touch, which it applies at once. With it on, the toolkit's
   own smoothing is used (about 90 % in 100 ms, not Luna's 180 ms cubic).
+- **Remote servers were not tried for real overnight**: no `gio mount`, no
+  `avahi-browse`, no server. The pictures of the dialog were taken with the
+  program's PATH empty, so nothing looked at the network. To be tried with
+  Jenny there.
+- **`gio mount` gets a limit of 120 s without a question on screen** (the
+  requirement gives it none): then «El servidor no contestó a tiempo.».
+- **flake.nix**: `glib` (gio), `gvfs` and `avahi` added to the helper
+  programs at the end of the package's PATH, as the C++ Luna's package has.

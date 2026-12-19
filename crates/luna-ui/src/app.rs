@@ -303,6 +303,7 @@ enum Act {
     UiMedia(ui_media::Act),
     UiTools(ui_tools::Act),
     UiTerm(ui_term::Act),
+    UiRemote(ui_remote::Act),
 }
 
 /// What a job is for, which decides where its result is recorded.
@@ -559,12 +560,15 @@ pub struct App {
     ui_tools: ui_tools::State,
     ui_term: ui_term::State,
     ui_look: ui_look::State,
+    ui_remote: ui_remote::State,
 }
 
 impl App {
     /// WIN-82, CLI: each folder given opens in a tab; with none, the tabs
     /// of the last session.
     pub fn new(ctx: &egui::Context, folders: Vec<PathBuf>) -> App {
+        // CLI-02: the addresses are connected to once the window is up.
+        let (addresses, folders): (Vec<PathBuf>, Vec<PathBuf>) = folders.into_iter().partition(|f| ui_remote::is_address(f));
         let mut folders = folders.into_iter();
         let start = folders.next();
         let restore = start.is_none();
@@ -578,6 +582,7 @@ impl App {
         // Only the real window: the tests must not touch the user's clipboard.
         app.system_clip = luna_platform::clipboard::Clipboard::new();
         app.watch_theme(ctx); // THM-12
+        app.ui_remote_later(addresses);
         app
     }
 
@@ -712,6 +717,7 @@ impl App {
             ui_tools: Default::default(),
             ui_term: Default::default(),
             ui_look: Default::default(),
+            ui_remote: Default::default(),
             settings,
             settings_file,
         };
@@ -1450,6 +1456,7 @@ impl App {
                 Act::UiMedia(act) => self.ui_media_act(ctx, act),
                 Act::UiTools(act) => self.ui_tools_act(ctx, act),
                 Act::UiTerm(act) => self.ui_term_act(ctx, act),
+                Act::UiRemote(act) => self.ui_remote_act(ctx, act),
             }
         }
     }
@@ -2145,7 +2152,7 @@ impl App {
             return; // VIRT-01: a virtual place
         }
         if typed.contains("://") && !typed.starts_with("file://") {
-            self.not_yet(); // servers
+            self.ui_remote_connect(ctx, &typed); // servers (REM-07)
             return;
         }
         let typed = typed.strip_prefix("file://").unwrap_or(&typed);
@@ -2202,6 +2209,7 @@ impl App {
             || self.ui_search_keys(ctx)
             || self.ui_media_keys(ctx)
             || self.ui_tools_keys(ctx)
+            || self.ui_remote_keys(ctx)
         {
             return;
         }
@@ -2528,7 +2536,9 @@ impl App {
         if self.menu_row(ui, "search", self.t("Ir a una carpeta…"), "Ctrl+P", true) {
             self.acts.push(Act::UiSearch(ui_search::Act::Jump)); // MNU-60, JMP-01
         }
-        self.menu_row(ui, "network", self.t("Conectar a un servidor…"), "", false);
+        if self.menu_row(ui, "network", self.t("Conectar a un servidor…"), "", luna_platform::remote::SUPPORTED) {
+            self.acts.push(Act::UiRemote(ui_remote::Act::Dialog)); // REM-07
+        }
         self.menu_line(ui);
         if self.menu_row(ui, "icons", self.t("Barra superior…"), "", true) {
             self.open_settings(ui_settings::PAGE_TOOLBAR);
@@ -2865,6 +2875,14 @@ impl App {
                 });
                 break;
             }
+            if let Some(label) = self.ui_remote_crumb(p) {
+                out.push(Crumb {
+                    label,
+                    path: p.to_owned(),
+                    icon: Some("network"),
+                }); // PATH-08: a server
+                break;
+            }
             if p.parent().is_none() {
                 // The root: only the disk's drawing, or the drive's letter on Windows.
                 let label = if cfg!(windows) {
@@ -2922,6 +2940,7 @@ impl App {
             self.save_settings();
         }
         if bar.width() >= 300.0
+            && luna_platform::remote::SUPPORTED
             && self
                 .tool(
                     ui,
@@ -2934,7 +2953,7 @@ impl App {
                 )
                 .clicked()
         {
-            self.not_yet();
+            self.acts.push(Act::UiRemote(ui_remote::Act::Dialog)); // REM-07
         }
         let area = Rect::from_min_max(bar.left_top() + vec2(4.0, 0.0), pos2(right, bar.bottom()));
 
@@ -3183,7 +3202,6 @@ impl App {
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let mut target: Option<PathBuf> = None;
-        let mut soon = false;
         let mut dropping = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -3216,10 +3234,7 @@ impl App {
             // and the devices (ui_places.rs).
             self.ui_places_sidebar(ui, &mut target, &mut dropping);
 
-            self.side_header(ui, "Red");
-            soon |= self
-                .side_row(ui, "list-add-symbolic", "add", self.t("Conectar a un servidor"), false, false, None, "")
-                .clicked();
+            self.ui_remote_sidebar(ui, &mut target); // «Red» (ui_remote.rs)
             self.ui_places_side_rest(ui, &mut dropping);
         });
         if dropping.is_some() {
@@ -3227,8 +3242,6 @@ impl App {
         }
         if let Some(p) = target {
             self.go(&ctx, p);
-        } else if soon {
-            self.not_yet();
         }
     }
 
@@ -4017,6 +4030,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_session(); // WIN-81
+        self.ui_remote_exit();
     }
 }
 
@@ -4085,6 +4099,7 @@ impl App {
         self.ui_tools_poll(&ctx);
         self.ui_term_poll(&ctx);
         self.ui_look_poll(&ctx);
+        self.ui_remote_poll(&ctx);
         self.refresh_when_due(&ctx);
         self.keys(&ctx);
         self.renaming_drawn = false;
@@ -4204,6 +4219,7 @@ impl App {
         self.ui_search_windows(&ctx);
         self.ui_media_windows(&ctx);
         self.ui_tools_windows(&ctx);
+        self.ui_remote_windows(&ctx);
 
         // An edit whose row is no longer drawn has no field to end it.
         if !self.renaming_drawn {
@@ -4223,6 +4239,8 @@ mod ui_media;
 mod ui_open;
 #[path = "ui_places.rs"]
 mod ui_places;
+#[path = "ui_remote.rs"]
+mod ui_remote;
 #[path = "ui_search.rs"]
 mod ui_search;
 #[path = "ui_settings.rs"]

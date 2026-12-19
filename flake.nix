@@ -42,6 +42,9 @@
         imagemagick
         xdg-terminal-exec
         xdg-utils
+        glib # gio: servers through GVFS
+        gvfs
+        avahi # avahi-browse: servers on the network
       ];
     in {
       packages = forAll (pkgs: rec {

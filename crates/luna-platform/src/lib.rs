@@ -11,6 +11,7 @@ pub mod devices;
 pub mod perms;
 pub mod private;
 pub mod pty;
+pub mod remote;
 pub mod run;
 pub mod trashbin;
 pub mod watch;
