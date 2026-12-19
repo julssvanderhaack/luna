@@ -360,6 +360,7 @@ impl App {
         if rel.is_empty() {
             return;
         }
+        self.menu_line(ui);
         let items: Vec<(String, bool)> = picked
             .iter()
             .filter_map(|e| Some((gitmenu::relative(&repo.root, &e.path)?, e.is_dir)))

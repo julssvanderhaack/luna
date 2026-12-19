@@ -326,7 +326,9 @@ impl App {
     }
 
     /// Rows for the menu of the selection; `e` is the item under the pointer.
-    pub(super) fn ui_places_item_menu(&mut self, ui: &mut egui::Ui, e: &Entry) {
+    /// MNU-18 to 20: «Abrir la carpeta que lo contiene», «Destacar» and
+    /// «Etiqueta ▸».
+    pub(super) fn ui_places_item_marks(&mut self, ui: &mut egui::Ui, e: &Entry) {
         // The view is being drawn: `shown` is not at hand, the selection is.
         let mut paths: Vec<PathBuf> = self.selection.paths().cloned().collect();
         paths.sort();
@@ -344,7 +346,11 @@ impl App {
             self.acts.push(super::Act::UiPlaces(Act::Star(!all)));
         }
         self.ui_places_tag_menu(ui, &paths);
-        if one && e.is_dir && self.menu_row(ui, "bookmark", self.t("Añadir a marcadores"), "Ctrl+D", true) {
+    }
+
+    /// MNU-28.
+    pub(super) fn ui_places_item_bookmark(&mut self, ui: &mut egui::Ui, e: &Entry) {
+        if self.selection.len() == 1 && e.is_dir && self.menu_row(ui, "bookmark", self.t("Añadir a marcadores"), "Ctrl+D", true) {
             self.acts.push(super::Act::UiPlaces(Act::AddBookmark(e.path.clone())));
         }
     }

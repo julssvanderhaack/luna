@@ -299,6 +299,9 @@ fn sid_05_06_26_bookmarks() {
     let uri = format!("file://{}", w.dir.display());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{uri}\n"));
     // From the menu of a folder.
+    // A folder's whole menu (MNU-01 to 29) is taller than the tests' 600 px.
+    w.h.set_size(egui::vec2(900.0, 800.0));
+    w.h.step();
     w.click("sub", NONE);
     menu(&mut w, "sub", "Añadir a marcadores");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{uri}\n{uri}/sub\n"));

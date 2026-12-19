@@ -600,7 +600,9 @@ impl App {
     }
 
     /// Rows for the menu of the selection; `e` is the item under the pointer.
-    pub(super) fn ui_tools_item_menu(&mut self, ui: &mut egui::Ui, e: &Entry) {
+    /// MNU-13, 14: «Imagen ▸» and «Acciones ▸», at the end of the rows
+    /// that open.
+    pub(super) fn ui_tools_item_open_rows(&mut self, ui: &mut egui::Ui, e: &Entry) {
         let picked = self.menu_selection(e);
         let here = !self.in_trash();
         // MNU-32: all of them images ImageMagick takes.
@@ -611,7 +613,12 @@ impl App {
         // ACT-05: always there.
         let types: Vec<(String, bool)> = picked.iter().map(|e| (kind::mime(e).to_string(), e.is_dir)).collect();
         self.tools_submenu(ui, actions::menu_texts(self.lang)[0], |app, ui| app.actions_menu(ui, &types));
-        self.menu_line(ui);
+    }
+
+    /// MNU-23 to 26: extract, compress, decrypt, compress and encrypt.
+    pub(super) fn ui_tools_item_file_rows(&mut self, ui: &mut egui::Ui, e: &Entry) {
+        let picked = self.menu_selection(e);
+        let here = !self.in_trash();
         if here && picked.iter().any(App::is_archive) {
             if self.menu_row(ui, "folder", self.t("Extraer aquí"), "", true) {
                 self.acts.push(super::Act::UiTools(Act::ExtractHere));
@@ -631,7 +638,12 @@ impl App {
                 self.acts.push(super::Act::UiTools(Act::Encrypt));
             }
         }
-        if here {
+    }
+
+    /// MNU-36: a line and «Git ▸», inside a repository.
+    pub(super) fn ui_tools_item_git(&mut self, ui: &mut egui::Ui, e: &Entry) {
+        if !self.in_trash() {
+            let picked = self.menu_selection(e);
             self.git_item_menu(ui, &picked);
         }
     }

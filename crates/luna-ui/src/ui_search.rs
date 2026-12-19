@@ -186,12 +186,17 @@ impl App {
     }
 
     /// Rows for the menu of the selection; `e` is the item under the pointer.
-    pub(super) fn ui_search_item_menu(&mut self, ui: &mut egui::Ui, e: &Entry) {
+    /// MNU-18, for the results of a search.
+    pub(super) fn ui_search_item_reveal(&mut self, ui: &mut egui::Ui, e: &Entry) {
         let one = self.selection.len() == 1;
         if one && self.search.results.is_some() && self.menu_row(ui, "open", self.t("Abrir la carpeta que lo contiene"), "", true) {
             self.acts.push(super::Act::UiSearch(Act::Reveal(e.path.clone())));
         }
-        // MNU-08.
+    }
+
+    /// MNU-08.
+    pub(super) fn ui_search_item_dupes(&mut self, ui: &mut egui::Ui, e: &Entry) {
+        let one = self.selection.len() == 1;
         if one && e.is_dir && !self.in_trash() && self.menu_row(ui, "search", self.t("Buscar duplicados…"), "", true) {
             self.acts.push(super::Act::UiSearch(Act::Dupes(e.path.clone())));
         }

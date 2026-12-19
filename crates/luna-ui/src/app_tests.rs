@@ -1007,10 +1007,12 @@ fn key_shift_f10_and_the_menu_key_open_the_menus() {
     assert!(w.app().key_menu.is_none());
     // An item selected: its menu, by it.
     w.click("b.txt", Modifiers::NONE);
+    w.h.hover_at(egui::pos2(880.0, 590.0)); // the pointer far from it
+    w.h.step();
     w.key(Modifiers::NONE, Key::Menu);
     w.h.get_by_label("Renombrar…");
     let row = w.h.get_by_label("b.txt").rect();
-    let menu = w.h.get_by_label("Renombrar…").rect();
+    let menu = w.h.get_by_label("Cortar").rect();
     assert!(menu.top() >= row.top() && menu.top() < row.bottom() + 120.0, "{row:?} {menu:?}");
     // It works like the one of the mouse: F2 from it renames b.txt.
     w.h.get_by_label("Renombrar…").click();
@@ -1079,4 +1081,35 @@ fn pan_43_a_column_is_made_wider_by_its_edge() {
     // Choosing an item still works: the edge did not take its clicks.
     w.click("sub", NONE);
     w.until("the column", |a| a.shown.len() == 3);
+}
+
+#[test]
+fn mnu_01_to_29_the_rows_of_a_files_menu_in_order() {
+    let mut w = window("menu-orden", 2, &["a.txt", "b.txt"]);
+    w.h.set_size(egui::vec2(900.0, 800.0));
+    w.h.step();
+    w.click("a.txt", NONE);
+    w.h.get_by_label("a.txt").click_secondary();
+    w.h.step();
+    w.h.step();
+    let order = [
+        "Acciones",
+        "Cortar",
+        "Copiar",
+        "Copiar la ruta",
+        "Destacar",
+        "Etiqueta",
+        "Mover a",
+        "Copiar a",
+        "Renombrar…",
+        "Mover a la papelera",
+        "Eliminar definitivamente",
+        "Comprimir…",
+        "Crear enlace",
+        "Propiedades",
+    ];
+    let tops: Vec<f32> = order.iter().map(|label| w.h.get_by_label(label).rect().top()).collect();
+    for (pair, tops) in order.windows(2).zip(tops.windows(2)) {
+        assert!(tops[0] < tops[1], "«{}» before «{}»", pair[0], pair[1]);
+    }
 }

@@ -3612,12 +3612,11 @@ impl App {
                     self.acts.push(Act::OpenInOther(e.path.clone()));
                 }
             }
+            // MNU-05 to 09, 13, 14: the rest of what opens.
             self.ui_open_after_open(ui);
-            // MNU-22: several at once, in batch (REN-01).
-            let rename = if one { "Renombrar…" } else { "Renombrar en lote…" };
-            if self.menu_row(ui, "edit", self.t(rename), "F2", !self.in_trash()) {
-                self.acts.push(Act::Rename);
-            }
+            self.ui_search_item_dupes(ui, e);
+            self.ui_admin_item_rows(ui, e);
+            self.ui_tools_item_open_rows(ui, e);
             self.menu_line(ui);
             if self.menu_row(ui, "cut", self.t("Cortar"), "Ctrl+X", !self.in_trash()) {
                 self.acts.push(Act::Cut);
@@ -3633,22 +3632,31 @@ impl App {
             if self.menu_row(ui, "crumbs", self.t("Copiar la ruta"), "Ctrl+Mayús+C", true) {
                 self.acts.push(Act::CopyPaths);
             }
-            if self.menu_row(ui, "open", self.t("Crear enlace"), "", !self.ui_places_no_new()) {
-                self.acts.push(Act::Link);
-            }
+            self.ui_search_item_reveal(ui, e);
+            self.ui_places_item_marks(ui, e);
+            // MNU-21: «Mover a ▸» and «Copiar a ▸», after a line.
             self.ui_open_item_menu(ui, e);
-            self.ui_places_item_menu(ui, e);
-            self.ui_admin_item_rows(ui, e);
-            self.ui_search_item_menu(ui, e);
-            self.ui_media_item_menu(ui, e);
-            self.ui_tools_item_menu(ui, e);
             self.menu_line(ui);
+            // MNU-22: several at once, in batch (REN-01).
+            let rename = if one { "Renombrar…" } else { "Renombrar en lote…" };
+            if self.menu_row(ui, "edit", self.t(rename), "F2", !self.in_trash()) {
+                self.acts.push(Act::Rename);
+            }
             if self.menu_row(ui, "trash", self.t("Mover a la papelera"), "Supr", true) {
                 self.acts.push(Act::TrashSelected);
             }
             if self.menu_row(ui, "cancel", self.t("Eliminar definitivamente"), "Mayús+Supr", true) {
                 self.acts.push(Act::DeleteForGood);
             }
+            // MNU-23 to 28.
+            self.menu_line(ui);
+            self.ui_tools_item_file_rows(ui, e);
+            if self.menu_row(ui, "open", self.t("Crear enlace"), "", !self.ui_places_no_new()) {
+                self.acts.push(Act::Link);
+            }
+            self.ui_places_item_bookmark(ui, e);
+            self.ui_media_item_menu(ui, e);
+            self.ui_tools_item_git(ui, e); // MNU-36
             self.ui_open_item_menu_end(ui);
         });
         self.key_menu_shown(Some(&e.path), shown.is_some());
