@@ -57,6 +57,9 @@ pub(super) struct State {
     shortcuts: bool,
     /// The row of the header's editor that is chosen (SET-15).
     row: usize,
+    /// SET-15: the row being dragged to another place, and where it would go.
+    dragging_row: Option<usize>,
+    drop_row: Option<usize>,
     /// The text of «Orden:» while it is being written (SET-21).
     terminal: Option<String>,
     /// The icon theme in use, to load another only when it changes.
@@ -552,32 +555,67 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_min_size(vec2(360.0, 300.0));
                     ui.set_max_width(360.0);
-                    for (i, item) in layout.iter().enumerate() {
-                        let name = toolbar::name(item);
-                        ui.horizontal(|ui| {
-                            if item == "|" {
-                                ui.add_space(22.0);
-                            } else if name == "path" || name == "menu" {
-                                let mut on = true;
-                                ui.add_enabled(false, egui::Checkbox::without_text(&mut on))
-                                    .on_disabled_hover_text(self.t("Siempre visible; se puede mover"));
-                            } else {
-                                let mut on = !toolbar::hidden(item);
-                                if ui.add(egui::Checkbox::without_text(&mut on)).changed() {
+                    // One row under another (the frame would take the
+                    // left-to-right of the line it is in).
+                    ui.with_layout(egui::Layout::top_down(Align::Min), |ui| {
+                        let mut rows: Vec<Rect> = Vec::new();
+                        for (i, item) in layout.iter().enumerate() {
+                            let name = toolbar::name(item);
+                            let shown = ui.horizontal(|ui| {
+                                if item == "|" {
+                                    ui.add_space(22.0);
+                                } else if name == "path" || name == "menu" {
+                                    let mut on = true;
+                                    ui.add_enabled(false, egui::Checkbox::without_text(&mut on))
+                                        .on_disabled_hover_text(self.t("Siempre visible; se puede mover"));
+                                } else {
+                                    let mut on = !toolbar::hidden(item);
+                                    if ui.add(egui::Checkbox::without_text(&mut on)).changed() {
+                                        let mut l = layout.clone();
+                                        l[i] = if on { name.to_string() } else { format!("-{name}") };
+                                        next = Some((l.clone(), Some(l[i].clone())));
+                                    }
+                                }
+                                let mut label = ui.selectable_label(i == row, self.spelled_out(&ctx, &self.toolbar_name(item)));
+                                if item == "|" {
+                                    label = label.on_hover_text(self.t("Lo que hay debajo va en otro grupo"));
+                                }
+                                let label = label.interact(Sense::drag());
+                                if label.clicked() {
+                                    self.ui_settings.row = i;
+                                }
+                                if label.drag_started() {
+                                    self.ui_settings.dragging_row = Some(i);
+                                    self.ui_settings.row = i;
+                                }
+                            });
+                            rows.push(shown.response.rect);
+                        }
+                        // SET-15: a row is dragged to its new place; a line shows
+                        // where it would go.
+                        if let Some(from) = self.ui_settings.dragging_row {
+                            // Where it would go is kept while the pointer is known:
+                            // when the button goes up, it may be gone.
+                            if let Some(pointer) = ui.ctx().pointer_latest_pos() {
+                                let to = rows.iter().position(|r| pointer.y < r.center().y).unwrap_or(rows.len());
+                                let y = rows.get(to).map_or_else(|| rows.last().map_or(0.0, |r| r.bottom()), |r| r.top());
+                                ui.painter().hline(ui.min_rect().x_range(), y, Stroke::new(2.0, c(self.theme.accent)));
+                                self.ui_settings.drop_row = Some(to);
+                            }
+                            if !ui.input(|i| i.pointer.primary_down()) {
+                                self.ui_settings.dragging_row = None;
+                                let to = self.ui_settings.drop_row.take().unwrap_or(from);
+                                let to = if to > from { to - 1 } else { to };
+                                if to != from && from < layout.len() {
                                     let mut l = layout.clone();
-                                    l[i] = if on { name.to_string() } else { format!("-{name}") };
-                                    next = Some((l.clone(), Some(l[i].clone())));
+                                    let item = l.remove(from);
+                                    l.insert(to.min(l.len()), item.clone());
+                                    self.ui_settings.row = to;
+                                    next = Some((l, Some(item)));
                                 }
                             }
-                            let mut label = ui.selectable_label(i == row, self.spelled_out(&ctx, &self.toolbar_name(item)));
-                            if item == "|" {
-                                label = label.on_hover_text(self.t("Lo que hay debajo va en otro grupo"));
-                            }
-                            if label.clicked() {
-                                self.ui_settings.row = i;
-                            }
-                        });
-                    }
+                        }
+                    });
                 });
             ui.vertical(|ui| {
                 let moved = |to: usize| {
@@ -615,7 +653,7 @@ impl App {
         }
         self.note_text(
             ui,
-            "De arriba abajo = de izquierda a derecha. Marca para mostrar y usa las separaciones para formar grupos (con el estilo «Iconos juntos» cada grupo va unido).",
+            "De arriba abajo = de izquierda a derecha. Arrastra para mover, marca para mostrar y usa las separaciones para formar grupos (con el estilo «Iconos juntos» cada grupo va unido). Clic derecho sobre la barra para cambios rápidos.",
         );
     }
 

@@ -113,6 +113,31 @@ fn set_15_the_editor_of_the_header() {
         "menu | back forward up | path | search",
         "a separator at the end is dropped (SET-06)"
     );
+    // Dragged: «Buscar» taken up above «Atrás».
+    let (from, to) = (w.h.get_by_label("Buscar").rect().center(), w.h.get_by_label("Atrás").rect());
+    let to = egui::pos2(to.center().x, to.top() + 2.0);
+    w.h.hover_at(from);
+    w.h.step();
+    w.h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: NONE,
+    });
+    w.h.step();
+    for part in [0.2, 0.5, 0.8, 1.0] {
+        w.h.hover_at(from + (to - from) * part);
+        w.h.step();
+    }
+    w.h.event(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: NONE,
+    });
+    w.h.step();
+    w.h.step();
+    assert_eq!(layout(&w), "menu | search back forward up | path");
 }
 
 #[test]
