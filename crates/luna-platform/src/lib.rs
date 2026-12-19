@@ -7,6 +7,9 @@
 
 pub mod admin;
 pub mod apps;
+pub mod chooser;
+#[cfg(all(target_os = "linux", feature = "chooser"))]
+pub mod chooser_bus;
 pub mod clipboard;
 pub mod devices;
 pub mod perms;

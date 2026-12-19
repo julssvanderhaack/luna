@@ -307,3 +307,64 @@ fn cho_18_20_21_the_chooser_line() {
     assert_eq!(set_enabled("", true), "[preferred]\norg.freedesktop.impl.portal.FileChooser=luna\n");
     assert_eq!(set_enabled("", false), "\n");
 }
+
+#[test]
+fn a_request_goes_to_the_dialog_and_comes_back_the_same() {
+    let request = Request {
+        kind: Kind::Save,
+        title: "Guardar\ncomo \\ algo".into(),
+        options: Options {
+            multiple: false,
+            directory: false,
+            filters: vec![images(), texts()],
+            current_filter: Some("Textos".into()),
+            current_name: "nota.txt".into(),
+            current_folder: Some(p("/tmp/una carpeta")),
+            current_file: Some(p("/tmp/una carpeta/ñandú.txt")),
+            accept_label: "Guardar".into(),
+            files: vec!["a b".into(), "c".into()],
+        },
+    };
+    assert_eq!(Request::decode(&request.encode()), Some(request.clone()));
+    let open = Request {
+        kind: Kind::Open,
+        title: String::new(),
+        options: Options {
+            multiple: true,
+            directory: true,
+            ..Default::default()
+        },
+    };
+    assert_eq!(Request::decode(&open.encode()), Some(open));
+    assert_eq!(Request::decode("title x\n"), None, "no kind");
+    assert_eq!(Request::decode("kind open\nwhat 1\n"), None, "a line not understood");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_text_gets_through() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff\xfe"));
+    let request = Request {
+        kind: Kind::Open,
+        title: String::new(),
+        options: Options {
+            current_folder: Some(odd.clone()),
+            ..Default::default()
+        },
+    };
+    assert_eq!(Request::decode(&request.encode()).unwrap().options.current_folder, Some(odd));
+}
+
+#[test]
+fn cho_04_the_answer_of_the_dialog() {
+    let answer = Answer {
+        uris: vec!["file:///tmp/a%20b".into(), "file:///tmp/c".into()],
+        filter: Some(1),
+    };
+    let text = format!("algo que imprimió otra biblioteca\n{}", answer.encode());
+    assert_eq!(Answer::decode(&text), Some(answer));
+    // Cut short (the window was closed or killed): cancelled.
+    assert_eq!(Answer::decode("luna-chooser uri file:///tmp/a\n"), None);
+    assert_eq!(Answer::decode(""), None);
+}

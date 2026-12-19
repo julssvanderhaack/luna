@@ -375,6 +375,177 @@ pub fn uris(paths: &[PathBuf]) -> Vec<String> {
     paths.iter().map(|p| crate::admin::url(p)).collect()
 }
 
+// ---- from the service to the dialog and back ----
+
+/// One request, as the service hands it to the window that shows it
+/// (`luna-rs --chooser-dialog`, which reads it on its standard input).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub kind: Kind,
+    pub title: String,
+    pub options: Options,
+}
+
+/// What the window answers when accepted: the URIs (CHO-04) and the
+/// filter chosen, by its place in `Options::filters`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    pub uris: Vec<String>,
+    pub filter: Option<usize>,
+}
+
+/// Text on one line: `\` and the line's end escaped.
+fn esc(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r")
+}
+
+fn unesc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+/// A path as the hexadecimal of its bytes: any byte gets through.
+fn hex_path(p: &Path) -> String {
+    p.as_os_str().as_encoded_bytes().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+}
+
+impl Request {
+    /// One `key value` per line.
+    pub fn encode(&self) -> String {
+        let o = &self.options;
+        let kind = match self.kind {
+            Kind::Open => "open",
+            Kind::Save => "save",
+            Kind::SaveFiles => "savefiles",
+        };
+        let mut out = format!("kind {kind}\ntitle {}\n", esc(&self.title));
+        out += &format!("multiple {}\ndirectory {}\n", u8::from(o.multiple), u8::from(o.directory));
+        for f in &o.filters {
+            out += &format!("filter {}\n", esc(&f.name));
+            for r in &f.rules {
+                let (kind, pattern) = r.to_wire();
+                out += &format!("rule {kind} {}\n", esc(&pattern));
+            }
+        }
+        if let Some(c) = &o.current_filter {
+            out += &format!("current_filter {}\n", esc(c));
+        }
+        out += &format!("current_name {}\n", esc(&o.current_name));
+        if let Some(p) = &o.current_folder {
+            out += &format!("current_folder {}\n", hex_path(p));
+        }
+        if let Some(p) = &o.current_file {
+            out += &format!("current_file {}\n", hex_path(p));
+        }
+        out += &format!("accept_label {}\n", esc(&o.accept_label));
+        for n in &o.files {
+            out += &format!("file {}\n", hex_path(Path::new(n)));
+        }
+        out
+    }
+
+    /// None if the kind is missing or a line is not understood.
+    pub fn decode(text: &str) -> Option<Request> {
+        let mut kind = None;
+        let mut title = String::new();
+        let mut o = Options::default();
+        let path = |v: &str| unhex(v).and_then(|b| bytes_path(&b));
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+            match key {
+                "kind" => {
+                    kind = Some(match value {
+                        "open" => Kind::Open,
+                        "save" => Kind::Save,
+                        "savefiles" => Kind::SaveFiles,
+                        _ => return None,
+                    })
+                }
+                "title" => title = unesc(value),
+                "multiple" => o.multiple = value == "1",
+                "directory" => o.directory = value == "1",
+                "filter" => o.filters.push(Filter {
+                    name: unesc(value),
+                    rules: Vec::new(),
+                }),
+                "rule" => {
+                    let (k, pattern) = value.split_once(' ').unwrap_or((value, ""));
+                    let rule = Rule::from_wire(k.parse().ok()?, &unesc(pattern))?;
+                    o.filters.last_mut()?.rules.push(rule);
+                }
+                "current_filter" => o.current_filter = Some(unesc(value)),
+                "current_name" => o.current_name = unesc(value),
+                "current_folder" => o.current_folder = Some(path(value)?),
+                "current_file" => o.current_file = Some(path(value)?),
+                "accept_label" => o.accept_label = unesc(value),
+                "file" => o.files.push(path(value)?.into_os_string()),
+                _ => return None,
+            }
+        }
+        Some(Request {
+            kind: kind?,
+            title,
+            options: o,
+        })
+    }
+}
+
+/// Every line of the answer starts so, to tell it from anything else a
+/// library might print.
+const ANSWER: &str = "luna-chooser";
+
+impl Answer {
+    pub fn encode(&self) -> String {
+        let mut out = String::new();
+        if let Some(f) = self.filter {
+            out += &format!("{ANSWER} filter {f}\n");
+        }
+        for u in &self.uris {
+            out += &format!("{ANSWER} uri {}\n", esc(u));
+        }
+        out + &format!("{ANSWER} ok\n")
+    }
+
+    /// None (cancelled) unless the answer ends in `ok`.
+    pub fn decode(text: &str) -> Option<Answer> {
+        let mut answer = Answer::default();
+        let mut ok = false;
+        for line in text.lines() {
+            let Some(rest) = line.strip_prefix(ANSWER).and_then(|r| r.strip_prefix(' ')) else {
+                continue;
+            };
+            let (key, value) = rest.split_once(' ').unwrap_or((rest, ""));
+            match key {
+                "filter" => answer.filter = value.parse().ok(),
+                "uri" => answer.uris.push(unesc(value)),
+                "ok" => ok = true,
+                _ => {}
+            }
+        }
+        ok.then_some(answer)
+    }
+}
+
 // ---- turning it on (CHO-17 to 21) ----
 
 /// CHO-17: the desktop's name: the first part of `XDG_CURRENT_DESKTOP`,

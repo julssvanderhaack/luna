@@ -135,8 +135,12 @@ looked over and corrected.
   as root**: the tests use a stand-in, and overnight nobody may raise a
   polkit prompt. Jenny should read `luna-platform/src/admin.rs` and try it
   before it is relied on.
-- **OPEN, for Jenny — the file chooser portal** needs a D-Bus library.
-  zbus (pure Rust, no system library) would add 26 crates to Cargo.lock.
-  Not added overnight; only the logic is written. The settings tick stays
-  out until the service exists: on without a service it would break the
-  open/save dialogs of every other program.
+- **The file chooser portal uses zbus** (Jenny chose it on 2026-12-19):
+  pure Rust, 26 crates more in Cargo.lock, none moved; tokio as its runtime
+  (it was in the lock already; async-io would bring 32). Behind the feature
+  `chooser`, Linux only. One process per dialog (`--chooser-dialog`, request
+  on stdin, answer on stdout), because winit allows one event loop per
+  process and a windowless service cannot host windows. The settings tick
+  only edits the preferences file and is shown only when the portal and
+  service files exist: it never installs them with pkexec nor restarts the
+  user's portal, so its note says it counts from the next session.

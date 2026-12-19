@@ -20,5 +20,7 @@ luna-ui = { path = "../luna-ui", default-features = false }
 [features]
 # CLP-01: the clip of a song in the preview (needs the system's sound
 # library to build: ALSA on Linux).
-default = ["sound"]
+default = ["sound", "chooser"]
 sound = ["luna-ui/sound"]
+# CHO-01: `luna-rs --chooser`, the desktop's file chooser (Linux; pure Rust).
+chooser = ["luna-ui/chooser"]

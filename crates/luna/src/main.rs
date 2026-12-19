@@ -11,6 +11,14 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|a| a == "--admin-helper") {
         std::process::exit(luna_ui::admin_helper());
     }
+    // CHO-01: the desktop's file chooser, started by D-Bus; and the window
+    // of each of its requests. No main window.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--chooser") {
+        std::process::exit(luna_ui::chooser());
+    }
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--chooser-dialog") {
+        std::process::exit(luna_ui::chooser_dialog());
+    }
     let mut start: Vec<PathBuf> = Vec::new();
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {

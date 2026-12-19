@@ -575,6 +575,7 @@ pub struct App {
     ui_look: ui_look::State,
     ui_remote: ui_remote::State,
     ui_admin: ui_admin::State,
+    ui_chooser: ui_chooser::State,
 }
 
 impl App {
@@ -736,6 +737,7 @@ impl App {
             ui_look: Default::default(),
             ui_remote: Default::default(),
             ui_admin: Default::default(),
+            ui_chooser: Default::default(),
             settings,
             settings_file,
         };
@@ -1074,7 +1076,7 @@ impl App {
         let mut top: Vec<Entry> = self
             .ui_search_source()
             .iter()
-            .filter(|e| self.filter.accepts(e) && cut.is_none_or(|cut| cut.accepts(e)))
+            .filter(|e| self.filter.accepts(e) && cut.is_none_or(|cut| cut.accepts(e)) && self.ui_chooser_shows(e))
             .cloned()
             .collect();
         sort::sort(&mut top, self.order, &self.names);
@@ -1159,7 +1161,7 @@ impl App {
     fn activate(&mut self, ctx: &egui::Context, e: &Entry) {
         if e.is_dir {
             self.go(ctx, e.path.clone());
-        } else {
+        } else if !self.ui_chooser_files(ctx, std::slice::from_ref(&e.path)) {
             self.ui_open_files(ctx, vec![e.path.clone()]); // PAN-23, APP-10
         }
     }
@@ -2093,7 +2095,9 @@ impl App {
                 files.push(e.path.clone());
             }
         }
-        self.ui_open_files(ctx, files);
+        if !self.ui_chooser_files(ctx, &files) {
+            self.ui_open_files(ctx, files);
+        }
     }
 
     /// KEY-17: the name of the selected item becomes a text field.
@@ -4210,6 +4214,9 @@ impl App {
     /// One frame of the window. Apart from `eframe`, so that the tests can
     /// draw it with no screen.
     fn frame(&mut self, ui: &mut egui::Ui) {
+        if self.ui_chooser.dialog.is_some() {
+            return self.ui_chooser_frame(ui); // CHO-07: the dialog's own
+        }
         let ctx = ui.ctx().clone();
         self.window_w = ui.max_rect().width();
         if self.window_w >= 720.0 {
@@ -4384,6 +4391,8 @@ impl App {
 mod panes;
 #[path = "ui_admin.rs"]
 mod ui_admin;
+#[path = "ui_chooser.rs"]
+mod ui_chooser;
 #[path = "ui_look.rs"]
 mod ui_look;
 #[path = "ui_media.rs"]

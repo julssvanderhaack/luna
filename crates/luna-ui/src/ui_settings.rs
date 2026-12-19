@@ -681,6 +681,7 @@ impl App {
             ui,
             "Acciones propias: los programas ejecutables de la carpeta de acciones salen en el menú contextual (Acciones) y reciben los archivos seleccionados. El ejemplo de esa carpeta explica cómo limitarlas a ciertos tipos.",
         );
+        self.ui_chooser_setting(ui); // SET-19
     }
 
     /// SET-20.

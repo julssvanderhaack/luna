@@ -231,6 +231,9 @@ impl App {
 
     /// WIN-42: a new tab, always at the end; in the background unless told.
     pub(super) fn new_tab(&mut self, ctx: &egui::Context, path: PathBuf, activate: bool) {
+        if self.ui_chooser_go(ctx, &path) {
+            return; // CHO-09
+        }
         let pane = self.open_pane(ctx, path);
         self.tabs.push(Some(Tab {
             pane,
@@ -403,6 +406,9 @@ impl App {
     /// no split yet, it opens in the one there was, and the new one, on the
     /// folder it started from, is left active.
     pub(super) fn open_in_other(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if self.ui_chooser_go(ctx, &path) {
+            return; // CHO-09
+        }
         if self.other.is_none() {
             self.toggle_split(ctx);
         }

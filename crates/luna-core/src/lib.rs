@@ -22,6 +22,7 @@ pub mod i18n;
 pub mod i18n_errors;
 mod i18n_tools;
 mod i18n_ui_admin;
+mod i18n_ui_chooser;
 mod i18n_ui_media;
 mod i18n_ui_open;
 mod i18n_ui_places;

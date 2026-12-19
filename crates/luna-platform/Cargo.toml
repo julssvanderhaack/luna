@@ -34,3 +34,16 @@ rustix = { version = "1", default-features = false, features = ["std", "fs", "pr
 [target.'cfg(target_os = "linux")'.dependencies]
 # setpriority for the search thread (SRCH-07), without writing unsafe ourselves.
 rustix = { version = "1", default-features = false, features = ["std", "process", "thread"] }
+# CHO-01 to 05: the system's file chooser, served on the session bus. Pure
+# Rust; its blocking API on the tokio that is already among the crates
+# (fewer new ones than async-io).
+zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api"], optional = true }
+
+[features]
+# CHO: `luna-rs --chooser` and the setting that turns it on (Linux only).
+chooser = ["dep:zbus"]
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The tests talk to their own service over a socket pair, never the bus.
+zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api", "p2p"] }
+tokio = { version = "1", default-features = false, features = ["net"] }
