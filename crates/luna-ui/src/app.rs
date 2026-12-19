@@ -304,6 +304,7 @@ enum Act {
     UiTools(ui_tools::Act),
     UiTerm(ui_term::Act),
     UiRemote(ui_remote::Act),
+    UiAdmin(ui_admin::Act),
 }
 
 /// What a job is for, which decides where its result is recorded.
@@ -317,6 +318,8 @@ enum Purpose {
     Redo {
         what: String,
     },
+    /// OPS-71: it touched an administrator's folder, and is not undone.
+    Admin,
 }
 
 /// Stands in for the system's trash in the tests, which must not fill the
@@ -561,6 +564,7 @@ pub struct App {
     ui_term: ui_term::State,
     ui_look: ui_look::State,
     ui_remote: ui_remote::State,
+    ui_admin: ui_admin::State,
 }
 
 impl App {
@@ -569,6 +573,7 @@ impl App {
     pub fn new(ctx: &egui::Context, folders: Vec<PathBuf>) -> App {
         // CLI-02: the addresses are connected to once the window is up.
         let (addresses, folders): (Vec<PathBuf>, Vec<PathBuf>) = folders.into_iter().partition(|f| ui_remote::is_address(f));
+        let (admins, folders): (Vec<PathBuf>, Vec<PathBuf>) = folders.into_iter().partition(|f| ui_admin::is_admin_arg(f));
         let mut folders = folders.into_iter();
         let start = folders.next();
         let restore = start.is_none();
@@ -583,6 +588,7 @@ impl App {
         app.system_clip = luna_platform::clipboard::Clipboard::new();
         app.watch_theme(ctx); // THM-12
         app.ui_remote_later(addresses);
+        app.ui_admin_later(admins); // ADM-20
         app
     }
 
@@ -718,6 +724,7 @@ impl App {
             ui_term: Default::default(),
             ui_look: Default::default(),
             ui_remote: Default::default(),
+            ui_admin: Default::default(),
             settings,
             settings_file,
         };
@@ -887,8 +894,8 @@ impl App {
     fn request(&mut self, ctx: &egui::Context) {
         self.generation += 1;
         let path = self.path.clone();
-        if self.ui_places_request(ctx, &path) {
-            return; // a virtual place, or the trash
+        if self.ui_places_request(ctx, &path) || self.ui_admin_request(ctx, &path) {
+            return; // a virtual place, the trash, or root's folder
         }
         self.free = luna_platform::free_space(&path);
         let (generation, tx, ctx) = (self.generation, self.tx.clone(), ctx.clone());
@@ -1122,7 +1129,9 @@ impl App {
     }
 
     fn go_up(&mut self, ctx: &egui::Context) {
-        let up = if self.ui_places_up_home() {
+        let up = if let Some(up) = self.ui_admin_up() {
+            up // PAN-04: in root's folders
+        } else if self.ui_places_up_home() {
             self.home.clone()
         } else {
             self.path.parent().map(Path::to_owned)
@@ -1388,6 +1397,7 @@ impl App {
 
     fn run_acts(&mut self, ctx: &egui::Context) {
         for act in std::mem::take(&mut self.acts) {
+            let Some(act) = self.ui_admin_take(ctx, act) else { continue }; // ADM-21 to 31
             match act {
                 Act::Open(e) => {
                     // PAN-19: opening a file of the selection opens every
@@ -1463,6 +1473,7 @@ impl App {
                 Act::UiTools(act) => self.ui_tools_act(ctx, act),
                 Act::UiTerm(act) => self.ui_term_act(ctx, act),
                 Act::UiRemote(act) => self.ui_remote_act(ctx, act),
+                Act::UiAdmin(act) => self.ui_admin_act(ctx, act),
             }
         }
     }
@@ -1566,6 +1577,9 @@ impl App {
 
     /// OPS-02: each job on a thread of its own; the window never waits.
     fn start_job(&mut self, ctx: &egui::Context, request: Request, purpose: Purpose) {
+        if self.ui_admin_job(ctx, &request) {
+            return; // OPS-70: root's folders, through the helper
+        }
         let control = Arc::new(Control::default());
         let (ask_tx, asks) = channel::<(Conflict, Sender<Answer>)>();
         let (over_tx, over) = channel();
@@ -1644,6 +1658,7 @@ impl App {
         let mut told = false;
         match purpose {
             Purpose::Plain if request.kind == Kind::Delete => {}
+            Purpose::Admin => {}
             Purpose::Plain => self.history.record(step(pairs(false))),
             Purpose::Undo { what } => {
                 self.history.undone(step(pairs(true)));
@@ -1802,6 +1817,9 @@ impl App {
     /// DND-05, DND-06, DND-09: the keys held when letting go decide.
     fn dropped(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>, folder: PathBuf, modifiers: egui::Modifiers) {
         let Some(first) = paths.first() else { return };
+        if self.ui_admin_dropped(ctx, &paths, &folder, modifiers) {
+            return; // OPS-54: root's files are copied, or moved with Shift
+        }
         if self.ui_places_dropped(&paths, &folder) {
             return; // on Destacados, a tag, Recientes or the bookmarks
         }
@@ -2154,8 +2172,8 @@ impl App {
         if typed.is_empty() {
             return;
         }
-        if self.ui_places_typed(ctx, &typed) {
-            return; // VIRT-01: a virtual place
+        if self.ui_places_typed(ctx, &typed) || self.ui_admin_typed(ctx, &typed) {
+            return; // VIRT-01: a virtual place; ADM-20: root's folder
         }
         if typed.contains("://") && !typed.starts_with("file://") {
             self.ui_remote_connect(ctx, &typed); // servers (REM-07)
@@ -2208,7 +2226,8 @@ impl App {
         if self.asking.is_some() || self.confirm_delete.is_some() || self.confirm_trash.is_some() {
             return;
         }
-        if self.ui_term_keys(ctx)
+        if self.ui_admin_keys(ctx)
+            || self.ui_term_keys(ctx)
             || self.ui_settings_keys(ctx)
             || self.ui_open_keys(ctx)
             || self.ui_places_keys(ctx)
@@ -2816,7 +2835,11 @@ impl App {
         let (enabled, checked, tip) = match item {
             "back" => (!self.back.is_empty(), false, "Atrás (Alt+←)"),
             "forward" => (!self.forward.is_empty(), false, "Adelante (Alt+→)"),
-            "up" => (self.path.parent().is_some(), false, "Carpeta superior (Alt+↑)"),
+            "up" => (
+                self.path.parent().is_some() && self.ui_admin_up() != Some(None),
+                false,
+                "Carpeta superior (Alt+↑)",
+            ),
             "search" => (true, self.filter_open, "Buscar (Ctrl+F)"),
             _ => return, // a separator: only air
         };
@@ -2866,6 +2889,9 @@ impl App {
     /// PATH-08: «Carpeta personal» and what hangs from it, or the disk and
     /// every folder down to here.
     fn crumbs(&self) -> Vec<Crumb> {
+        if let Some(crumbs) = self.ui_admin_crumbs() {
+            return crumbs; // PATH-08: «Administrador» and root's folders
+        }
         if let Some(place) = self.ui_places_crumb() {
             return vec![place]; // VIRT-02: a virtual place or the trash, by its name
         }
@@ -3336,7 +3362,9 @@ impl App {
         }
         self.ui_places_bar(ui); // VIRT-18
         if let Some(message) = self.central_message() {
+            let area = ui.available_rect_before_wrap();
             ui.centered_and_justified(|ui| ui.label(RichText::new(message).color(c(self.theme.fg_dim)).size(15.0)));
+            self.ui_admin_button(ui, area); // PAN-51
             return;
         }
         // A click on the empty part of the view drops the selection; the
@@ -3374,8 +3402,8 @@ impl App {
         // MNU-41, the part of it there is.
         egui::Popup::context_menu(&empty).show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            if self.ui_places_trash_folder_menu(ui) {
-                return; // OPS-80: in the trash, only «Vaciar papelera»
+            if self.ui_places_trash_folder_menu(ui) || self.ui_admin_folder_menu(ui) {
+                return; // OPS-80: in the trash, only «Vaciar papelera»; ADM-22
             }
             self.undo_rows(ui);
             self.menu_line(ui);
@@ -3404,6 +3432,7 @@ impl App {
             }
             self.ui_open_folder_menu(ui);
             self.ui_places_folder_menu(ui);
+            self.ui_admin_folder_rows(ui);
             self.ui_search_folder_menu(ui);
             self.ui_media_folder_menu(ui);
             self.ui_tools_folder_menu(ui);
@@ -3488,8 +3517,8 @@ impl App {
         }
         egui::Popup::context_menu(resp).show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            if self.ui_places_trash_item_menu(ui) {
-                return; // OPS-80: what the trash's items offer
+            if self.ui_places_trash_item_menu(ui) || self.ui_admin_item_menu(ui, e) {
+                return; // OPS-80: what the trash's items offer; OPS-82
             }
             let one = self.selection.len() == 1;
             if !self.ui_open_open_row(ui) && self.menu_row(ui, "open", self.t("Abrir"), "Intro", true) {
@@ -3529,6 +3558,7 @@ impl App {
             }
             self.ui_open_item_menu(ui, e);
             self.ui_places_item_menu(ui, e);
+            self.ui_admin_item_rows(ui, e);
             self.ui_search_item_menu(ui, e);
             self.ui_media_item_menu(ui, e);
             self.ui_tools_item_menu(ui, e);
@@ -4106,6 +4136,7 @@ impl App {
         self.ui_term_poll(&ctx);
         self.ui_look_poll(&ctx);
         self.ui_remote_poll(&ctx);
+        self.ui_admin_poll(&ctx);
         self.refresh_when_due(&ctx);
         self.keys(&ctx);
         self.renaming_drawn = false;
@@ -4226,6 +4257,7 @@ impl App {
         self.ui_media_windows(&ctx);
         self.ui_tools_windows(&ctx);
         self.ui_remote_windows(&ctx);
+        self.ui_admin_windows(&ctx);
 
         // An edit whose row is no longer drawn has no field to end it.
         if !self.renaming_drawn {
@@ -4237,6 +4269,8 @@ impl App {
 
 #[path = "panes.rs"]
 mod panes;
+#[path = "ui_admin.rs"]
+mod ui_admin;
 #[path = "ui_look.rs"]
 mod ui_look;
 #[path = "ui_media.rs"]

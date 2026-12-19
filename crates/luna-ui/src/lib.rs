@@ -11,6 +11,12 @@ mod look;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+/// ADM-04: `luna-rs --admin-helper`, the helper pkexec starts as root for
+/// the administrator's folders. No window; the exit code.
+pub fn admin_helper() -> i32 {
+    luna_platform::admin::serve_stdio()
+}
+
 /// Opens the window with a tab on each folder of `start` (with none, the
 /// last session or the user's home) and returns when it closes.
 pub fn run(start: Vec<PathBuf>) -> Result<(), String> {

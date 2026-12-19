@@ -283,6 +283,18 @@ impl App {
         self.load_preview(ctx);
     }
 
+    /// PAN-27 in an administrator's folder: the read-only copy of one
+    /// file, with no walking to the others (ui_admin.rs).
+    pub(in crate::app) fn ui_media_preview_copy(&mut self, ctx: &egui::Context, e: Entry) {
+        if self.ui_media.preview.is_some() {
+            return;
+        }
+        let owner = ctx.content_rect().size();
+        let (w, h) = pv::window_size(Some((owner.x as u32, owner.y as u32)));
+        self.ui_media.preview = Some(Preview::new(e, (w as f32, h as f32)));
+        self.load_preview(ctx);
+    }
+
     pub(super) fn close_preview(&mut self) {
         self.ui_media.player.stop();
         self.ui_media.preview = None;

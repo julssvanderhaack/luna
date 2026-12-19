@@ -119,3 +119,16 @@ looked over and corrected.
   requirement gives it none): then «El servidor no contestó a tiempo.».
 - **flake.nix**: `glib` (gio), `gvfs` and `avahi` added to the helper
   programs at the end of the package's PATH, as the C++ Luna's package has.
+- **Administrator folders use a helper of Luna's own**, not GVFS's
+  `admin://`: `pkexec <luna-rs> --admin-helper`, started once, asked over
+  its standard input for a fixed list of operations (list, stat, remove,
+  rename, make folder/file, link, copy a regular file, set mode and date,
+  give to the user). No password passes through Luna. **It was never run
+  as root**: the tests use a stand-in, and overnight nobody may raise a
+  polkit prompt. Jenny should read `luna-platform/src/admin.rs` and try it
+  before it is relied on.
+- **OPEN, for Jenny — the file chooser portal** needs a D-Bus library.
+  zbus (pure Rust, no system library) would add 26 crates to Cargo.lock.
+  Not added overnight; only the logic is written. The settings tick stays
+  out until the service exists: on without a service it would break the
+  open/save dialogs of every other program.

@@ -202,7 +202,7 @@ impl App {
 
     /// WIN-06: the name of a place, for the window's title and the tabs.
     pub(super) fn place_name(&self, path: &Path) -> String {
-        if let Some(name) = self.ui_places_name(path) {
+        if let Some(name) = self.ui_places_name(path).or_else(|| self.ui_admin_name(path)) {
             name // VIRT-02
         } else if Some(path) == self.home.as_deref() {
             self.t("Carpeta personal").to_string()
@@ -498,8 +498,8 @@ impl App {
             .tabs
             .iter()
             .map(|slot| match slot {
-                Some(tab) => tab.first().to_string_lossy().into_owned(),
-                None => first.to_string_lossy().into_owned(),
+                Some(tab) => luna_core::admin::for_session(tab.first()).to_string_lossy().into_owned(),
+                None => luna_core::admin::for_session(&first).to_string_lossy().into_owned(),
             })
             .collect();
         self.settings.set_list("session/tabs", &tabs);

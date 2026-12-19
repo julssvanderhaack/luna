@@ -73,6 +73,9 @@ impl App {
 
     /// MOD-21: lists a folder under the panel's, in another thread.
     fn request_sub(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if self.ui_admin_sub(ctx, &path) {
+            return; // root's folders
+        }
         let (generation, tx, ctx) = (self.generation, self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
             let result = luna_core::list_dir(&path).map_err(|e| e.to_string());

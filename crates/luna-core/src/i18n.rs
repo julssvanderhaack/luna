@@ -62,6 +62,7 @@ pub fn tr(lang: Lang, es: &'static str) -> &'static str {
         .chain(crate::i18n_ui_tools::EN)
         .chain(crate::i18n_ui_term::EN)
         .chain(crate::i18n_ui_remote::EN)
+        .chain(crate::i18n_ui_admin::EN)
         .find(|(k, _)| *k == es)
         .map(|(_, v)| *v)
         .unwrap_or(es)

@@ -650,6 +650,31 @@ impl App {
         }
     }
 
+    /// OPS-82: «Copiar a ▸» alone, for the items of an administrator's
+    /// folder (ui_admin.rs).
+    pub(super) fn ui_open_copy_to_menu(&mut self, ui: &mut egui::Ui, sources: Vec<PathBuf>) {
+        self.ui_open_submenu(ui, "copy", self.t("Copiar a"), move |app, ui| {
+            for group in app.ui_open_targets(&sources) {
+                for (label, dest) in group {
+                    if app.menu_row(ui, "", &label, "", true) {
+                        app.acts.push(super::Act::UiOpen(Act::Transfer {
+                            copy: true,
+                            dest,
+                            sources: sources.clone(),
+                        }));
+                    }
+                }
+                app.menu_line(ui);
+            }
+            if app.menu_row(ui, "", app.t("Elegir carpeta…"), "", true) {
+                app.acts.push(super::Act::UiOpen(Act::Choose {
+                    copy: true,
+                    sources: sources.clone(),
+                }));
+            }
+        });
+    }
+
     /// MNU-29: the last row of the menu of an item.
     pub(super) fn ui_open_item_menu_end(&mut self, ui: &mut egui::Ui) {
         self.menu_line(ui);

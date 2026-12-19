@@ -4,8 +4,10 @@
 //! Luna 1.5.1 instead of that document.
 
 pub mod actions;
+pub mod admin;
 pub mod archive;
 pub mod batch;
+pub mod chooser;
 pub mod compare;
 pub mod discovery;
 pub mod dupes;
@@ -18,6 +20,7 @@ pub mod gpg;
 pub mod group;
 pub mod i18n;
 mod i18n_tools;
+mod i18n_ui_admin;
 mod i18n_ui_media;
 mod i18n_ui_open;
 mod i18n_ui_places;

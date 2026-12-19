@@ -6,6 +6,11 @@
 use std::path::PathBuf;
 
 fn main() {
+    // ADM-04: the helper of the administrator's folders, started by
+    // pkexec. Nothing else is read: not the settings, not the window.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--admin-helper") {
+        std::process::exit(luna_ui::admin_helper());
+    }
     let mut start: Vec<PathBuf> = Vec::new();
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
