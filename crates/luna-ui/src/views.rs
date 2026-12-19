@@ -215,7 +215,13 @@ impl App {
         self.across = rows;
         self.page_rows = rows;
         let current = self.selection.current().and_then(|c| shown.iter().position(|e| e.path == c));
-        egui::ScrollArea::horizontal().auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
+        // «Desplazamiento»: this view scrolls sideways, and it is that offset
+        // the folder keeps for when one comes back to it.
+        let mut area = egui::ScrollArea::horizontal().auto_shrink([false, false]);
+        if let Some(x) = self.ui_search_scroll_back() {
+            area = area.horizontal_scroll_offset(x);
+        }
+        let scrolled = area.show_viewport(ui, |ui, viewport| {
             ui.set_min_size(vec2(count as f32 * cell.x, rows as f32 * cell.y));
             let origin = ui.min_rect().min;
             let place = |i: usize| Rect::from_min_size(origin + vec2((i / rows) as f32 * cell.x, (i % rows) as f32 * cell.y), cell);
@@ -258,6 +264,7 @@ impl App {
                 }
             }
         });
+        self.ui_search_scrolled(scrolled.state.clamped_offset().x);
         self.shown = shown;
     }
 
@@ -290,7 +297,11 @@ impl App {
                             .max_rect(rect.shrink2(vec2(2.0, 0.0)))
                             .layout(egui::Layout::top_down(Align::Min)),
                     );
-                    egui::ScrollArea::vertical().id_salt(("columna", column)).auto_shrink([false, false]).show_rows(
+                    // Each folder keeps its own place: a column that shows
+                    // another folder starts at its top, not where the one
+                    // before it was left.
+                    let folder = if column == 0 { Some(&self.path) } else { self.chain.get(column - 1) };
+                    egui::ScrollArea::vertical().id_salt(("columna", folder)).auto_shrink([false, false]).show_rows(
                         &mut child,
                         row_h,
                         rows.len(),

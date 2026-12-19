@@ -298,36 +298,40 @@ fn pan_61_typing_in_the_view() {
     assert_eq!(w.selected(), "a.txt");
 }
 
+/// «Desplazamiento», in the list (it scrolls down) and in the compact view
+/// (it scrolls sideways).
 #[test]
 fn scroll_kept_per_folder_going_back() {
-    let names: Vec<String> = (0..80).map(|i| format!("f{i:02}.txt")).chain(["sub/s.txt".to_string()]).collect();
-    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let mut w = window("scroll", 2, &refs);
-    w.key(NONE, Key::End);
-    w.h.step();
-    let dir = w.dir.clone();
-    let offset = |w: &Window| w.app().ui_search.offsets.get(&dir).copied();
-    let before = offset(&w).unwrap_or(0.0);
-    assert!(before > 100.0, "{before}");
-    let ctx = w.h.ctx.clone();
-    w.app_mut().go(&ctx, dir.join("sub"));
-    w.settle();
-    w.h.step();
-    // The view of the short folder is at the top, as a new one starts.
-    assert_eq!(w.app().ui_search.offsets.get(&dir.join("sub")).copied(), Some(0.0));
-    w.key(egui::Modifiers::ALT, Key::ArrowLeft);
-    w.settle();
-    w.h.step();
-    assert_eq!(w.app().path, dir);
-    let after = offset(&w).unwrap_or(0.0);
-    assert!((after - before).abs() < 1.0, "{before} → {after}");
-    // A folder entered anew starts at the top.
-    w.app_mut().go(&ctx, dir.join("sub"));
-    w.settle();
-    w.app_mut().go(&ctx, dir.clone());
-    w.settle();
-    w.h.step();
-    assert_eq!(offset(&w), Some(0.0));
+    for mode in [2, 1] {
+        let names: Vec<String> = (0..600).map(|i| format!("f{i:03}.txt")).chain(["sub/s.txt".to_string()]).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut w = window(&format!("scroll{mode}"), mode, &refs);
+        w.key(NONE, Key::End);
+        w.h.step();
+        let dir = w.dir.clone();
+        let offset = |w: &Window| w.app().ui_search.offsets.get(&dir).copied();
+        let before = offset(&w).unwrap_or(0.0);
+        assert!(before > 100.0, "view {mode}: {before}");
+        let ctx = w.h.ctx.clone();
+        w.app_mut().go(&ctx, dir.join("sub"));
+        w.settle();
+        w.h.step();
+        // The view of the short folder is at the top, as a new one starts.
+        assert_eq!(w.app().ui_search.offsets.get(&dir.join("sub")).copied(), Some(0.0));
+        w.key(egui::Modifiers::ALT, Key::ArrowLeft);
+        w.settle();
+        w.h.step();
+        assert_eq!(w.app().path, dir);
+        let after = offset(&w).unwrap_or(0.0);
+        assert!((after - before).abs() < 1.0, "{before} → {after}");
+        // A folder entered anew starts at the top.
+        w.app_mut().go(&ctx, dir.join("sub"));
+        w.settle();
+        w.app_mut().go(&ctx, dir.clone());
+        w.settle();
+        w.h.step();
+        assert_eq!(offset(&w), Some(0.0));
+    }
 }
 
 #[test]
