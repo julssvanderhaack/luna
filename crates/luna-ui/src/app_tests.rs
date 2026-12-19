@@ -1018,3 +1018,65 @@ fn key_shift_f10_and_the_menu_key_open_the_menus() {
     w.h.step();
     assert!(w.app().renaming.is_some());
 }
+
+#[test]
+fn pan_43_a_column_is_made_wider_by_its_edge() {
+    let mut w = window("columns-width", 5, &["a.txt", "sub/dentro.txt"]);
+    let usual = w.app().column_w(0);
+    assert_eq!(usual, 230.0);
+    // The row fills its column but for 2 px each side; the edge is there.
+    let row = w.h.get_by_label("a.txt").rect();
+    let from = egui::pos2(row.right() + 1.0, row.center().y);
+    w.h.hover_at(from);
+    w.h.step();
+    w.h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: NONE,
+    });
+    w.h.step();
+    for dx in [20.0, 50.0, 80.0] {
+        w.h.hover_at(from + egui::vec2(dx, 0.0));
+        w.h.step();
+    }
+    let to = from + egui::vec2(80.0, 0.0);
+    w.h.event(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: NONE,
+    });
+    w.h.step();
+    w.h.step();
+    assert_eq!(w.app().column_w(0), usual + 80.0);
+    assert_eq!(w.app().column_w(1), usual, "only that one");
+    assert!(w.h.get_by_label("a.txt").rect().width() > row.width() + 79.0);
+    // Never narrower than 120 px.
+    w.app_mut().column_ws = vec![Some(300.0)];
+    w.h.step();
+    let row = w.h.get_by_label("a.txt").rect();
+    let from = egui::pos2(row.right() + 1.0, row.center().y);
+    w.h.hover_at(from);
+    w.h.step();
+    w.h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: NONE,
+    });
+    w.h.step();
+    w.h.hover_at(from - egui::vec2(400.0, 0.0));
+    w.h.step();
+    w.h.event(egui::Event::PointerButton {
+        pos: from - egui::vec2(400.0, 0.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: NONE,
+    });
+    w.h.step();
+    assert_eq!(w.app().column_w(0), 120.0);
+    // Choosing an item still works: the edge did not take its clicks.
+    w.click("sub", NONE);
+    w.until("the column", |a| a.shown.len() == 3);
+}

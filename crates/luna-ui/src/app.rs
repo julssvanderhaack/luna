@@ -542,6 +542,10 @@ pub struct App {
     /// KEY-63: what a touchpad has scrolled with Ctrl and is not a level yet.
     wheel_zoom: f32,
     col_layout: ColLayout,
+    /// PAN-43: the widths the user gave the columns view's columns by
+    /// dragging their edge, by place; the others have the usual one. Not
+    /// kept from one run to the next.
+    column_ws: Vec<Option<f32>>,
     list_zoom: usize,
     size_iec: bool,
     dates: DateStyle,
@@ -714,6 +718,7 @@ impl App {
             icon_zoom: zoom("view/iconZoom", 2, ICON_SIZES.len() - 1),
             wheel_zoom: 0.0,
             col_layout: ColLayout::default(),
+            column_ws: Vec::new(),
             list_zoom: zoom("view/listZoom", 1, LIST_ICON_SIZES.len() - 1),
             size_iec: settings.bool("view/sizeIEC", false),
             dates: DateStyle::from_setting(settings.int("view/dateFormat", 0)),

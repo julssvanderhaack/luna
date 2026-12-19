@@ -13,6 +13,8 @@ use std::collections::HashSet;
 const COMPACT_W: f32 = 260.0;
 /// PAN-43: how wide a column is.
 const COLUMN_W: f32 = 230.0;
+const COLUMN_MIN: f32 = 120.0;
+const COLUMN_MAX: f32 = 800.0;
 
 /// The tree, flat: each folder that is open is followed by what it holds.
 fn flatten(out: &mut Vec<Entry>, levels: &mut Vec<u16>, list: Vec<Entry>, depth: u16, app: &App) {
@@ -283,6 +285,12 @@ impl App {
         self.shown = shown;
     }
 
+    /// PAN-43: how wide the column at `column` is: what the user gave it,
+    /// or the usual width grown with the text (THM-22).
+    pub(super) fn column_w(&self, column: usize) -> f32 {
+        self.column_ws.get(column).copied().flatten().unwrap_or(COLUMN_W * self.view_text() / TEXT)
+    }
+
     /// PAN-43: a column for the panel's folder and one more for each folder
     /// chosen, to the right of the one it is in.
     pub(super) fn columns_view(&mut self, ui: &mut egui::Ui) {
@@ -304,8 +312,22 @@ impl App {
             ui.horizontal_top(|ui| {
                 for column in 0..count {
                     let rows: Vec<usize> = (0..shown.len()).filter(|&i| levels[i] as usize == column).collect();
-                    let (rect, _) = ui.allocate_exact_size(vec2(COLUMN_W, height - 14.0), Sense::hover());
+                    let width = self.column_w(column);
+                    let (rect, _) = ui.allocate_exact_size(vec2(width, height - 14.0), Sense::hover());
                     ui.painter().vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, c(t.muted)));
+                    // PAN-43: its right edge is a handle that makes it wider
+                    // or narrower.
+                    let edge = Rect::from_x_y_ranges(rect.right() - 4.0..=rect.right() + 2.0, rect.y_range());
+                    let handle = ui
+                        .interact(edge, egui::Id::unique(("columna-borde", column)), Sense::drag())
+                        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+                    if handle.dragged() {
+                        let to = (width + handle.drag_delta().x).clamp(COLUMN_MIN, COLUMN_MAX);
+                        if self.column_ws.len() <= column {
+                            self.column_ws.resize(column + 1, None);
+                        }
+                        self.column_ws[column] = Some(to);
+                    }
                     let mut child = ui.new_child(
                         egui::UiBuilder::new()
                             .id_salt(("columna", column))
