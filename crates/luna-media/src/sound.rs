@@ -38,7 +38,29 @@ fn open(rate: u32, shared: Arc<Shared>) -> Result<Box<dyn Output>, String> {
             Err(e) => last = e.to_string(),
         }
     }
-    Err(last)
+    // The output does not take the file's rate: its own, and the clip
+    // turned to it on the way (CLP-03).
+    let own = device.default_output_config().map_err(|e| format!("{last}; {e}"))?;
+    let (to, channels) = (own.sample_rate(), own.channels());
+    if to == rate {
+        return Err(last);
+    }
+    let config = cpal::StreamConfig {
+        channels,
+        sample_rate: to,
+        buffer_size: cpal::BufferSize::Default,
+    };
+    let mut resampler = crate::clip::Resampler::new(rate, to);
+    let stream = device
+        .build_output_stream::<f32, _, _>(
+            config,
+            move |out: &mut [f32], _| resampler.fill(out, usize::from(channels), |input| shared.fill(input, 2)),
+            |_| {},
+            None,
+        )
+        .map_err(|e| format!("{last}; {e}"))?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok(Box::new(Stream(stream)))
 }
 
 /// The [`Device`] of the system.

@@ -417,6 +417,75 @@ pub fn fade_to_silence(stereo: &mut [f32]) {
     }
 }
 
+/// CLP-03: when the output does not take the file's rate, the clip is
+/// played at the output's own: each block of the output is made from the
+/// stereo frames of the file around it, joined by a straight line. It pulls
+/// from the file exactly as many frames as it passes, so the bar and the
+/// fades see the file's rate.
+pub struct Resampler {
+    /// The file's rate and the output's: a file frame is `to` steps, an
+    /// output frame `from` (whole numbers, so no frame is lost between
+    /// blocks).
+    from: u64,
+    to: u64,
+    /// Where between `prev` and `next` the next output frame falls, in
+    /// those steps (below `to`).
+    at: u64,
+    prev: [f32; 2],
+    next: [f32; 2],
+    input: Vec<f32>,
+}
+
+impl Resampler {
+    pub fn new(from: u32, to: u32) -> Resampler {
+        Resampler {
+            from: u64::from(from.max(1)),
+            to: u64::from(to.max(1)),
+            at: 0,
+            prev: [0.0; 2],
+            next: [0.0; 2],
+            // Enough for the blocks outputs ask for, so the sound thread
+            // does not allocate.
+            input: Vec::with_capacity(32 * 1024),
+        }
+    }
+
+    /// Fills `out` (`channels` interleaved; mono gets the mean, the clip
+    /// goes to the first two, the others are silent), taking stereo file
+    /// frames from `pull`, which fills what it is given.
+    pub fn fill(&mut self, out: &mut [f32], channels: usize, pull: impl FnOnce(&mut [f32])) {
+        let channels = channels.max(1);
+        let frames = out.len() / channels;
+        let need = ((self.at + frames as u64 * self.from) / self.to) as usize;
+        self.input.clear();
+        self.input.resize(need * 2, 0.0);
+        pull(&mut self.input);
+        let mut taken = 0;
+        for frame in out.chunks_exact_mut(channels) {
+            let t = (self.at as f64 / self.to as f64) as f32;
+            let l = self.prev[0] + (self.next[0] - self.prev[0]) * t;
+            let r = self.prev[1] + (self.next[1] - self.prev[1]) * t;
+            if channels == 1 {
+                frame[0] = (l + r) / 2.0;
+            } else {
+                frame[0] = l;
+                frame[1] = r;
+                frame[2..].fill(0.0);
+            }
+            self.at += self.from;
+            while self.at >= self.to {
+                self.at -= self.to;
+                self.prev = self.next;
+                if let Some(lr) = self.input.get(taken * 2..taken * 2 + 2) {
+                    self.next = [lr[0], lr[1]];
+                }
+                taken += 1;
+            }
+        }
+        out[frames * channels..].fill(0.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,6 +550,49 @@ mod tests {
         assert!(!short.args_lossy().contains(&"-ss".to_string()));
         assert!(!short.args_lossy().contains(&"-ar".to_string()));
         assert!(short.args_lossy().contains(&"10.000".to_string()));
+    }
+
+    /// CLP-03: from 44.1 kHz to 48 kHz and back, in blocks of any size:
+    /// as many file frames are pulled as the time played, a steady sound
+    /// stays steady, and a ramp stays a ramp.
+    #[test]
+    fn clp_03_resampling_when_the_output_wants_another_rate() {
+        let mut up = Resampler::new(44_100, 48_000);
+        let (mut pulled, mut made, mut next) = (0usize, Vec::new(), 0usize);
+        for block in [480, 1024, 7, 333, 4096, 2060] {
+            let mut out = vec![9.0; block * 2];
+            up.fill(&mut out, 2, |input| {
+                for lr in input.as_chunks_mut::<2>().0 {
+                    let v = next as f32;
+                    lr.copy_from_slice(&[v, -v]);
+                    next += 1;
+                }
+                pulled += input.len() / 2;
+            });
+            made.extend_from_slice(&out);
+        }
+        let played = made.len() / 2;
+        let expected = played as f64 * 44_100.0 / 48_000.0;
+        assert!((pulled as f64 - expected).abs() < 1.0, "{pulled} pulled for {expected}");
+        // A ramp: once started (two frames from the silence before the
+        // first), each step is 44100/48000 of one.
+        let left: Vec<f32> = made.as_chunks::<2>().0.iter().map(|f| f[0]).collect();
+        for w in left[3..].windows(2) {
+            assert!((w[1] - w[0] - 0.91875).abs() < 1e-3, "{w:?}");
+        }
+        assert!(made.as_chunks::<2>().0.iter().all(|f| f[0] == -f[1]));
+        // Down, to mono and to four channels: a steady sound stays it.
+        for channels in [1, 4] {
+            let mut down = Resampler::new(96_000, 44_100);
+            let mut out = vec![0.0; 1000 * channels];
+            for _ in 0..3 {
+                down.fill(&mut out, channels, |input| input.fill(0.5));
+            }
+            for frame in out.chunks_exact(channels) {
+                assert!((frame[0] - 0.5).abs() < 1e-6, "{frame:?}");
+                assert!(frame[2.min(channels)..].iter().all(|s| *s == 0.0));
+            }
+        }
     }
 
     fn audio(channels: u32, rate: u32) -> Stream {
