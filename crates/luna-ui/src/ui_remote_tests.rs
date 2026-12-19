@@ -283,6 +283,26 @@ fn rem_06_sid_24_28_the_mounts_in_the_sidebar() {
     assert_eq!(w.app().ui_remote.commands, [vec!["gio", "mount", "sftp://julio@example.org:2222/"]]);
     w.app_mut().ui_remote.commands.clear();
     w.app_mut().ui_remote.connecting = None;
+    // SID-26: its menu renames it (the label goes in the file) and takes it out.
+    let file = w.dir.parent().unwrap().join("bookmarks");
+    w.h.get_by_label("example.org:2222").click_secondary();
+    w.h.step();
+    w.h.step();
+    w.button("Renombrar marcador…");
+    w.h.step();
+    let (path, _, _) = w.app_mut().ui_places.renaming.take().expect("the dialog");
+    w.app_mut().ui_places.renaming = Some((path, "  El servidor ".to_string(), false));
+    w.h.step();
+    w.key(NONE, egui::Key::Enter);
+    w.h.step();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "sftp://julio@example.org:2222/ El servidor\n");
+    w.h.get_by_label("El servidor").click_secondary();
+    w.h.step();
+    w.h.step();
+    w.button("Quitar marcador");
+    w.h.step();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+    assert!(w.h.query_by_label("El servidor").is_none());
     // «Desconectar» of the menu: unmounted, the folder stays.
     w.h.get_by_label("julio@example.org (SSH)").click_secondary();
     w.h.step();

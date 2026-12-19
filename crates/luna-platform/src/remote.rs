@@ -258,6 +258,50 @@ pub fn unmount(uri: &str) -> Result<(), String> {
 /// REM-06, SID-28: «Añadir a marcadores» of a server keeps its address in
 /// the bookmarks file, at the end, once. The lines of local folders are
 /// left as they are.
+/// SID-26 for a server's bookmark: `Some(label)` gives it that label (an
+/// empty one takes it away), `None` takes the bookmark out. The other
+/// lines stay as they are.
+pub fn edit_bookmark(file: &Path, uri: &str, label: Option<&str>) -> std::io::Result<()> {
+    let old = std::fs::read_to_string(file)?;
+    let mut text = String::new();
+    for line in old.lines() {
+        if line.trim().split(' ').next() != Some(uri) {
+            text.push_str(line);
+            text.push('\n');
+            continue;
+        }
+        match label.map(str::trim) {
+            None => {}
+            Some("") => {
+                text.push_str(uri);
+                text.push('\n');
+            }
+            Some(label) => {
+                text.push_str(uri);
+                text.push(' ');
+                text.push_str(label);
+                text.push('\n');
+            }
+        }
+    }
+    write_whole(file, &text)
+}
+
+/// Whole or not at all, where a link points, as `save_bookmarks` does.
+fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let mut temp = target.clone().into_os_string();
+    temp.push(format!(".luna-{}", std::process::id()));
+    let temp = PathBuf::from(temp);
+    std::fs::write(&temp, text)?;
+    std::fs::rename(&temp, &target).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })
+}
+
 pub fn add_bookmark(file: &Path, uri: &str) -> std::io::Result<()> {
     let old = std::fs::read_to_string(file).unwrap_or_default();
     if old.lines().any(|l| l.split(' ').next() == Some(uri)) {
@@ -269,18 +313,7 @@ pub fn add_bookmark(file: &Path, uri: &str) -> std::io::Result<()> {
     }
     text.push_str(uri);
     text.push('\n');
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    // Whole or not at all, where a link points, as `save_bookmarks` does.
-    let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let mut temp = target.clone().into_os_string();
-    temp.push(format!(".luna-{}", std::process::id()));
-    let temp = PathBuf::from(temp);
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, &target).inspect_err(|_| {
-        let _ = std::fs::remove_file(&temp);
-    })
+    write_whole(file, &text)
 }
 
 /// This machine's name (DSC-04).
@@ -335,6 +368,27 @@ pub fn stop_discovery() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sid_26_a_servers_bookmark_renamed_and_taken_out() {
+        let dir = std::env::temp_dir().join(format!("luna-rs-marcadores-{}", std::process::id()));
+        let file = dir.join("bookmarks");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, "file:///home/ana/Fotos\nsftp://nas/x/\nsmb://caja/c Caja\n").unwrap();
+        edit_bookmark(&file, "sftp://nas/x/", Some("  El NAS ")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "file:///home/ana/Fotos\nsftp://nas/x/ El NAS\nsmb://caja/c Caja\n"
+        );
+        edit_bookmark(&file, "smb://caja/c", Some("")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "file:///home/ana/Fotos\nsftp://nas/x/ El NAS\nsmb://caja/c\n"
+        );
+        edit_bookmark(&file, "sftp://nas/x/", None).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "file:///home/ana/Fotos\nsmb://caja/c\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn rem_11_12_16_dsc_01_the_commands() {

@@ -862,6 +862,17 @@ impl App {
             if row.clicked() {
                 self.acts.push(super::Act::UiRemote(Act::Connect(b.uri.clone())));
             }
+            // SID-26: as Luna's, only the bookmark's own two rows.
+            egui::Popup::context_menu(&row).show(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let path = PathBuf::from(&b.uri);
+                if self.menu_row(ui, "edit", self.t("Renombrar marcador…"), "", true) {
+                    self.acts.push(super::Act::UiPlaces(super::ui_places::Act::RenameBookmark(path.clone())));
+                }
+                if self.menu_row(ui, "close", self.t("Quitar marcador"), "", true) {
+                    self.acts.push(super::Act::UiPlaces(super::ui_places::Act::RemoveBookmark(path)));
+                }
+            });
         }
     }
 

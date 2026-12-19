@@ -62,7 +62,7 @@ pub(super) struct State {
     bookmarks_file: Option<PathBuf>,
     /// SID-26: the bookmark being renamed, the name being typed, and
     /// whether the dialog has just opened.
-    renaming: Option<(PathBuf, String, bool)>,
+    pub(super) renaming: Option<(PathBuf, String, bool)>,
     /// SID-31: the bookmark being dragged, and the one it is over.
     moving: Option<PathBuf>,
     moving_over: Option<PathBuf>,
@@ -219,13 +219,19 @@ impl App {
                     self.ui_places_save_bookmarks();
                 }
             }
+            Act::RemoveBookmark(path) if is_address(&path) => self.ui_places_edit_server(&path, None),
             Act::RemoveBookmark(path) => {
                 self.bookmarks.retain(|b| b.path != path);
                 self.ui_places_save_bookmarks();
             }
             Act::RenameBookmark(path) => {
-                if let Some(b) = self.bookmarks.iter().find(|b| b.path == path) {
-                    self.ui_places.renaming = Some((path, b.label.clone(), true));
+                let uri = path.to_string_lossy();
+                let label = match self.bookmarks.iter().find(|b| b.path == path) {
+                    Some(b) => Some(b.label.clone()),
+                    None => self.server_bookmarks.iter().find(|b| b.uri == uri).map(|b| b.label.clone()),
+                };
+                if let Some(label) = label {
+                    self.ui_places.renaming = Some((path, label, true));
                 }
             }
             Act::MoveBookmark { from, before } => {
@@ -1570,6 +1576,15 @@ impl App {
         });
     }
 
+    /// SID-26 for a server's bookmark (kept as its address): renamed, or
+    /// taken out with `None`; nothing is said if the file cannot be written.
+    fn ui_places_edit_server(&mut self, uri: &Path, label: Option<&str>) {
+        if let Some(file) = self.ui_places.bookmarks_file.clone() {
+            let _ = luna_platform::remote::edit_bookmark(&file, &uri.to_string_lossy(), label);
+            self.server_bookmarks = luna_platform::server_bookmarks_in(&file);
+        }
+    }
+
     /// SID-26: «Renombrar marcador»: «Nombre:» with the name it has.
     fn ui_places_rename_dialog(&mut self, ctx: &egui::Context) {
         let Some((path, mut text, fresh)) = self.ui_places.renaming.take() else {
@@ -1613,6 +1628,7 @@ impl App {
                 });
             });
         match answer {
+            Some(true) if is_address(&path) => self.ui_places_edit_server(&path, Some(text.trim())),
             Some(true) => {
                 // Trimmed; empty or the folder's own name takes the label away.
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1683,3 +1699,8 @@ impl App {
 #[cfg(test)]
 #[path = "ui_places_tests.rs"]
 mod tests;
+
+/// A bookmark of a server is kept by its address (`sftp://…`), not a path.
+fn is_address(path: &Path) -> bool {
+    path.to_string_lossy().contains("://")
+}
