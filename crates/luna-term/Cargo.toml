@@ -1,0 +1,19 @@
+[package]
+name = "luna-term"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+luna-core.workspace = true
+luna-platform.workspace = true
+egui.workspace = true
+alacritty_terminal = { version = "0.26", default-features = false }
+polling = "3.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+eframe.workspace = true

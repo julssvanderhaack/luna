@@ -1,0 +1,32 @@
+﻿[workspace]
+resolver = "2"
+members = ["crates/luna-core", "crates/luna-platform", "crates/luna-ui", "crates/luna", "crates/luna-tools", "crates/luna-integrations", "crates/luna-term"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+luna-core = { path = "crates/luna-core" }
+luna-platform = { path = "crates/luna-platform" }
+luna-ui = { path = "crates/luna-ui" }
+luna-tools = { path = "crates/luna-tools" }
+luna-integrations = { path = "crates/luna-integrations" }
+luna-term = { path = "crates/luna-term" }
+chrono = "0.4"
+crossbeam-channel = "0.5"
+unicode-normalization = "0.1"
+notify = "9"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+egui = "0.38"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

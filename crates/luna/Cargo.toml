@@ -1,0 +1,20 @@
+﻿[package]
+name = "luna"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Luna, explorador de archivos"
+
+[[bin]]
+name = "luna"
+path = "src/main.rs"
+
+[dependencies]
+luna-ui.workspace = true
+luna-core.workspace = true
+luna-platform.workspace = true
+eframe.workspace = true
+
+
+[build-dependencies]
+embed-resource = "3"

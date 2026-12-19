@@ -1,0 +1,348 @@
+//! La cabecera, como la de Cid: en una sola fila el logo con su menú, los botones de navegar,
+//! la barra de ruta y los botones de la ventana; y debajo, con más de una carpeta abierta, la
+//! fila de las pestañas, cada una del color de lo que es.
+
+use crate::app::{display_name, Action, LunaApp};
+use crate::lineicons::{self, Icon};
+use crate::menus::{self, Menu};
+use crate::theme::{alpha, ink_on, mix};
+use crate::widgets::{flat_button, line, text_w, Look};
+use crate::winbtn::{self, Btn};
+use egui::{pos2, vec2, Align2, Color32, Id, Popup, Rect, Sense, Ui, Vec2, ViewportCommand};
+use luna_core::i18n::tr;
+use luna_core::Location;
+
+/// Entre una pestaña y la siguiente.
+const TAB_GAP: f32 = 5.0;
+
+/// El alto de la barra de arriba.
+pub fn bar_height(lk: &Look) -> f32 {
+    (lk.size * 2.9).round().max(42.0)
+}
+
+/// El alto de la fila de las pestañas.
+pub fn tabs_height(lk: &Look) -> f32 {
+    (lk.size * 2.7).round()
+}
+
+/// La fila de las pestañas cuando no caben todas.
+#[derive(Default)]
+pub struct TabScroll {
+    offset: f32,
+    /// La última que se ha llevado a la vista (la identifica su primer panel).
+    shown: u64,
+}
+
+impl LunaApp {
+    /// Arrastrar una zona libre de la cabecera mueve la ventana; el doble clic la maximiza.
+    fn title_area(&self, ui: &Ui, r: Rect, id: &str, maximized: bool) {
+        let resp = ui.interact(r, Id::unique(id), Sense::click_and_drag());
+        if resp.double_clicked() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+        } else if resp.drag_started_by(egui::PointerButton::Primary) {
+            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+    }
+
+    pub fn top_bar(&mut self, ui: &mut Ui, bar: Rect, acts: &mut Vec<Action>) {
+        let lk = self.look();
+        let ctx = ui.ctx().clone();
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        self.title_area(ui, bar, "barra-titulo", maximized);
+        let style = winbtn::Style::from_key(&self.s.window_buttons);
+        match winbtn::window_buttons(ui, bar, style, &lk, maximized) {
+            Some(Btn::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Some(Btn::Maximize) => ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized)),
+            Some(Btn::Minimize) => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+            None => {}
+        }
+
+        let h = (bar.height() - 10.0).round();
+        let tool_w = (h * 1.2).round();
+        // El icono de Luna y «Luna ▾»; en una ventana estrecha, sin el nombre.
+        let named = bar.width() >= 560.0 * lk.k();
+        let logo_w = h + 6.0 + if named { text_w(ui, "Luna", lk.bold(1.08)) + 8.0 } else { 0.0 } + 22.0;
+        let width = |it: &str| match it {
+            "menu" => logo_w,
+            "|" => TAB_GAP,
+            _ => tool_w,
+        };
+        let known = ["menu", "|", "back", "forward", "up", "path", "search"];
+        let mut items: Vec<String> = self.s.toolbar_layout.iter().filter(|x| known.contains(&x.as_str())).cloned().collect();
+        // La ruta se queda con lo que dejan los demás; si es poco, se van los botones que están
+        // también en otro sitio.
+        let (left, right) = (bar.left() + 6.0, bar.right() - style.width() - 8.0);
+        let path_room = |items: &[String]| {
+            let others: f32 = items.iter().filter(|x| *x != "path").map(|x| width(x)).sum();
+            right - left - others - 3.0 * items.len().saturating_sub(1) as f32
+        };
+        for extra in ["search", "up", "forward", "back"] {
+            if path_room(&items) < 200.0 * lk.k().min(1.5) {
+                items.retain(|x| x != extra);
+            }
+        }
+        let path_w = path_room(&items).max(60.0);
+
+        let p = self.pane();
+        let (can_back, can_forward, can_up) = (!p.back.is_empty(), !p.fwd.is_empty(), p.loc != Location::Computer);
+        let mut x = left;
+        for it in &items {
+            let w = if it == "path" { path_w } else { width(it) };
+            let r = Rect::from_min_size(pos2(x, bar.top() + 5.0), vec2(w, h));
+            x += w + 3.0;
+            let mut tool = |ui: &mut Ui, icon: Icon, tip: String, enabled: bool, act: Action| {
+                let resp = ui.interact(r, Id::unique(("herramienta", icon)), if enabled { Sense::click() } else { Sense::hover() });
+                let hot = enabled && resp.hovered();
+                if hot {
+                    ui.painter().rect_filled(r, lk.rad(h), lk.raised);
+                }
+                let color = if !enabled { mix(lk.muted, lk.pal.bg_dark, 0.55) } else if hot { lk.fg } else { mix(lk.fg, lk.muted, 0.35) };
+                lineicons::draw(ui.painter(), r.center(), lk.size * 1.2, icon, color);
+                if resp.clicked() {
+                    acts.push(act);
+                }
+                resp.on_hover_text(tip);
+            };
+            match it.as_str() {
+                "menu" => self.logo_button(ui, r, named, acts),
+                "back" => tool(ui, Icon::Left, tr("Atrás (Alt+←)"), can_back, Action::Back),
+                "forward" => tool(ui, Icon::Right, tr("Adelante (Alt+→)"), can_forward, Action::Forward),
+                "up" => tool(ui, Icon::Up, tr("Carpeta superior (Alt+↑)"), can_up, Action::Up),
+                "search" => tool(ui, Icon::Search, tr("Buscar (Ctrl+F)"), true, Action::SidebarSearch),
+                "path" => {
+                    crate::spots::mark("ruta", r);
+                    self.path_bar(ui, r, acts);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// El logo, que abre el menú de Luna.
+    fn logo_button(&mut self, ui: &mut Ui, r: Rect, named: bool, acts: &mut Vec<Action>) {
+        let lk = self.look();
+        let h = r.height();
+        crate::spots::mark("logo", r);
+        let resp = ui.interact(r, Id::unique("logo"), Sense::click());
+        let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&resp));
+        if resp.hovered() || open {
+            ui.painter().rect_filled(r, lk.rad(h), lk.raised);
+        }
+        let side = h * 0.82;
+        let tex = self.logo_texture(ui.ctx(), side);
+        let icon = Rect::from_center_size(pos2(r.left() + 6.0 + h * 0.5, r.center().y), Vec2::splat(side));
+        ui.painter().image(tex, icon, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        if named {
+            ui.painter().text(pos2(r.left() + h + 8.0, r.center().y), Align2::LEFT_CENTER, "Luna", lk.bold(1.08), lk.fg);
+        }
+        lineicons::draw(ui.painter(), pos2(r.right() - 13.0, r.center().y + 1.0), 11.0, Icon::ChevronDown, lk.muted);
+        // Debajo de la barra.
+        menus::show(&lk, Popup::menu(&resp).gap(7.0), |m| self.main_menu(m, acts));
+        if !open {
+            resp.on_hover_text(tr("Menú de Luna"));
+        }
+    }
+
+    fn main_menu(&self, m: &mut Menu, acts: &mut Vec<Action>) {
+        if m.item(tr("Pestaña nueva"), "Ctrl+T") {
+            acts.push(Action::NewTab);
+        }
+        if m.item(tr("Ventana nueva"), "Ctrl+N") {
+            acts.push(Action::NewWindow);
+        }
+        if m.item(tr("Nueva carpeta"), "Ctrl+Mayús+N") {
+            acts.push(Action::NewFolder);
+        }
+        m.sep();
+        self.undo_items(m, acts);
+        m.sep();
+        m.sub(tr("Vista"), |m| {
+            view_modes(m, self.pane().mode, acts);
+            m.sep();
+            if m.item(tr("Iconos más grandes"), "Ctrl++") {
+                acts.push(Action::Zoom(1));
+            }
+            if m.item(tr("Iconos más pequeños"), "Ctrl+−") {
+                acts.push(Action::Zoom(-1));
+            }
+            m.sep();
+            if m.check(self.tab().panes.len() > 1, tr("Vista dividida"), "F3") {
+                acts.push(Action::ToggleSplit);
+            }
+            if m.check(self.s.sidebar_visible, tr("Barra lateral"), "F9") {
+                acts.push(Action::ToggleSidebar);
+            }
+            if m.check(self.terms.open, tr("Terminal"), "F4") {
+                acts.push(Action::ToggleTerminal);
+            }
+        });
+        self.order_menus(m, self.pane().mode, acts);
+        if m.check(self.s.show_hidden, tr("Mostrar archivos ocultos"), "Ctrl+H") {
+            acts.push(Action::ToggleHidden);
+        }
+        m.sep();
+        if m.item(tr("Ir a una carpeta…"), "Ctrl+P") {
+            acts.push(Action::Jump);
+        }
+        for (name, loc) in [(tr("Recientes"), Location::Recent), (tr("Destacados"), Location::Starred), (tr("Ir a la papelera"), Location::Trash)] {
+            if m.item(name, "") {
+                acts.push(Action::Go(loc));
+            }
+        }
+        m.sep();
+        if m.item(tr("Ajustes"), "Ctrl+,") {
+            acts.push(Action::Settings);
+        }
+        if m.item(tr("Atajos de teclado"), "") {
+            acts.push(Action::Shortcuts);
+        }
+        if m.item(tr("Acerca de Luna"), "") {
+            acts.push(Action::About);
+        }
+        m.sep();
+        if m.item(tr("Salir"), "Ctrl+Q") {
+            acts.push(Action::Quit);
+        }
+    }
+
+    /// De qué color es la pestaña de un sitio: las carpetas, celestes; los discos, amarillas;
+    /// lo demás (recientes, destacados, papelera…), magenta.
+    fn tab_color(&self, loc: &Location) -> Color32 {
+        let pal = &self.pal;
+        let pick = |dark: usize, light: usize, plain: Color32| pal.ansi.map(|a| a[if pal.dark { dark } else { light }]).unwrap_or(plain);
+        match loc {
+            Location::Computer => pick(11, 3, pal.yellow),
+            Location::Dir(p) if p.parent().is_none() => pick(11, 3, pal.yellow),
+            Location::Dir(_) => pick(14, 6, pal.cyan),
+            _ => pick(13, 5, pal.magenta),
+        }
+    }
+
+    /// La fila de las pestañas. Si no caben no se encogen: la fila se desplaza (con las flechas
+    /// de los lados o con la rueda).
+    pub fn tab_row(&mut self, ui: &mut Ui, bar: Rect, acts: &mut Vec<Action>) {
+        let lk = self.look();
+        let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+        self.title_area(ui, bar, "fila-pestañas", maximized);
+        let h = (bar.height() - 8.0).round();
+        let y = bar.top() + 4.0;
+        let right = bar.right() - 8.0;
+        let names: Vec<String> = self.tabs.iter().map(|t| display_name(&t.panes[t.active].loc, &self.kf)).collect();
+        let widths: Vec<f32> = names.iter().map(|n| (text_w(ui, n, lk.bold(1.0)) + 58.0).clamp(96.0, 260.0)).collect();
+        let starts: Vec<f32> = widths
+            .iter()
+            .scan(0.0, |at, w| {
+                let start = *at;
+                *at += w + TAB_GAP;
+                Some(start)
+            })
+            .collect();
+        let total = widths.iter().sum::<f32>() + TAB_GAP * widths.len() as f32;
+        let overflow = total > (right - bar.left() - 8.0 - h - 6.0).max(60.0);
+        let arrow = vec2((h * 0.85).round(), h);
+        let clip = if overflow {
+            Rect::from_min_max(pos2(bar.left() + 6.0 + arrow.x + 4.0, bar.top()), pos2(right - arrow.x - 4.0, bar.bottom()))
+        } else {
+            Rect::from_min_max(pos2(bar.left() + 8.0, bar.top()), pos2(right, bar.bottom()))
+        };
+        let max = if overflow { (total - TAB_GAP - clip.width()).max(0.0) } else { 0.0 };
+        let shown = self.tab().panes[0].id;
+        let st = &mut self.tab_scroll;
+        if overflow {
+            if ui.rect_contains_pointer(bar) {
+                let d = ui.input(|i| i.smooth_scroll_delta());
+                st.offset -= if d.x.abs() > d.y.abs() { d.x } else { d.y };
+            }
+            for (at, icon) in [(bar.left() + 6.0, Icon::ChevronLeft), (right - arrow.x, Icon::ChevronRight)] {
+                let back = icon == Icon::ChevronLeft;
+                let r = Rect::from_min_size(pos2(at, y), arrow);
+                crate::spots::mark(if back { "pestañas-antes" } else { "pestañas-después" }, r);
+                let can = if back { st.offset > 0.5 } else { st.offset < max - 0.5 };
+                let resp = ui.interact(r, Id::unique(("pestañas", icon)), if can { Sense::click() } else { Sense::hover() });
+                if can && resp.hovered() {
+                    ui.painter().rect_filled(r, lk.rad(h), lk.raised);
+                }
+                lineicons::draw(ui.painter(), r.center(), 12.0, icon, if can { lk.fg } else { mix(lk.fg, lk.pal.bg_dark, 0.65) });
+                if resp.clicked() {
+                    // Hasta la siguiente (o la anterior) que no se ve entera.
+                    let mut ends = starts.iter().zip(&widths).map(|(a, w)| a + w - clip.width());
+                    st.offset = if back { starts.iter().rev().copied().find(|a| *a < st.offset - 1.0) } else { ends.find(|e| *e > st.offset + 1.0) }.unwrap_or(0.0);
+                }
+            }
+        }
+        // La recién elegida o abierta, a la vista.
+        if shown != st.shown {
+            st.shown = shown;
+            let (a, b) = (starts[self.cur_tab], starts[self.cur_tab] + widths[self.cur_tab]);
+            st.offset = st.offset.min(a).max(b - clip.width());
+        }
+        st.offset = st.offset.clamp(0.0, max);
+        let offset = st.offset;
+        for (i, name) in names.iter().enumerate() {
+            let r = Rect::from_min_size(pos2(clip.left() + starts[i] - offset, y), vec2(widths[i], h));
+            if r.intersects(clip) {
+                self.tab_button(ui, &lk, i, name, r, clip, acts);
+            }
+        }
+        if !overflow {
+            let plus = Rect::from_min_size(pos2(clip.left() + total + 2.0, y), vec2(h, h));
+            if flat_button(ui, &lk, plus, Id::unique("pestaña-nueva"), Icon::Plus, false).on_hover_text(tr("Pestaña nueva (Ctrl+T)")).clicked() {
+                acts.push(Action::NewTab);
+            }
+        }
+    }
+
+    /// Una pestaña: del color de lo que es, con su × si es la de ahora o se pasa por encima.
+    #[allow(clippy::too_many_arguments)]
+    fn tab_button(&self, ui: &mut Ui, lk: &Look, i: usize, name: &str, r: Rect, clip: Rect, acts: &mut Vec<Action>) {
+        let pal = &self.pal;
+        crate::spots::mark("pestaña", r);
+        let t = &self.tabs[i];
+        let color = self.tab_color(&t.panes[t.active].loc);
+        let active = i == self.cur_tab;
+        let id = Id::unique(("pestaña", t.panes[0].id));
+        let resp = ui.interact(r.intersect(clip), id, Sense::click());
+        // Sobre la × sigue siendo esta la que se señala.
+        let over = resp.contains_pointer();
+        let (bg, fg) = if active {
+            (color, ink_on(color, Some(if pal.dark { Color32::from_rgb(0x14, 0x18, 0x1a) } else { Color32::WHITE })))
+        } else if over {
+            (mix(pal.bg_dark, color, 0.45), pal.fg)
+        } else {
+            (mix(pal.bg_dark, color, 0.24), mix(pal.fg, pal.bg_dark, 0.15))
+        };
+        let p = ui.painter().with_clip_rect(clip);
+        p.rect_filled(r, lk.rad(r.height()), bg);
+        let room = r.width() - 12.0 - if active || over { 26.0 } else { 8.0 };
+        line(&p, pos2(r.left() + 12.0, r.center().y), room, name, if active { lk.bold(1.0) } else { lk.font(1.0) }, fg);
+        let close = Rect::from_center_size(pos2(r.right() - 15.0, r.center().y), Vec2::splat(20.0));
+        let mut closed = resp.middle_clicked();
+        if (active || over) && clip.contains_rect(close) {
+            crate::spots::mark("cerrar-pestaña", close);
+            let c = ui.interact(close, id.with("cerrar"), Sense::click());
+            if c.hovered() {
+                p.rect_filled(close, 4.0, alpha(fg, 56));
+            }
+            lineicons::draw(&p, close.center(), 9.0, Icon::Close, fg);
+            closed |= c.clicked();
+        }
+        if closed {
+            acts.push(Action::CloseTab(i));
+        } else if resp.clicked() {
+            acts.push(Action::SelectTab(i));
+        }
+    }
+}
+
+/// Las filas de los modos de vista, con la palomita en el de ahora.
+pub fn view_modes(m: &mut Menu, mode: i64, acts: &mut Vec<Action>) {
+    for (i, name) in view_names().iter().enumerate() {
+        if m.pick(mode == i as i64, name, &format!("Ctrl+{}", i + 1)) {
+            acts.push(Action::SetView(i as i64));
+        }
+    }
+}
+
+pub fn view_names() -> [String; 6] {
+    [tr("Iconos"), tr("Compacta"), tr("Lista"), tr("Lista detallada"), tr("Árbol"), tr("Columnas")]
+}
