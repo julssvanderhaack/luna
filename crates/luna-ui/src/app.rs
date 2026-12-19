@@ -1503,7 +1503,7 @@ impl App {
         if !paths.is_empty() && !(cut && self.in_trash()) {
             let mut published = Vec::new();
             if let Some(system) = &mut self.system_clip {
-                system.set_files(&paths);
+                system.set_files(&paths, cut);
                 published = system.files();
             }
             self.clip = Some(Clip { paths, cut, published });
@@ -1511,20 +1511,19 @@ impl App {
     }
 
     /// What Ctrl+V would paste. What Luna itself took, if the system's
-    /// clipboard still holds it (and then it knows whether it was cut);
-    /// files copied in another program, as a copy; nothing if the clipboard
-    /// has moved on to something else.
+    /// clipboard still holds it; files copied or cut in another program
+    /// (OPS-51); nothing if the clipboard has moved on to something else.
     fn pasting(&mut self) -> Option<(Vec<PathBuf>, bool)> {
         let own = self.clip.as_ref().map(|clip| (clip.paths.clone(), clip.cut));
         let Some(system) = &mut self.system_clip else { return own };
-        let files = system.files();
+        let (files, cut) = system.files_cut();
         match &self.clip {
             Some(clip) if luna_platform::clipboard::same_files(&clip.published, &files) => own,
             _ if files.is_empty() => {
                 self.clip = None;
                 None
             }
-            _ => Some((files, false)),
+            _ => Some((files, cut)),
         }
     }
 
@@ -1692,7 +1691,17 @@ impl App {
             }
         }
         self.ui_places_job_over(request, &out);
-        // A cut is forgotten only for what did move.
+        // A cut is forgotten only for what did move; when all of it did, a
+        // system clipboard still holding it is emptied, so another paste
+        // here or elsewhere does not try to move it again (OPS-52).
+        if request.kind == Kind::Move && !out.done.is_empty() {
+            if let Some(system) = &mut self.system_clip {
+                let (files, cut) = system.files_cut();
+                if cut && !files.is_empty() && files.iter().all(|f| out.done.iter().any(|d| &d.from == f)) {
+                    system.clear();
+                }
+            }
+        }
         if request.kind == Kind::Move {
             if let Some(clip) = self.clip.as_mut().filter(|clip| clip.cut) {
                 clip.paths.retain(|p| !out.done.iter().any(|d| &d.from == p));

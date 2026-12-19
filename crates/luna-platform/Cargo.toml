@@ -32,6 +32,9 @@ uzers = { version = "0.12", default-features = false }
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process", "termios"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# OPS-50, 51: whether files were cut, in the formats of GNOME and KDE; the
+# same crate and version arboard already uses on Wayland.
+wl-clipboard-rs = "0.9.5"
 # setpriority for the search thread (SRCH-07), without writing unsafe ourselves.
 rustix = { version = "1", default-features = false, features = ["std", "process", "thread"] }
 # CHO-01 to 05: the system's file chooser, served on the session bus. Pure

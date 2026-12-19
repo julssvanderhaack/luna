@@ -2057,6 +2057,7 @@ dependencies = [
  "tokio",
  "trash",
  "uzers",
+ "wl-clipboard-rs",
  "zbus",
 ]
 

@@ -144,6 +144,13 @@ looked over and corrected.
   only edits the preferences file and is shown only when the portal and
   service files exist: it never installs them with pkexec nor restarts the
   user's portal, so its note says it counts from the next session.
+- **The clipboard's cut mark through `wl-clipboard-rs`** (OPS-50, 51):
+  arboard cannot offer formats of its own, so on Wayland Luna writes the
+  clipboard with the crate arboard already uses there (same version, no
+  new crate), served from its thread. Where the compositor has no
+  data-control protocol (GNOME's Mutter) it falls back to arboard, and a
+  cut goes out as a copy. Unlike Luna 1.5.1 (FALLO 14), the clipboard is
+  emptied only once everything cut has moved.
 - **The portal's name is `luna-rs` for now** (bus name
   `org.freedesktop.impl.portal.desktop.luna_rs`, file `luna-rs.portal`),
   not Luna 1.5.1's `luna`: with both packages in one system profile the
