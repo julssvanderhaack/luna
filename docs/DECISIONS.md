@@ -108,6 +108,8 @@ looked over and corrected.
   the C++ Luna has; `makeWrapper` added for it. LibreOffice is left out.
 - **Test rig**: `raton` (luna-dnd's example) learnt the right button; keys
   are pressed with `wtype`, only inside the private headless sway.
+## 2026-12-19
+
 - **The desktop's font size is taken, for every text** (`look/uiFont`,
   THM-17, 21, 22; Jenny chose this on 2026-12-19). The first version took it
   only for the views and the sidebar, and the rest stayed at 12 px, so it
@@ -160,13 +162,11 @@ looked over and corrected.
   The Nix package installs both files; on NixOS it is listed in
   `xdg.portal.extraPortals` for D-Bus and the portal to see them.
 
-### The «no read» emblem is not dimmed
-
-Luna 1.5.1 draws the emblem at 110/255 only in Qt's disabled icon mode
-(`icons.cpp:195`). Its file items are always enabled
-(`fsmodel.cpp:1234`), so that only happens when a whole view is
-disabled, which Luna never does. Luna-rs never draws an item's icon
-disabled either, so there is nothing to dim. Disabled menu icons are
-dimmed (ICO-09). Who may read an item is decided as Luna's
-`FsModel::mayRead` does: the owner's bits, else the group's when the
-user is in that group, else the others'.
+- **The «no read» emblem is not dimmed** (ICO-09, ICO-10). Luna 1.5.1
+  draws it at 110/255 only in Qt's disabled icon mode (`icons.cpp:195`).
+  Its file items are always enabled (`fsmodel.cpp:1234`), so that only
+  happens when a whole view is disabled, which Luna never does. Luna-rs
+  never draws an item's icon disabled either, so there is nothing to dim.
+  Disabled menu icons are dimmed. Who may read an item is decided as
+  Luna's `FsModel::mayRead` does: the owner's bits, else the group's when
+  the user is in that group, else the others'.
