@@ -91,7 +91,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Trash as a place: origin and date, restore (with undo), delete for good, empty, expiry (VIRT-17 to 20, OPS-40 to 47). Missing: the real trash of the system was not tried, only one of the tests' own; on macOS it cannot be listed
 - [~] Colour tags: the menu, the dot on the item, the sidebar section, `tag:///N`; they follow renames, moves and undo (TAG). In the compact, list, tree and columns views the dot goes 6 px after the name (TAG-07); on icons also over a thumbnail or a text tile, which had none; seen in a real window in three views
 - [x] Grouping the icon view by type or date (GRP), with window tests for both (`grp_02_to_07_…`, `grp_10_…`)
-- [~] Search by name below the folder, with date and size limits («Subcarpetas», «Filtros») (SRCH, PAN-60 to 70, MOD-47 to 49). Missing: sorting results by their place (MOD-43); searches in a split window were not tried
+- [~] Search by name below the folder, with date and size limits («Subcarpetas», «Filtros») (SRCH, PAN-60 to 70, MOD-47 to 49). Sorting by Type sorts results by their place, as the column shows it (MOD-43; so do virtual places and the trash), and by Owner by the user's name, Permissions by their number. Missing: searches in a split window were not tried
 - [x] Search inside files with ripgrep («Contenido») (SRCH-18, 19); seen in a real window with the real `rg` (the window's test uses a stand-in)
 - [~] Go to a folder, Ctrl+P, with zoxide and the bookmarks; visits told to zoxide (JMP). Missing: the real zoxide was never run
 - [~] Find duplicates: the window with groups, ticks and «mover a la papelera», undoable (DUP). Missing: a double click on a row was not tested

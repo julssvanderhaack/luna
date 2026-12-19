@@ -1088,7 +1088,10 @@ impl App {
             .filter(|e| self.filter.accepts(e) && cut.is_none_or(|cut| cut.accepts(e)) && self.ui_chooser_shows(e))
             .cloned()
             .collect();
-        sort::sort(&mut top, self.order, &self.names);
+        // MOD-43: Type and Owner sort by what their columns say.
+        let kind = |e: &Entry| self.cell_text(Col::Type, e);
+        let owner = |e: &Entry| self.owner(e);
+        sort::sort_with(&mut top, self.order, &self.names, &kind, &owner);
         self.lay_out(top);
         self.selection.retain_shown(&self.shown);
     }

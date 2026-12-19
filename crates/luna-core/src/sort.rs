@@ -86,9 +86,24 @@ impl NameOrder {
 /// Sorts in place. The sort is stable: items that compare equal keep the
 /// order of the listing (MOD-41).
 pub fn sort(entries: &mut [Entry], order: Order, names: &NameOrder) {
-    // The text of each name is made once, not once per comparison.
-    let mut keyed: Vec<(String, Entry)> = entries.iter().map(|e| (e.display_name(), e.clone())).collect();
-    keyed.sort_by(|(an, a), (bn, b)| {
+    let kind = |e: &Entry| crate::kind::description(e, names.1);
+    let owner = |e: &Entry| e.uid.map(|u| u.to_string()).unwrap_or_default();
+    sort_with(entries, order, names, &kind, &owner);
+}
+
+/// MOD-43, with the texts the window shows: `kind` is the Type column's
+/// (in a search, the place of each result) and `owner` the user's name.
+/// Both are compared by the collation of names.
+pub fn sort_with(entries: &mut [Entry], order: Order, names: &NameOrder, kind: &dyn Fn(&Entry) -> String, owner: &dyn Fn(&Entry) -> String) {
+    // The text of each name, and of the column when it is a text, is made
+    // once, not once per comparison.
+    let text = |e: &Entry| match order.column {
+        Column::Type => kind(e),
+        Column::Owner => owner(e),
+        _ => String::new(),
+    };
+    let mut keyed: Vec<(String, String, Entry)> = entries.iter().map(|e| (e.display_name(), text(e), e.clone())).collect();
+    keyed.sort_by(|(an, at, a), (bn, bt, b)| {
         // Folders stay on top in both directions (MOD-42).
         if order.folders_first && a.is_dir != b.is_dir {
             return if a.is_dir { Ordering::Less } else { Ordering::Greater };
@@ -98,9 +113,8 @@ pub fn sort(entries: &mut [Entry], order: Order, names: &NameOrder) {
             Column::Size => a.sort_size().cmp(&b.sort_size()),
             Column::Modified => a.mtime.cmp(&b.mtime),
             // By what the column says, in the language it says it.
-            Column::Type => names.compare(&crate::kind::description(a, names.1), &crate::kind::description(b, names.1)),
-            Column::Permissions => crate::format::permissions(a.mode, a.is_link, a.is_dir).cmp(&crate::format::permissions(b.mode, b.is_link, b.is_dir)),
-            Column::Owner => a.uid.cmp(&b.uid),
+            Column::Type | Column::Owner => names.compare(at, bt),
+            Column::Permissions => (a.mode & 0o7777).cmp(&(b.mode & 0o7777)),
         };
         let o = by_column.then_with(|| names.compare(an, bn));
         if order.descending {
@@ -109,7 +123,7 @@ pub fn sort(entries: &mut [Entry], order: Order, names: &NameOrder) {
             o
         }
     });
-    for (slot, (_, e)) in entries.iter_mut().zip(keyed) {
+    for (slot, (_, _, e)) in entries.iter_mut().zip(keyed) {
         *slot = e;
     }
 }
@@ -200,6 +214,25 @@ mod tests {
         assert_eq!(names(&v), ["z", "b.txt", "a.png", "a.txt"]);
         sort(&mut v, by(Column::Owner), &order);
         assert_eq!(names(&v), ["z", "a.png", "a.txt", "b.txt"]);
+        // MOD-43: permissions by their number, not their letters: 0o4755
+        // (setuid, «rwsr-xr-x») after 0o755.
+        for e in &mut v {
+            e.mode = match e.display_name().as_str() {
+                "a.png" => 0o4755,
+                "a.txt" => 0o755,
+                _ => 0o700,
+            };
+        }
+        sort(&mut v, by(Column::Permissions), &order);
+        assert_eq!(names(&v), ["z", "b.txt", "a.txt", "a.png"]);
+        // The owner by the user's name, and the type by what the window
+        // says (a search's places), both by the collation of names.
+        let user = |e: &Entry| if e.uid == Some(0) { "root".to_string() } else { "ana".to_string() };
+        let place = |e: &Entry| if e.display_name() == "a.txt" { "/b".to_string() } else { "/a".to_string() };
+        sort_with(&mut v, by(Column::Owner), &order, &place, &user);
+        assert_eq!(names(&v)[3], "a.png", "root after ana");
+        sort_with(&mut v, by(Column::Type), &order, &place, &user);
+        assert_eq!(names(&v)[3], "a.txt", "/b after /a");
         assert!((0..6).all(|k| Column::from_setting(k).setting() == k));
     }
 
