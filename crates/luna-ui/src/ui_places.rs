@@ -673,6 +673,12 @@ impl App {
         None
     }
 
+    /// PRO-07, VIRT-20: where an item of the trash came from.
+    pub(super) fn ui_places_original(&self, path: &Path) -> Option<PathBuf> {
+        let map = self.ui_places.trashed.lock().ok()?;
+        map.get(path)?.original.clone()
+    }
+
     /// VIRT-03: the Type column is «Ubicación» in a virtual place.
     pub(super) fn ui_places_col_title(&self, col: Col) -> &'static str {
         if col == Col::Type && self.ui_places_virtual_here() {

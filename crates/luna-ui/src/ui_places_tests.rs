@@ -190,6 +190,8 @@ fn virt_17_to_20_the_trash_as_a_place() {
     let e = w.app().shown[0].clone();
     assert_eq!(w.app().ui_places_type(&e), Some(w.dir.to_string_lossy().into_owned()));
     assert!(w.app().ui_places_tip(&e).unwrap().contains(&*w.dir.join("b.txt").to_string_lossy()));
+    // PRO-07: what Properties show (ui_open_tests.rs).
+    assert_eq!(w.app().ui_places_original(&e.path), Some(w.dir.join("b.txt")));
     // OPS-80, OPS-43: «Restaurar» takes it back; UND-02: it can be undone.
     w.click("b.txt", NONE);
     menu(&mut w, "b.txt", "Restaurar");

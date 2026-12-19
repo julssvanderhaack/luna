@@ -525,3 +525,26 @@ fn mnu_33_open_on_another_workspace() {
         }]
     );
 }
+
+#[test]
+fn pro_07_in_the_trash_the_original_location() {
+    let mut w = window("properties-trash", 2, &["a.txt", "b.txt"]);
+    w.click("b.txt", NONE);
+    w.key(NONE, Key::Delete);
+    w.settle();
+    w.click("Papelera", NONE);
+    w.settle();
+    assert_eq!(w.shown(), "b.txt");
+    w.click("b.txt", NONE);
+    w.key(Modifiers::ALT, Key::Enter);
+    sized(&mut w);
+    assert_eq!(row(&w, "Ubicación original:"), w.dir.join("b.txt").to_string_lossy());
+    // Outside the trash there is no such row.
+    w.button("Cerrar");
+    w.key(Modifiers::ALT, Key::ArrowLeft);
+    w.settle();
+    w.click("a.txt", NONE);
+    w.key(Modifiers::ALT, Key::Enter);
+    sized(&mut w);
+    assert!(general(&w).iter().all(|r| r.0 != "Ubicación original:"));
+}

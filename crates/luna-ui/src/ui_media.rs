@@ -639,6 +639,11 @@ impl App {
         self.ui_media_icon_with(p, rect, e, &paint_texture)
     }
 
+    /// PRO-05: is the thumbnail of `e` made already?
+    pub(super) fn ui_media_thumb_ready(&self, e: &Entry) -> bool {
+        !e.is_dir && !e.broken && self.ui_media.thumbs.borrow_mut().pictures.get(&thumb::key(&e.path, e.mtime)).is_some()
+    }
+
     /// `ui_media_icon`, with `paint` drawing the thumbnail (the tiles round
     /// it and frame it, TIL-05, ui_look.rs).
     pub(super) fn ui_media_icon_with(&self, p: &Painter, rect: Rect, e: &Entry, paint: &dyn Fn(&Painter, Rect, &egui::TextureHandle)) -> bool {

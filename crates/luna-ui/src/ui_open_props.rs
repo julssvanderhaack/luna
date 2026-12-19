@@ -269,6 +269,9 @@ impl App {
             if let Some(target) = &p.first.link_target {
                 rows.push((self.t("Enlace a:").to_string(), target.to_string_lossy().into_owned(), None));
             }
+            if let Some(original) = self.ui_places_original(path) {
+                rows.push((self.t("Ubicación original:").to_string(), original.to_string_lossy().into_owned(), None));
+            }
             let date = |secs: i64| {
                 let text = format::date_long(secs, self.lang);
                 if text.is_empty() {
@@ -443,7 +446,13 @@ impl App {
     /// PRO-05, PRO-06: the icon, and the name to edit or how many there are.
     fn ui_open_props_header(&self, ui: &mut egui::Ui, p: &mut Props, todo: &mut Vec<Do>) {
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
+            // A thumbnail up to 96 × 96 once there is one, else the icon at 64.
+            let side = if p.paths.len() == 1 && self.ui_media_thumb_ready(&p.first) {
+                96.0
+            } else {
+                64.0
+            };
+            let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
             self.file_icon(ui.painter(), rect, &p.first);
             ui.vertical(|ui| {
                 if p.paths.len() == 1 {
