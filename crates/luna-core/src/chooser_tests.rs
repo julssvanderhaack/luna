@@ -30,7 +30,7 @@ fn now<'a>(here: &'a Path, selected: &'a [(PathBuf, bool)], name: &'a str) -> No
 
 #[test]
 fn cho_01_02_the_names_on_the_bus() {
-    assert_eq!(SERVICE, "org.freedesktop.impl.portal.desktop.luna");
+    assert_eq!(SERVICE, "org.freedesktop.impl.portal.desktop.luna_rs");
     assert_eq!(OBJECT, "/org/freedesktop/portal/desktop");
     assert_eq!(INTERFACE, "org.freedesktop.impl.portal.FileChooser");
     assert_eq!(IDLE.as_secs(), 120);
@@ -271,40 +271,55 @@ fn cho_17_which_preferences_file() {
 fn cho_19_20_the_files_luna_writes() {
     assert_eq!(
         portal_file(),
-        "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.luna\nInterfaces=org.freedesktop.impl.portal.FileChooser;\n"
+        "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.luna_rs\nInterfaces=org.freedesktop.impl.portal.FileChooser;\n"
     );
     assert_eq!(
         service_file(Path::new("/nix/store/x/bin/luna-rs")),
-        "[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.luna\nExec=/nix/store/x/bin/luna-rs --chooser\n"
+        "[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.luna_rs\nExec=/nix/store/x/bin/luna-rs --chooser\n"
     );
-    assert_eq!(service_name(), "org.freedesktop.impl.portal.desktop.luna.service");
+    assert_eq!(service_name(), "org.freedesktop.impl.portal.desktop.luna_rs.service");
+    assert_eq!(portal_name(), "luna-rs.portal");
+    // The file the package installs is the same one.
+    assert_eq!(include_str!("../../../data/luna-rs.portal"), portal_file());
+}
+
+#[test]
+fn the_chooser_line_of_luna_1_5_1_is_not_ours() {
+    let julio = "[preferred]\norg.freedesktop.impl.portal.FileChooser=luna;gtk\n";
+    assert!(!enabled(julio));
+    // Turning ours on puts it first and leaves his where it was.
+    assert_eq!(
+        set_enabled(julio, true),
+        "[preferred]\norg.freedesktop.impl.portal.FileChooser=luna-rs;luna;gtk\n"
+    );
+    assert_eq!(set_enabled(&set_enabled(julio, true), false), julio);
 }
 
 #[test]
 fn cho_18_20_21_the_chooser_line() {
     let before = "[preferred]\ndefault=hyprland;gtk\norg.freedesktop.impl.portal.FileChooser=folio;gtk\n";
-    let after = "[preferred]\ndefault=hyprland;gtk\norg.freedesktop.impl.portal.FileChooser=luna;folio;gtk\n";
+    let after = "[preferred]\ndefault=hyprland;gtk\norg.freedesktop.impl.portal.FileChooser=luna-rs;folio;gtk\n";
     assert!(!enabled(before) && enabled(after));
     assert_eq!(set_enabled(before, true), after);
     assert_eq!(set_enabled(after, false), before, "the example of CHO-21");
     assert_eq!(set_enabled(after, true), after, "once is enough");
     // Second in the list is not «enabled»; turning it on puts it first.
-    let second = "[preferred]\norg.freedesktop.impl.portal.FileChooser=gtk;luna\n";
+    let second = "[preferred]\norg.freedesktop.impl.portal.FileChooser=gtk;luna-rs\n";
     assert!(!enabled(second));
-    assert_eq!(set_enabled(second, true), "[preferred]\norg.freedesktop.impl.portal.FileChooser=luna;gtk\n");
+    assert_eq!(set_enabled(second, true), "[preferred]\norg.freedesktop.impl.portal.FileChooser=luna-rs;gtk\n");
     // Only Luna: the line goes away.
-    let alone = "[preferred]\norg.freedesktop.impl.portal.FileChooser=luna\n";
+    let alone = "[preferred]\norg.freedesktop.impl.portal.FileChooser=luna-rs\n";
     assert_eq!(set_enabled(alone, false), "[preferred]\n");
     // No key: at the end of [preferred], before its blank lines; other
     // sections and lines as they were.
     let other = "# mío\n[preferred]\ndefault=gtk\n\n[otra]\norg.freedesktop.impl.portal.FileChooser=gtk\n";
     assert_eq!(
         set_enabled(other, true),
-        "# mío\n[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=luna\n\n[otra]\norg.freedesktop.impl.portal.FileChooser=gtk\n"
+        "# mío\n[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=luna-rs\n\n[otra]\norg.freedesktop.impl.portal.FileChooser=gtk\n"
     );
     assert!(!enabled(other), "a key outside [preferred] is not the one");
     // No section, or no file: it is made at the end.
-    assert_eq!(set_enabled("", true), "[preferred]\norg.freedesktop.impl.portal.FileChooser=luna\n");
+    assert_eq!(set_enabled("", true), "[preferred]\norg.freedesktop.impl.portal.FileChooser=luna-rs\n");
     assert_eq!(set_enabled("", false), "\n");
 }
 

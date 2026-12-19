@@ -326,7 +326,7 @@ fn set_19_cho_18_20_21_the_tick_changes_only_the_line() {
     tick(&mut w);
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=luna;folio;gtk\n"
+        "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=luna-rs;folio;gtk\n"
     );
     tick(&mut w);
     assert_eq!(

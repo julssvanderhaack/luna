@@ -7,8 +7,12 @@
 
 use std::path::{Path, PathBuf};
 
-/// CHO-01: the names on the bus.
-pub const SERVICE: &str = "org.freedesktop.impl.portal.desktop.luna";
+/// The portal's name for Luna: its `.portal` file and its word in the
+/// portals' preferences. `luna-rs`, not Luna 1.5.1's `luna`, while both
+/// can be installed side by side (see DECISIONS.md).
+pub const PORTAL: &str = "luna-rs";
+/// CHO-01: the names on the bus (Luna 1.5.1's ends in `.luna`).
+pub const SERVICE: &str = "org.freedesktop.impl.portal.desktop.luna_rs";
 pub const OBJECT: &str = "/org/freedesktop/portal/desktop";
 pub const INTERFACE: &str = "org.freedesktop.impl.portal.FileChooser";
 /// CHO-02: it ends after this long with no dialog open.
@@ -582,6 +586,11 @@ pub fn service_file(exe: &Path) -> String {
     format!("[D-BUS Service]\nName={SERVICE}\nExec={} --chooser\n", exe.display())
 }
 
+/// The `.portal` file's name.
+pub fn portal_name() -> String {
+    format!("{PORTAL}.portal")
+}
+
 pub fn service_name() -> String {
     format!("{SERVICE}.service")
 }
@@ -609,7 +618,7 @@ fn chooser_value(text: &str) -> Option<String> {
 
 /// CHO-18: Luna is first for the chooser.
 pub fn enabled(text: &str) -> bool {
-    chooser_value(text).is_some_and(|v| split_list(&v).first().map(String::as_str) == Some("luna"))
+    chooser_value(text).is_some_and(|v| split_list(&v).first().map(String::as_str) == Some(PORTAL))
 }
 
 /// CHO-20, 21: the file with `luna` first in the chooser's line (or out
@@ -621,9 +630,9 @@ pub fn set_enabled(text: &str, on: bool) -> String {
         lines.pop();
     }
     let mut list = split_list(&chooser_value(text).unwrap_or_default());
-    list.retain(|s| s != "luna");
+    list.retain(|s| s != PORTAL);
     if on {
-        list.insert(0, "luna".to_string());
+        list.insert(0, PORTAL.to_string());
     }
     let new_line = (!list.is_empty()).then(|| format!("{INTERFACE}={}", list.join(";")));
     let (mut section, mut end, mut at) = (None, lines.len(), None);

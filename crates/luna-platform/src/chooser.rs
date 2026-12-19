@@ -18,7 +18,7 @@ pub struct Setup {
     /// `/usr/share/xdg-desktop-portal`: the system's preferences, where a
     /// user without a file of their own starts from (CHO-20).
     pub system_dir: PathBuf,
-    /// Where `luna.portal` may be (CHO-19).
+    /// Where `luna-rs.portal` may be (CHO-19).
     pub portal_dirs: Vec<PathBuf>,
     /// Where D-Bus looks for the `.service` that starts `luna-rs --chooser`.
     pub service_dirs: Vec<PathBuf>,
@@ -58,9 +58,9 @@ impl Setup {
         chooser::preferences(&self.config_dir, &self.desktop, &|p| p.exists())
     }
 
-    /// CHO-19: the portal knows Luna (`luna.portal` is installed).
+    /// CHO-19: the portal knows Luna (`luna-rs.portal` is installed).
     pub fn installed(&self) -> bool {
-        self.portal_dirs.iter().any(|d| d.join("luna.portal").is_file())
+        self.portal_dirs.iter().any(|d| d.join(chooser::portal_name()).is_file())
     }
 
     /// D-Bus can start the service: a `.service` file for it whose program

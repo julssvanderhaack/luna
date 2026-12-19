@@ -144,3 +144,11 @@ looked over and corrected.
   only edits the preferences file and is shown only when the portal and
   service files exist: it never installs them with pkexec nor restarts the
   user's portal, so its note says it counts from the next session.
+- **The portal's name is `luna-rs` for now** (bus name
+  `org.freedesktop.impl.portal.desktop.luna_rs`, file `luna-rs.portal`),
+  not Luna 1.5.1's `luna`: with both packages in one system profile the
+  same file names would clash, and the portal could not tell them apart.
+  Like the settings file, it goes back to `luna` when luna-rs takes Luna's
+  place. Turning ours on leaves a `luna` already in the line where it was.
+  The Nix package installs both files; on NixOS it is listed in
+  `xdg.portal.extraPortals` for D-Bus and the portal to see them.

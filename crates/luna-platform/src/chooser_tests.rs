@@ -30,7 +30,7 @@ fn set_19_offered_only_when_the_portal_knows_luna_and_dbus_can_start_it() {
     let dir = folder("works");
     let s = setup(&dir);
     assert!(!s.works(), "nothing installed");
-    write(&s.portal_dirs[0].join("luna.portal"), &chooser::portal_file());
+    write(&s.portal_dirs[0].join(chooser::portal_name()), &chooser::portal_file());
     assert!(s.installed() && !s.works(), "no service");
     // A service whose program is not there does not count.
     let service = s.service_dirs[1].join(chooser::service_name());
@@ -54,7 +54,7 @@ fn cho_17_20_21_turning_it_on_and_off_changes_only_the_line() {
     s.set_enabled(true, Lang::Es).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "[preferred]\ndefault=hyprland;gtk\norg.freedesktop.impl.portal.FileChooser=luna;folio;gtk\n"
+        "[preferred]\ndefault=hyprland;gtk\norg.freedesktop.impl.portal.FileChooser=luna-rs;folio;gtk\n"
     );
     assert!(s.enabled());
     s.set_enabled(false, Lang::Es).unwrap();
@@ -80,7 +80,7 @@ fn cho_17_portals_conf_when_the_desktop_has_none() {
     s.set_enabled(true, Lang::Es).unwrap();
     assert_eq!(
         std::fs::read_to_string(s.config_dir.join("portals.conf")).unwrap(),
-        "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=luna\n"
+        "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=luna-rs\n"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -93,7 +93,7 @@ fn cho_20_without_a_file_of_ones_own_the_systems_is_the_start() {
     s.set_enabled(true, Lang::Es).unwrap();
     assert_eq!(
         std::fs::read_to_string(s.config_dir.join("hyprland-portals.conf")).unwrap(),
-        "[preferred]\ndefault=hyprland;gtk\norg.freedesktop.impl.portal.FileChooser=luna\n"
+        "[preferred]\ndefault=hyprland;gtk\norg.freedesktop.impl.portal.FileChooser=luna-rs\n"
     );
     // The system's is left as it was.
     assert_eq!(

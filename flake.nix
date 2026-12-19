@@ -61,7 +61,7 @@
             filter = path: type:
               let rel = pkgs.lib.removePrefix (toString ./. + "/") (toString path);
               in builtins.any (p: rel == p || pkgs.lib.hasPrefix (p + "/") rel || pkgs.lib.hasPrefix (rel + "/") (p + "/"))
-                [ "Cargo.toml" "Cargo.lock" "crates" "i18n/luna_en_US.ts" "data/icons" "data/luna.svg" "data/luna.desktop" ];
+                [ "Cargo.toml" "Cargo.lock" "crates" "i18n/luna_en_US.ts" "data/icons" "data/luna.svg" "data/luna.desktop" "data/luna-rs.portal" ];
           };
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper ];
@@ -74,6 +74,13 @@
           postInstall = ''
             mkdir -p $out/share/luna
             cp -r data/icons $out/share/luna/icons
+            # The file chooser of the system (CHO): the portal finds Luna by
+            # its .portal file, D-Bus starts it by the .service file. Named
+            # luna-rs so they do not clash with Luna 1.5.1's.
+            install -Dm644 data/luna-rs.portal $out/share/xdg-desktop-portal/portals/luna-rs.portal
+            mkdir -p $out/share/dbus-1/services
+            printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.luna_rs\nExec=%s --chooser\n' \
+              $out/bin/luna-rs > $out/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luna_rs.service
           '';
           postFixup = ''
             patchelf --add-rpath ${pkgs.lib.makeLibraryPath (windowLibs pkgs ++ soundLibs pkgs)} $out/bin/luna-rs
