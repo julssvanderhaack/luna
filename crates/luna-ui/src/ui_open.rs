@@ -193,6 +193,14 @@ impl App {
         self.ui_open_poll_props(ctx);
     }
 
+    /// SET-13: the language changes at once, so the applications' names are
+    /// read again in it (unless they are still being read).
+    pub(super) fn ui_open_language_changed(&mut self) {
+        if self.ui_open.loading.is_none() {
+            self.ui_open.load_started = false;
+        }
+    }
+
     /// The applications, waiting for them if they are still being read
     /// (only right at the start). `None` where there is no list.
     fn ui_open_apps(&mut self) -> Option<&Apps> {

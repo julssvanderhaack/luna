@@ -190,6 +190,7 @@ impl App {
     /// What the window keeps of the settings, read again from them (SET-02,
     /// SET-04). The other way round is `save_settings`.
     pub(super) fn apply_settings(&mut self, ctx: &egui::Context) {
+        let mut relabel = false;
         let s = &self.settings;
         self.filter.show_hidden = setkeys::flag(s, "view/showHidden");
         self.order = Order {
@@ -217,6 +218,7 @@ impl App {
         if lang != self.lang {
             self.lang = lang;
             self.names = NameOrder::new(lang);
+            relabel = true;
         }
         // SET-13: the theme's own accent, unless the file names a colour.
         self.theme = theme::find(&self.themes, &theme_name);
@@ -231,6 +233,9 @@ impl App {
                 self.icons = Icons::new(&icon_theme);
             }
             self.ui_settings.icon_theme = Some(icon_theme);
+        }
+        if relabel {
+            self.ui_open_language_changed();
         }
         self.arrange_all();
     }

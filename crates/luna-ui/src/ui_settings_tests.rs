@@ -79,6 +79,20 @@ fn set_13_the_icon_theme_is_chosen_from_a_list() {
 }
 
 #[test]
+fn set_13_the_language_changes_at_once() {
+    let mut w = window("ajustes-idioma", 2, &["a.txt", "b.txt"]);
+    assert!(w.h.query_by_label("Buscar (Ctrl+F)").is_some());
+    let ctx = w.h.ctx.clone();
+    w.app_mut().settings.set("look/language", "en_US");
+    w.app_mut().settings_changed(&ctx);
+    w.h.step();
+    w.h.step();
+    // No restart: the window speaks the new language in the next frame.
+    assert!(w.h.query_by_label("Search (Ctrl+F)").is_some());
+    assert!(w.h.query_by_label("Buscar (Ctrl+F)").is_none());
+}
+
+#[test]
 fn set_15_the_editor_of_the_header() {
     let mut w = window("ajustes-barra", 2, &["a.txt"]);
     w.app_mut().open_settings(PAGE_TOOLBAR);
