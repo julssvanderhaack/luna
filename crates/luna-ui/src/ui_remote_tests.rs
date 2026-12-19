@@ -372,3 +372,26 @@ fn cli_02_addresses_given_to_the_program() {
     w.h.step();
     assert_eq!(w.app().ui_remote.commands[1], ["gio", "mount", "ftp://dos/"]);
 }
+
+/// REM-19: the folders of a server are not counted (a local one's are).
+#[test]
+fn rem_19_folders_of_a_server_are_not_counted() {
+    let mut w = window("remote-counts", 2, &["local/a.txt"]);
+    w.settle();
+    let items = |w: &Window, name: &str| w.app().shown.iter().find(|e| e.display_name() == name).and_then(|e| e.items);
+    w.until("the local folder is counted", |app| app.shown.iter().any(|e| e.items == Some(1)));
+    assert_eq!(items(&w, "local"), Some(1));
+    let root = gvfs(&mut w, &["sftp:host=example.org,user=julio"]);
+    let mount = root.join("sftp:host=example.org,user=julio");
+    std::fs::create_dir_all(mount.join("lejos")).unwrap();
+    std::fs::write(mount.join("lejos/a.txt"), b"a").unwrap();
+    let ctx = w.h.ctx.clone();
+    w.app_mut().go(&ctx, mount);
+    w.settle();
+    for _ in 0..20 {
+        w.h.step();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(w.shown(), "lejos");
+    assert_eq!(items(&w, "lejos"), None);
+}

@@ -892,6 +892,9 @@ impl App {
         }
         self.free = luna_platform::free_space(&path);
         let (generation, tx, ctx) = (self.generation, self.tx.clone(), ctx.clone());
+        // REM-19: on a server nothing is opened to tell its type and the
+        // folders are not counted.
+        let remote = self.ui_remote_is_remote(&path);
         std::thread::spawn(move || {
             let started = Instant::now();
             let result = luna_core::list_dir(&path).map_err(|e| e.to_string());
@@ -915,6 +918,9 @@ impl App {
                 return;
             }
             ctx.request_repaint();
+            if remote {
+                return;
+            }
             // MOD-08, MOD-09: the types by content, then the counts, with
             // the folder already on screen and 3 s for each at most.
             if kind::look_inside(&files, Duration::from_millis(3000)) && tx.send(Msg::Typed { generation }).is_ok() {

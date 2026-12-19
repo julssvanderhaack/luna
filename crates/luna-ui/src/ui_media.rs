@@ -543,8 +543,9 @@ impl App {
         }
         let o = self.ui_media.options;
         let size = e.size.unwrap_or(0);
-        // Remote and administrator places do not exist in this version yet.
-        let (remote, readable) = (false, true);
+        // REM-19: no thumbnails on a server. (Administrator places do not
+        // exist in this version yet.)
+        let (remote, readable) = (self.ui_remote_is_remote(&e.path), true);
         let mime = mime_of(e);
         let key = thumb::key(&e.path, e.mtime);
         let Some(folders) = self.media_folders() else {
