@@ -21,10 +21,15 @@ dirs = "6"
 open = "5"
 trash = "5"
 sysinfo = { version = "0.37", default-features = false, features = ["disk"] }
+# The integrated terminal's pty and shell (TER-05 to 08): a new session and
+# its controlling terminal need `unsafe`, which stays in that crate.
+alacritty_terminal = { version = "0.26", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 # getpwuid without writing unsafe ourselves.
 uzers = { version = "0.12", default-features = false }
+# The terminal's size, its foreground group (TER-09) and reaping its shell.
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process", "termios"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # setpriority for the search thread (SRCH-07), without writing unsafe ourselves.

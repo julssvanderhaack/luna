@@ -94,3 +94,12 @@ looked over and corrected.
   that column and the name gives or takes the room, so the edge follows the
   mouse; a title dragged past the middle of its neighbour changes places with
   it. «Nombre» always stays first (in Luna 1.5.1 it can be moved too).
+- **The integrated terminal uses the crate `alacritty_terminal`** (pure Rust:
+  the pty and the emulation). Giving the shell its own session needs `unsafe`,
+  which stays inside that crate; ours still have none outside luna-dnd.
+- **flake.nix: helper programs at the end of the package's PATH** (bsdtar,
+  7z, pdftoppm, ffmpegthumbnailer, ffprobe, udisks, findmnt, gpg, git, zoxide,
+  rg, ImageMagick, xdg-terminal-exec, xdg-utils), the same list the package of
+  the C++ Luna has; `makeWrapper` added for it. LibreOffice is left out.
+- **Test rig**: `raton` (luna-dnd's example) learnt the right button; keys
+  are pressed with `wtype`, only inside the private headless sway.

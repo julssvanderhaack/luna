@@ -33,6 +33,37 @@ impl Clipboard {
     pub fn text(&mut self) -> Option<String> {
         self.0.get_text().ok().filter(|t| !t.is_empty())
     }
+
+    pub fn set_text(&mut self, text: &str) -> bool {
+        self.0.set_text(text).is_ok()
+    }
+
+    /// TER-19: the primary selection (what is selected, pasted with the
+    /// middle button). Only Linux has one.
+    pub fn set_primary(&mut self, text: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            use arboard::{LinuxClipboardKind, SetExtLinux};
+            self.0.set().clipboard(LinuxClipboardKind::Primary).text(text).is_ok()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = text;
+            false
+        }
+    }
+
+    pub fn primary(&mut self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        {
+            use arboard::{GetExtLinux, LinuxClipboardKind};
+            self.0.get().clipboard(LinuxClipboardKind::Primary).text().ok().filter(|t| !t.is_empty())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
 }
 
 /// Are both lists the same files, in any order?

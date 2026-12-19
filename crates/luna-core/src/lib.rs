@@ -21,6 +21,7 @@ mod i18n_ui_media;
 mod i18n_ui_open;
 mod i18n_ui_places;
 mod i18n_ui_search;
+mod i18n_ui_term;
 mod i18n_ui_tools;
 pub mod images;
 pub mod jobs;

@@ -22,6 +22,27 @@
         libxi
         libxrandr
       ];
+
+      # Programs Luna starts when it needs them (thumbnails of PDF and video,
+      # archives, GnuPG, git, searching, devices, the terminal). They go at the
+      # END of its PATH, so the user's own win. The same list as the package
+      # of the C++ Luna, less what only Qt needs.
+      helperPrograms = pkgs: with pkgs; [
+        libarchive # bsdtar
+        p7zip
+        poppler-utils # pdftoppm
+        ffmpegthumbnailer
+        ffmpeg # ffprobe
+        udisks2
+        util-linux # findmnt, lsblk
+        gnupg
+        git
+        zoxide
+        ripgrep
+        imagemagick
+        xdg-terminal-exec
+        xdg-utils
+      ];
     in {
       packages = forAll (pkgs: rec {
         luna-rs = pkgs.rustPlatform.buildRustPackage {
@@ -36,7 +57,7 @@
                 [ "Cargo.toml" "Cargo.lock" "crates" "i18n/luna_en_US.ts" "data/icons" "data/luna.svg" "data/luna.desktop" ];
           };
           cargoLock.lockFile = ./Cargo.lock;
-          nativeBuildInputs = [ pkgs.pkg-config ];
+          nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper ];
           buildInputs = windowLibs pkgs;
           # The tests of git make repositories of their own with it.
           nativeCheckInputs = [ pkgs.git ];
@@ -49,6 +70,7 @@
           '';
           postFixup = ''
             patchelf --add-rpath ${pkgs.lib.makeLibraryPath (windowLibs pkgs)} $out/bin/luna-rs
+            wrapProgram $out/bin/luna-rs --suffix PATH : ${pkgs.lib.makeBinPath (helperPrograms pkgs)}
           '';
           meta = {
             description = "Luna, a file manager: the Rust rewrite";

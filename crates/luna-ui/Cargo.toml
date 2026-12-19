@@ -26,6 +26,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 resvg = { version = "0.51", default-features = false }
 # Finds the system's interface font on every platform.
 fontdb = "0.24"
+# The integrated terminal's emulation: xterm, scrollback, selection (TER-20).
+alacritty_terminal = { version = "0.26", default-features = false }
 
 [dev-dependencies]
 # Drives the window in the tests, with no screen.

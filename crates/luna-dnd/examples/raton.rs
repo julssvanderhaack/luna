@@ -79,6 +79,15 @@ mod raton {
                     pointer.button(now(), 0x110, state); // BTN_LEFT
                     pointer.frame();
                 }
+                // The right button, pressed and let go: the menu of what is under it.
+                "derecho" => {
+                    for state in [wl_pointer::ButtonState::Pressed, wl_pointer::ButtonState::Released] {
+                        pointer.button(now(), 0x111, state); // BTN_RIGHT
+                        pointer.frame();
+                        queue.roundtrip(&mut State)?;
+                        std::thread::sleep(Duration::from_millis(40));
+                    }
+                }
                 "esperar" => {
                     queue.roundtrip(&mut State)?;
                     std::thread::sleep(Duration::from_millis(number(i + 1) as u64));

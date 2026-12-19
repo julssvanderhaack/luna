@@ -62,7 +62,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Drag and drop inside the window (DND-01 to 06, 09): the selection onto a folder of the view or of the sidebar moves it, copies it with Ctrl or to another disk, links it with Ctrl+Shift, and sends it to the trash on the trash; Esc leaves it. Missing: the sidebar's drop was not tried (the tests drag inside the view)
 - [~] Drag and drop with other programs — **the open risk of egui, see RUST-PLAN.md**. Done: files another program lets go over the window are taken, where the toolkit tells of them (X11, Windows and macOS, by winit; a test feeds them in, no real drop was tried). On Wayland both directions are done by `crates/luna-dnd` (`wl_data_device`; the one crate with `unsafe`) and were tried between two luna-rs windows in a headless sway. Missing: dragging **out** on Windows and macOS; a picture under the pointer outside the window; trying against Nautilus, Dolphin and browsers on niri, Hyprland, GNOME and KDE
 - [~] Menu of an item and menu of the folder (MNU-01 to 41): open with, terminal here, «Mover a ▸» and «Copiar a ▸» with recent places and a folder chooser, tags, starred, properties are there. Missing: the rows are not yet in the full order of MNU; the menu key / Shift+F10
-- [~] All the shortcuts of the table (KEY-01 to 67), checked one by one against the code on 2026-12-19; the mouse's back and forward buttons and Ctrl+wheel added then. Missing: F4 (KEY-30, there is no integrated terminal yet) and the two-finger swipe (KEY-65)
+- [~] All the shortcuts of the table (KEY-01 to 67), checked one by one against the code on 2026-12-19; the mouse's back and forward buttons and Ctrl+wheel added then. Missing: the two-finger swipe (KEY-65)
 - [~] Links: «Crear enlace» in the menu and Ctrl+Shift when dragging, with undo (OPS-32, UND). Missing: «Abrir la carpeta del destino»; on Windows making links asks for a privilege or developer mode (not tried)
 
 ## 2. The rest of the window
@@ -78,7 +78,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [~] Open with: files open with the default application of their type, those of one application together; the «Abrir con» submenu, «Otra aplicación…» with «usar siempre» (APP). Missing: never tried against the real applications of a desktop, only a made-up list in the tests; nothing on Windows and macOS beyond the system's own opening
 - [~] Programs and scripts: the question (run, run in a terminal, open, cancel) and `behavior/executableText`; «Abrir terminal aquí», Shift+F4 (PAN-23, APP-12, 13). Missing: tried only in the tests
 - [~] Properties (Alt+Intro): general with the size counted apart, permissions (bits, octal, group, «aplicar a todo lo que contiene»), metadata, open with (PRO). Missing: the thumbnail of PRO-05; «Ubicación original» in the trash; tried only in the tests
-- [~] Settings window (Ctrl+,) with its seven pages and every key of the table, applied at once and saved half a second later with all keys (SET-02 to 21, `setkeys.rs`). Missing — keys that are kept but nothing obeys yet: `look/iconStyle`, `look/uiFont`, `look/moduleGap`, `smoothScroll`, `terminal/*`; «Tema de iconos GTK» has no list; «Reiniciar ahora» (the language changes at once instead); the file chooser tick (SET-19)
+- [~] Settings window (Ctrl+,) with its seven pages and every key of the table, applied at once and saved half a second later with all keys (SET-02 to 21, `setkeys.rs`). Missing — keys that are kept but nothing obeys yet: `look/iconStyle`, `look/uiFont`, `look/moduleGap`, `smoothScroll`; «Tema de iconos GTK» has no list; «Reiniciar ahora» (the language changes at once instead); the file chooser tick (SET-19)
 - [~] Shortcuts window (WIN-95) and «Barra superior…», which opens the editor of the header in Settings (SET-14, 15). The header follows `toolbar/layout`. It has its three styles (WIN-24) and icon sizes (WIN-23). rows are moved with buttons, not dragged; the menu of the header (MNU-70)
 - [~] The desktop's theme followed live (THM-12 to 15): Omarchy's folder is watched, 600 ms of quiet, only when the theme itself is another; seen in a real window with a scratch home. Missing: the desktop's font from gsettings (THM-17 to 20) and Omarchy's font (THM-21); Windows' and macOS' own colours
 - [~] Sidebar: add (Ctrl+D, the menu, dropping a folder), rename, remove and reorder bookmarks; the menu of each row (SID-21 to 33). Missing: reordering and dropping were tried only through the tests, not with a real mouse
@@ -99,10 +99,10 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 ## 4. Looking inside files
 
 - [x] Thumbnails of images, in the shared freedesktop cache, and the first lines of a text on its icon (THB); seen in a real window
-- [~] Thumbnails of video, PDF, EPUB, comics and fonts. Missing: the programs behind video and PDF (ffmpegthumbnailer, pdftoppm) were never run from the window; they are not in the package's path yet
-- [~] Preview with the space bar, in a window of its own: images, text, Markdown, fonts, folders (PRV). Missing: never opened in a real window (the tests draw it inside the main one); links of a Markdown are not clickable; no «Vista previa» in the menu
-- [~] Preview of PDF and office documents: written, with page turning. Missing: never run with the real pdftoppm or soffice
-- [~] Preview of audio and video: a frame and the facts. Missing: **the 30 seconds of a song do not sound** (the dev shell has no ALSA; needs `alsa-lib` in flake.nix and the `cpal` crate); ffprobe never run from the window
+- [~] Thumbnails of video, PDF, EPUB, comics and fonts. PDF and video seen in a real window with the real pdftoppm and ffmpegthumbnailer, which the Nix package now has in its path. Missing: EPUB, comics and fonts were not looked at in a window
+- [~] Preview with the space bar, in a window of its own: images, text, Markdown, fonts, folders (PRV). Opened in a real window with the space bar and walked with the arrows (PDF, Markdown, video, song). Missing: links of a Markdown are not clickable; no «Vista previa» in the menu
+- [~] Preview of PDF and office documents, with page turning: a PDF seen with the real pdftoppm. Missing: never run with the real soffice (it is not in the package's path: too big)
+- [~] Preview of audio and video: a frame and the facts. Missing: **the 30 seconds of a song do not sound** (the dev shell has no ALSA; needs `alsa-lib` in flake.nix and the `cpal` crate); (the facts come from the real ffprobe, seen in a window)
 - [~] Archives shown as a tree in the preview, with sorting and the facts; a double click opens one file of it (PRV-32 to 37). Missing: only zip and tar were tried; 7z and rar go through bsdtar, never run from the window
 - [~] Media data in the status bar (STA-04, 05) and in Properties (PRO «Metadatos»). Missing: for film and song it needs ffprobe, never run from the window
 
@@ -119,7 +119,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 
 ## 6. The system around
 
-- [ ] Integrated terminal, F4 (TER)
+- [~] Integrated terminal, F4 (TER-01 to 24): a real shell in a pty under the panels, colours, history of 5000 lines, selection and copy, it follows the folder while the shell waits, a click or a drop writes the quoted name; seen in a real window (colours, `ls`, following the folder). Missing: Windows (no button there); bright colours 9–15 are the normal ones; the primary selection, the middle button and real drops were not tried
 - [ ] Connect to a server: SFTP, FTP, SMB, NFS (REM)
 - [ ] Servers found on the network (DSC)
 - [ ] Folders as administrator (ADM) — Linux; elevation on Windows
@@ -137,6 +137,6 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
   - With a test that names it or proves it: 01, 02, 03 (`jobs.rs`), 04 (`fallo_04_…` in the window: what merged into a folder is left out of undo, so undo takes nothing that was there; it is not undone either), 05 (`dup_02_what_cannot_be_read…`), 06 (`gpg_24_fallo_06…`), 07 (`git_18_fallo_07…`), 09 (`sid_05_bookmarks_are_written_back`), 10 (`tag_04_swapping_two_names…`), 11 (`batch.rs`), 12 (`ui_places`: emptying always asks), 23, 33 (`gitmenu.rs`), 32 (the `.git` folder is watched), 34 (`cache.rs`, `thumb.rs`), 35, 36, 39 (`theme.rs`: contrast of every theme), 40 (`mod_46…`, `srch_10_11…`), 41 (the key is removed on save, as Luna 1.5.1 does).
   - True by how it is built, no test: 21 (the toolkit shows every text literally, there is no HTML), 30 (each window is a program of its own), 31 (the folder is watched before it is listed, `App::load`), 20 (only `hotplug`/`rm` disks can be ejected, `devices.rs`; a click is the left button).
   - Read in the code, **no test yet**: 08 (the octal value is only applied when it differs from what the file has), 37 (git, keys, devices and permissions run on threads), 38 (a failed mount or eject shows the reason).
-  - **Not done**: 22 (it belongs to the integrated terminal, which is being written).
+  - 22 has its tests too (`fallo_22_…` in `ui_term_tests.rs` and `pty.rs`): control characters never reach the shell from a paste, a name or a `cd`.
 - [ ] Reads the settings of an installed Luna 1.5.1 and takes its place (`luna.conf`, binary name)
 - [x] English taken from Luna's own `i18n/luna_en_US.ts` (882 texts, built into the program); the tables of `luna-core` only add what that file does not have. Seen in a real window

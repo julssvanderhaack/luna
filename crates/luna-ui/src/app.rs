@@ -302,6 +302,7 @@ enum Act {
     UiSearch(ui_search::Act),
     UiMedia(ui_media::Act),
     UiTools(ui_tools::Act),
+    UiTerm(ui_term::Act),
 }
 
 /// What a job is for, which decides where its result is recorded.
@@ -551,6 +552,7 @@ pub struct App {
     ui_search: ui_search::State,
     ui_media: ui_media::State,
     ui_tools: ui_tools::State,
+    ui_term: ui_term::State,
 }
 
 impl App {
@@ -699,6 +701,7 @@ impl App {
             ui_search: Default::default(),
             ui_media: Default::default(),
             ui_tools: Default::default(),
+            ui_term: Default::default(),
             settings,
             settings_file,
         };
@@ -1436,6 +1439,7 @@ impl App {
                 Act::UiSearch(act) => self.ui_search_act(ctx, act),
                 Act::UiMedia(act) => self.ui_media_act(ctx, act),
                 Act::UiTools(act) => self.ui_tools_act(ctx, act),
+                Act::UiTerm(act) => self.ui_term_act(ctx, act),
             }
         }
     }
@@ -2181,7 +2185,8 @@ impl App {
         if self.asking.is_some() || self.confirm_delete.is_some() || self.confirm_trash.is_some() {
             return;
         }
-        if self.ui_settings_keys(ctx)
+        if self.ui_term_keys(ctx)
+            || self.ui_settings_keys(ctx)
             || self.ui_open_keys(ctx)
             || self.ui_places_keys(ctx)
             || self.ui_search_keys(ctx)
@@ -3262,9 +3267,7 @@ impl App {
         let tip = format!("{}: {}", self.t("Modo de vista"), self.t(name));
         let resp = self.tool(ui, button(2), self.view.icon(), 14.0, true, false, &tip);
         egui::Popup::menu(&resp).show(|ui| self.view_menu(ui));
-        if self.tool(ui, button(3), "terminal", 14.0, true, false, self.t("Terminal (F4)")).clicked() {
-            self.not_yet();
-        }
+        self.ui_term_button(ui, button(3));
         let room = Rect::from_min_max(pos2(button(3).right() + 12.0, rect.top()), pos2(rect.right() - 6.0, rect.bottom()));
         let color = if self.note.is_some() { self.theme.fg } else { self.theme.fg_dim };
         self.text_in(ui.painter(), room, true, &self.status_text(), TEXT, c(color), PLAIN);
@@ -3405,6 +3408,7 @@ impl App {
                 self.selection.only(&e.path);
             }
         }
+        self.ui_term_item_click(resp, e);
         // DND-01: dragging an item takes the selection with it; one outside
         // the selection goes alone.
         if resp.drag_started_by(egui::PointerButton::Primary) {
@@ -4015,6 +4019,7 @@ impl App {
         self.ui_search_poll(&ctx);
         self.ui_media_poll(&ctx);
         self.ui_tools_poll(&ctx);
+        self.ui_term_poll(&ctx);
         self.refresh_when_due(&ctx);
         self.keys(&ctx);
         self.renaming_drawn = false;
@@ -4094,7 +4099,7 @@ impl App {
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(c(t.bg)))
-            .show(ui, |ui| self.panels(ui));
+            .show(ui, |ui| self.ui_term_and_panels(ui));
         if self.about_open {
             self.about(&ctx);
         }
@@ -4131,6 +4136,8 @@ mod ui_places;
 mod ui_search;
 #[path = "ui_settings.rs"]
 mod ui_settings;
+#[path = "ui_term.rs"]
+mod ui_term;
 #[path = "ui_tools.rs"]
 mod ui_tools;
 #[path = "views.rs"]
