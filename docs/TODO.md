@@ -127,7 +127,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 - [ ] Omarchy: open on another workspace, two-finger swipe back and forward
 - [~] Sonata and julss.disk entries, in the menu of folders and of the folder shown, only where they are installed (MNU-06, 07, 45, 46, APP-32). Missing: never started for real (neither is on this machine)
 - [~] «Files» look (`look/iconStyle` = 2; ICO-01, 11, 14–20, TIL-01–04, 08–13, PAN-35): line drawings by kind in every view and tiles in the icon view (folder shape, extension badge, detail line), seen in a real window; the desktop's or Omarchy's font family (`look/uiFont`, THM-17–19, 21, 22), looked up on a thread. Missing: the grouped icon view keeps the usual grid; no «unreadable» emblem (ICO-10); thumbnails on tiles have no rounded corners nor play plate (TIL-05, 06); special-folder icons (ICO-23, 24); `look/moduleGap` cards; the desktop's text SIZE is not taken (see DECISIONS.md); the font lookup was never seen with a real gsettings
-- [~] Nerd Font glyph style (ICO-01 style 1, ICO-21, THM-24): written, uses a Nerd Font installed on the system and falls back to the lines where there is none or a glyph is missing. Missing: **never seen in a real window**
+- [~] Nerd Font glyph style (ICO-01 style 1, ICO-21, THM-24): written, uses a Nerd Font installed on the system and falls back to the lines where there is none or a glyph is missing; seen in a real window with this machine's Nerd Font. Missing: the fallback was only tried in tests
 
 ## 7. Before calling it Luna 2.0
 
