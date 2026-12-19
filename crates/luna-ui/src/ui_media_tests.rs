@@ -4,6 +4,7 @@
 //! (`Programs` says «not installed» while `fake_bin` is set).
 
 use super::*;
+use egui_kittest::kittest::Queryable as _;
 use egui_kittest::Harness;
 use luna_media::archive::Column as TreeColumn;
 use luna_media::markdown::Block;
@@ -242,6 +243,30 @@ fn prv_01_08_space_opens_the_preview_arrows_walk_esc_closes() {
     assert!(matches!(&blocks[0], Block::Heading { level: 1, spans } if luna_media::markdown::plain(spans) == "Título"));
     assert!(blocks.iter().any(|b| matches!(b, Block::List { items, .. } if items.len() == 2)));
     assert!(blocks.iter().any(|b| matches!(b, Block::Table { .. })));
+    // A link is clicked along its paragraph: it opens (in a test, it is
+    // only recorded), and the rest of the text opens nothing.
+    let para = w.h.get_by_label("Un párrafo con enlace.").rect();
+    let mut x = para.left() + 2.0;
+    while w.app().ui_media.md_opened.is_empty() && x < para.right() {
+        w.h.get_by_label("Un párrafo con enlace.");
+        let at = egui::pos2(x, para.center().y);
+        w.h.hover_at(at);
+        w.h.step();
+        for pressed in [true, false] {
+            w.h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        w.h.step();
+        w.h.step();
+        x += 6.0;
+    }
+    assert_eq!(w.app().ui_media.md_opened, ["https://example.org"]);
+    assert!(x > para.left() + 60.0, "not the words before it");
+    assert!(w.preview().is_some(), "the preview stays");
     // At the end, nothing happens.
     w.key(Key::ArrowRight);
     assert_eq!(w.preview().unwrap().entry.display_name(), "c.md");

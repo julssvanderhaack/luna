@@ -30,6 +30,11 @@ pub(super) struct State {
     /// THB-04: what the views paint. Behind a `RefCell` because the icons
     /// are drawn from `&self`.
     thumbs: RefCell<Thumbs>,
+    /// PRV-39: the link of a Markdown preview clicked this frame (drawn
+    /// from `&self` too).
+    pub(super) md_link: RefCell<Option<String>>,
+    /// PRV-39, in the tests: the links that would have been opened.
+    pub(super) md_opened: Vec<String>,
     /// THB-01: the page «Miniaturas» of the settings, read each frame.
     options: thumb::Options,
     /// Where the caches are, decided the first time one is needed (the
@@ -60,6 +65,8 @@ impl Default for State {
         let (tx, rx) = channel();
         State {
             thumbs: RefCell::new(Thumbs::default()),
+            md_link: RefCell::new(None),
+            md_opened: Vec::new(),
             options: thumb::Options::default(),
             folders: OnceCell::new(),
             preview: None,

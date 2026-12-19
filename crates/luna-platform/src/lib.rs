@@ -499,6 +499,12 @@ pub fn open(path: &Path) -> Result<(), String> {
     open::that_detached(path).map_err(|e| e.to_string())
 }
 
+/// PRV-39: a link (a web address, `mailto:`, a file) with what the system
+/// has for it. It does not wait.
+pub fn open_uri(uri: &str) -> Result<(), String> {
+    open::that_detached(uri).map_err(|e| e.to_string())
+}
+
 /// Sends items to the system's trash, where its own file manager also sees them.
 pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
     trash::delete_all(paths).map_err(|e| e.to_string())

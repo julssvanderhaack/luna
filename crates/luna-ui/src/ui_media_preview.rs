@@ -684,6 +684,11 @@ impl App {
                         }
                     });
                 });
+                let clicked = self.ui_media.md_link.borrow_mut().take();
+                if let Some(link) = clicked {
+                    let md = p.entry.path.clone();
+                    self.md_open_link(link, &md);
+                }
             }
             Some(Kind::Archive) if p.archive.is_some() => {
                 if let Some(view) = &mut p.archive {
@@ -854,6 +859,67 @@ impl App {
         job
     }
 
+    /// PRV-39: a run of text whose links can be clicked: the hand over a
+    /// link, its address as a tip, and the click kept for the end of the
+    /// frame.
+    fn md_label(&self, ui: &mut egui::Ui, spans: &[Span], size: f32, all_bold: bool, width: f32) {
+        let job = self.spans_job(spans, size, all_bold, width);
+        if spans.iter().all(|s| s.link.is_none()) {
+            ui.add(egui::Label::new(job));
+            return;
+        }
+        let galley = ui.painter().layout_job(job);
+        let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::click());
+        let text = galley.text().to_string();
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
+        let link = resp.hover_pos().and_then(|pos| {
+            let at = galley.cursor_from_pos(pos - rect.min).index.0;
+            let mut end = 0;
+            spans
+                .iter()
+                .find(|s| {
+                    end += s.text.chars().count();
+                    at < end
+                })?
+                .link
+                .clone()
+        });
+        ui.painter().galley(rect.min, galley, c(self.theme.fg));
+        if let Some(link) = link {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            let clicked = resp.clicked();
+            resp.on_hover_text(&link);
+            if clicked {
+                *self.ui_media.md_link.borrow_mut() = Some(link);
+            }
+        }
+    }
+
+    /// PRV-39: a clicked link opens in the browser; one with no scheme is
+    /// a file next to the Markdown one.
+    pub(super) fn md_open_link(&mut self, link: String, md: &Path) {
+        let has_scheme = link
+            .split_once(':')
+            .is_some_and(|(s, _)| s.len() > 1 && s.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)));
+        let target = if has_scheme || link.starts_with('#') {
+            link
+        } else {
+            md.parent()
+                .unwrap_or(Path::new("/"))
+                .join(link.split('#').next().unwrap_or_default())
+                .to_string_lossy()
+                .into_owned()
+        };
+        if target.starts_with('#') {
+            return; // a place in the same text
+        }
+        if self.fake_bin.is_some() {
+            self.ui_media.md_opened.push(target);
+        } else if let Err(e) = luna_platform::open_uri(&target) {
+            self.note = Some(format!("{}: {e}", self.t("No se pudo abrir")));
+        }
+    }
+
     fn markdown_block(&self, ui: &mut egui::Ui, block: &Block) {
         let t = &self.theme;
         let width = ui.available_width();
@@ -866,10 +932,10 @@ impl App {
                     _ => 14.0,
                 };
                 ui.add_space(4.0);
-                ui.add(egui::Label::new(self.spans_job(spans, size, true, width)));
+                self.md_label(ui, spans, size, true, width);
             }
             Block::Paragraph(spans) => {
-                ui.add(egui::Label::new(self.spans_job(spans, self.ui_text() + 1.0, false, width)));
+                self.md_label(ui, spans, self.ui_text() + 1.0, false, width);
             }
             Block::Code { text, .. } => {
                 egui::Frame::NONE
@@ -915,12 +981,12 @@ impl App {
             Block::Table { head, rows } => {
                 egui::Grid::new(ui.next_auto_id()).striped(true).spacing(vec2(16.0, 4.0)).show(ui, |ui| {
                     for cell in head {
-                        ui.add(egui::Label::new(self.spans_job(cell, self.ui_text(), true, f32::INFINITY)));
+                        self.md_label(ui, cell, self.ui_text(), true, f32::INFINITY);
                     }
                     ui.end_row();
                     for row in rows {
                         for cell in row {
-                            ui.add(egui::Label::new(self.spans_job(cell, self.ui_text(), false, f32::INFINITY)));
+                            self.md_label(ui, cell, self.ui_text(), false, f32::INFINITY);
                         }
                         ui.end_row();
                     }
