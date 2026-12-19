@@ -30,6 +30,8 @@ fn main() {
                 println!("luna-rs [CARPETA…]\n\n  --version   la versión\n  --help      esta ayuda");
                 return;
             }
+            // CLI-03: any other option is left out.
+            Some(other) if other.starts_with('-') => {}
             _ => start.push(PathBuf::from(arg)),
         }
     }

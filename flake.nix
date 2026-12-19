@@ -24,8 +24,9 @@
       ];
 
       # CLP-01: the sound output of the clip of a song (cpal on ALSA), linked
-      # by the default feature `sound`.
-      soundLibs = pkgs: with pkgs; [ alsa-lib ];
+      # by the default feature `sound`; and PipeWire's own (CLP-11), whose
+      # crate makes its bindings with clang (bindgenHook).
+      soundLibs = pkgs: with pkgs; [ alsa-lib pipewire ];
 
       # Programs Luna starts when it needs them (thumbnails of PDF and video,
       # archives, GnuPG, git, searching, devices, the terminal). They go at the
@@ -64,7 +65,7 @@
                 [ "Cargo.toml" "Cargo.lock" "crates" "i18n/luna_en_US.ts" "data/icons" "data/luna.svg" "data/luna.desktop" "data/luna-rs.portal" ];
           };
           cargoLock.lockFile = ./Cargo.lock;
-          nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper ];
+          nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper pkgs.rustPlatform.bindgenHook ];
           buildInputs = windowLibs pkgs ++ soundLibs pkgs;
           # The tests of git make repositories of their own with it.
           nativeCheckInputs = [ pkgs.git ];
@@ -74,6 +75,13 @@
           postInstall = ''
             mkdir -p $out/share/luna
             cp -r data/icons $out/share/luna/icons
+            # CLI-04: its entry in the desktop's menu, from Luna's, with
+            # luna-rs for every name so the two can be installed together.
+            install -Dm644 data/luna.svg $out/share/icons/hicolor/scalable/apps/luna-rs.svg
+            sed -e 's/^Exec=luna/Exec=luna-rs/' -e 's/^Icon=luna$/Icon=luna-rs/' \
+                -e 's/^StartupWMClass=luna$/StartupWMClass=luna-rs/' -e 's/^Name=Luna$/Name=Luna (Rust)/' \
+                data/luna.desktop > luna-rs.desktop
+            install -Dm644 luna-rs.desktop $out/share/applications/luna-rs.desktop
             # The file chooser of the system (CHO): the portal finds Luna by
             # its .portal file, D-Bus starts it by the .service file. Named
             # luna-rs so they do not clash with Luna 1.5.1's.
@@ -109,7 +117,7 @@
       # window libraries.
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ cargo rustc rustfmt clippy pkg-config git ];
+          packages = with pkgs; [ cargo rustc rustfmt clippy pkg-config git rustPlatform.bindgenHook ];
           buildInputs = windowLibs pkgs ++ soundLibs pkgs;
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (windowLibs pkgs ++ soundLibs pkgs);
         };

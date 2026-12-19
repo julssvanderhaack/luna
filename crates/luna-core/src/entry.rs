@@ -26,6 +26,8 @@ pub struct Entry {
     pub mode: u32,
     /// The owner's number; `None` where the system has none.
     pub uid: Option<u32>,
+    /// The group that owns it (ICO-10), where there are groups.
+    pub gid: Option<u32>,
     /// Seconds since 1970; 0 when unknown.
     pub mtime: i64,
     pub link_target: Option<PathBuf>,
@@ -64,18 +66,22 @@ impl Entry {
     /// emblem on what may be readable. Root reads everything; where the
     /// system has no such bits (`mode` 0, no owner) everything is readable,
     /// and so is a broken link (it has its own look).
-    pub fn readable_by(&self, me: Option<u32>) -> bool {
+    pub fn readable_by(&self, me: Option<u32>, groups: &[u32]) -> bool {
         let (Some(me), Some(owner)) = (me, self.uid) else { return true };
         if self.broken || self.mode == 0 || me == 0 {
             return true;
         }
         let need = if self.is_dir { 0o5 } else { 0o4 };
-        let may = |shift: u32| (self.mode >> shift) & need == need;
-        if owner == me {
-            may(6)
+        // As the system decides it: the owner's bits, else the group's if
+        // the user is in it, else the others' — only one of them.
+        let shift = if owner == me {
+            6
+        } else if self.gid.is_some_and(|g| groups.contains(&g)) {
+            3
         } else {
-            may(3) || may(0)
-        }
+            0
+        };
+        (self.mode >> shift) & need == need
     }
 
     /// Reads one item. It never fails: what cannot be read comes back `broken` (MOD-03).
@@ -92,6 +98,7 @@ impl Entry {
             items: None,
             mode: 0,
             uid: None,
+            gid: None,
             mtime: 0,
             link_target: None,
         };
@@ -113,6 +120,7 @@ impl Entry {
         e.is_dir = meta.is_dir();
         e.mode = mode_of(&meta);
         e.uid = uid_of(&meta);
+        e.gid = gid_of(&meta);
         if !e.is_dir {
             e.size = Some(meta.len());
         }
@@ -145,6 +153,17 @@ fn uid_of(meta: &std::fs::Metadata) -> Option<u32> {
 
 #[cfg(not(unix))]
 fn uid_of(_meta: &std::fs::Metadata) -> Option<u32> {
+    None
+}
+
+#[cfg(unix)]
+fn gid_of(meta: &std::fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Some(meta.gid())
+}
+
+#[cfg(not(unix))]
+fn gid_of(_meta: &std::fs::Metadata) -> Option<u32> {
     None
 }
 
@@ -245,37 +264,41 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// ICO-10: who may read what, by the bits and the owner only.
+    /// ICO-10: who may read what, by the bits, the owner and the group,
+    /// as the system decides it (Luna's `FsModel::mayRead`).
     #[test]
-    fn ico_10_readable_by_the_bits_and_the_owner() {
-        let e = |is_dir: bool, mode: u32, uid: u32| Entry {
+    fn ico_10_readable_by_the_bits_the_owner_and_the_group() {
+        let e = |is_dir: bool, mode: u32, uid: u32, gid: u32| Entry {
             is_dir,
             mode,
             uid: Some(uid),
+            gid: Some(gid),
+            broken: false,
             ..Entry::read(Path::new("/no/existe/de/ninguna/manera"))
         };
-        let me = Some(1000);
-        let fix = |mut x: Entry| {
-            x.broken = false;
-            x
-        };
+        let (me, mine) = (Some(1000), &[100, 27][..]);
         // The owner: its own bits, whatever the others may.
-        assert!(fix(e(false, 0o100400, 1000)).readable_by(me));
-        assert!(!fix(e(false, 0o100044, 1000)).readable_by(me));
+        assert!(e(false, 0o100400, 1000, 0).readable_by(me, mine));
+        assert!(!e(false, 0o100044, 1000, 100).readable_by(me, mine));
         // A folder needs r and x.
-        assert!(fix(e(true, 0o40700, 1000)).readable_by(me));
-        assert!(!fix(e(true, 0o40600, 1000)).readable_by(me));
-        assert!(!fix(e(true, 0o40300, 1000)).readable_by(me));
-        // Someone else's: the group or the others.
-        assert!(fix(e(false, 0o100640, 0)).readable_by(me));
-        assert!(fix(e(false, 0o100604, 0)).readable_by(me));
-        assert!(!fix(e(false, 0o100600, 0)).readable_by(me));
-        assert!(!fix(e(true, 0o40744, 0)).readable_by(me));
+        assert!(e(true, 0o40700, 1000, 0).readable_by(me, mine));
+        assert!(!e(true, 0o40600, 1000, 0).readable_by(me, mine));
+        assert!(!e(true, 0o40300, 1000, 0).readable_by(me, mine));
+        // Someone else's, of one of my groups: the group's bits only.
+        assert!(e(false, 0o100640, 0, 27).readable_by(me, mine));
+        assert!(!e(false, 0o100604, 0, 27).readable_by(me, mine), "the group may not, so neither may I");
+        // Someone else's, of a group I am not in: the others' bits only.
+        assert!(e(false, 0o100604, 0, 5).readable_by(me, mine));
+        assert!(!e(false, 0o100640, 0, 5).readable_by(me, mine));
+        assert!(!e(false, 0o100600, 0, 5).readable_by(me, mine));
+        assert!(!e(true, 0o40744, 0, 5).readable_by(me, mine));
         // Root reads everything; no bits or no user: no emblem; nor on a broken link.
-        assert!(fix(e(false, 0o100000, 1000)).readable_by(Some(0)));
-        assert!(fix(e(false, 0, 1000)).readable_by(me));
-        assert!(fix(e(false, 0o100000, 1000)).readable_by(None));
-        assert!(e(false, 0o100000, 1000).readable_by(me));
+        assert!(e(false, 0o100000, 1000, 0).readable_by(Some(0), &[]));
+        assert!(e(false, 0, 1000, 0).readable_by(me, mine));
+        assert!(e(false, 0o100000, 1000, 0).readable_by(None, &[]));
+        let mut broken = e(false, 0o100000, 1000, 0);
+        broken.broken = true;
+        assert!(broken.readable_by(me, mine));
     }
 
     /// ICO-10: a real file whose owner took away its own reading, read
@@ -288,10 +311,10 @@ mod tests {
         let f = d.join("secreto.txt");
         std::fs::write(&f, b"x").unwrap();
         let me = Some(std::fs::metadata(&f).unwrap().uid());
-        assert!(Entry::read(&f).readable_by(me));
+        assert!(Entry::read(&f).readable_by(me, &[]));
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o200)).unwrap();
         let e = Entry::read(&f);
-        assert!(!e.readable_by(me) || me == Some(0));
+        assert!(!e.readable_by(me, &[]) || me == Some(0));
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
     }

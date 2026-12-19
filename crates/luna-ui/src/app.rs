@@ -399,6 +399,8 @@ struct Band {
     from: egui::Vec2,
     /// What was selected when it began with Ctrl or Shift.
     kept: Vec<PathBuf>,
+    /// In the columns view, the column it began in: it stays in it.
+    column: Option<usize>,
 }
 
 /// A name being edited in its place (MOD-51).
@@ -518,6 +520,8 @@ pub struct App {
     /// KEY: the menu asked for with Shift+F10 or the menu key: of this
     /// item (None: of the folder), and whether it has been opened.
     key_menu: Option<(Option<PathBuf>, bool)>,
+    /// MNU-70: the header's menu, where it opens and whether it has.
+    header_menu: Option<(Pos2, bool)>,
     watcher: Watcher,
     /// When the folder is listed again after a change (MOD-23).
     refresh_at: Option<Instant>,
@@ -587,6 +591,27 @@ pub struct App {
     ui_chooser: ui_chooser::State,
 }
 
+/// CLI-01: what an argument opens: its folder, and the file to select
+/// there when it is one. `file://` is a path; a relative one is from the
+/// current folder; what is not there is left out.
+pub(super) fn start_place(arg: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    let text = arg.to_string_lossy();
+    let path = if text.starts_with("file://") {
+        luna_dnd::parse_uri_list(&text).into_iter().next()?
+    } else {
+        arg.to_owned()
+    };
+    if std::fs::metadata(&path).ok()?.is_dir() {
+        return std::fs::canonicalize(&path).ok().map(|dir| (dir, None));
+    }
+    // The file itself is not resolved: a link is selected as the link.
+    let name = path.file_name()?;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dir = std::fs::canonicalize(parent).ok()?;
+    let file = dir.join(name);
+    Some((dir, Some(file)))
+}
+
 impl App {
     /// WIN-82, CLI: each folder given opens in a tab; with none, the tabs
     /// of the last session.
@@ -594,12 +619,19 @@ impl App {
         // CLI-02: the addresses are connected to once the window is up.
         let (addresses, folders): (Vec<PathBuf>, Vec<PathBuf>) = folders.into_iter().partition(|f| ui_remote::is_address(f));
         let (admins, folders): (Vec<PathBuf>, Vec<PathBuf>) = folders.into_iter().partition(|f| ui_admin::is_admin_arg(f));
-        let mut folders = folders.into_iter();
-        let start = folders.next();
-        let restore = start.is_none();
-        let mut app = App::with_settings(ctx, start, luna_platform::config_file());
-        for folder in folders.filter_map(|p| std::fs::canonicalize(p).ok()).filter(|p| p.is_dir()) {
+        let restore = folders.is_empty();
+        // CLI-01: each a tab; a file opens its folder, selected there.
+        let mut places = folders.iter().filter_map(|f| start_place(f));
+        let first = places.next();
+        let mut app = App::with_settings(ctx, first.as_ref().map(|f| f.0.clone()), luna_platform::config_file());
+        if let Some((_, Some(file))) = first {
+            app.select_after = vec![file];
+        }
+        for (folder, file) in places {
             app.new_tab(ctx, folder, false);
+            if let Some(file) = file {
+                app.select_in_last_tab(file);
+            }
         }
         if restore && luna_core::setkeys::flag(&app.settings, "behavior/restoreSession") {
             app.restore_session(ctx);
@@ -689,6 +721,7 @@ impl App {
             page_rows: 10,
             scroll_to_current: false,
             key_menu: None,
+            header_menu: None,
             watcher: {
                 let (tx, ctx) = (tx.clone(), ctx.clone());
                 Watcher::new(move || {
@@ -1311,6 +1344,18 @@ impl App {
                 self.history.undone(Step::Link(done));
                 error
             }
+            // FALLO 16: a batch goes back as it was made (REN-09), so names
+            // that were swapped come back without «Ya existe».
+            Step::Rename(pairs) if pairs.len() > 1 => {
+                let back: Vec<(PathBuf, PathBuf)> = pairs.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
+                let applied = luna_core::batch::rename_all(&back);
+                for (to, from) in &applied.renamed {
+                    self.selection.renamed(to, from);
+                }
+                let done = applied.renamed.iter().map(|(to, from)| (from.clone(), to.clone())).collect();
+                self.history.undone(Step::Rename(done));
+                applied.failures_text(self.lang)
+            }
             Step::Rename(pairs) => {
                 let (mut done, mut error) = (Vec::new(), None);
                 for (from, to) in pairs {
@@ -1390,6 +1435,14 @@ impl App {
                 }
                 self.history.redone(Step::Link(done));
                 error
+            }
+            Step::Rename(pairs) if pairs.len() > 1 => {
+                let applied = luna_core::batch::rename_all(&pairs);
+                for (from, to) in &applied.renamed {
+                    self.selection.renamed(from, to);
+                }
+                self.history.redone(Step::Rename(applied.renamed.clone()));
+                applied.failures_text(self.lang)
             }
             Step::Rename(pairs) => {
                 let (mut done, mut error) = (Vec::new(), None);
@@ -1551,19 +1604,15 @@ impl App {
         if self.ui_places_no_new() {
             return;
         }
-        let mut made = Vec::new();
-        for source in sources {
-            match ops::link(&source, folder, self.lang) {
-                Ok(at) => made.push((source, at)),
-                Err(e) => {
-                    let name = source.file_name().unwrap_or_default().to_string_lossy();
-                    self.note = Some(format!("{} «{name}»: {e}", self.t("No se pudo crear el enlace a")));
-                }
-            }
-        }
-        self.select_after = made.iter().map(|m| m.1.clone()).filter(|at| at.parent() == Some(self.path.as_path())).collect();
-        self.history.record(Step::Link(made));
-        self.reload(ctx);
+        // OPS-01, OPS-04: a job of its own, «Enlazando …», in the list.
+        let request = Request {
+            kind: Kind::Link,
+            sources,
+            dest: folder.to_owned(),
+            lang: self.lang,
+            exact: Vec::new(),
+        };
+        self.start_job(ctx, request, Purpose::Plain);
     }
 
     fn paste_into(&mut self, ctx: &egui::Context, dest: PathBuf) {
@@ -1684,7 +1733,11 @@ impl App {
                 })
                 .collect()
         };
-        let step = |pairs| if request.kind == Kind::Copy { Step::Copy(pairs) } else { Step::Move(pairs) };
+        let step = |pairs| match request.kind {
+            Kind::Copy => Step::Copy(pairs),
+            Kind::Link => Step::Link(pairs),
+            _ => Step::Move(pairs),
+        };
         let mut told = false;
         match purpose {
             Purpose::Plain if request.kind == Kind::Delete => {}
@@ -1901,6 +1954,7 @@ impl App {
             self.jobs[i].control.cancel();
         }
         self.ui_tools_job_rows(ui);
+        self.ui_places_job_rows(ui);
     }
 
     /// One row of `jobs_list`; `true` when its button to stop was clicked.
@@ -2528,6 +2582,22 @@ impl App {
     }
 
     fn menu_row(&self, ui: &mut egui::Ui, icon: &str, text: &str, shortcut: &str, enabled: bool) -> bool {
+        let paint = |p: &Painter, rect: Rect, fg: Color32| {
+            if !icon.is_empty() {
+                lineicons::paint(p, rect, icon, fg);
+            }
+        };
+        self.menu_row_painted(ui, &paint, text, shortcut, enabled)
+    }
+
+    /// A menu row for a folder: its icon as the sidebar would draw it, in
+    /// the icon style (as Luna's `Icons::forFolder` and `place`).
+    pub(super) fn menu_folder_row(&self, ui: &mut egui::Ui, folder: &Path, text: &str) -> bool {
+        let paint = |p: &Painter, rect: Rect, _fg: Color32| self.ui_look_folder_icon(p, rect, folder);
+        self.menu_row_painted(ui, &paint, text, "", true)
+    }
+
+    fn menu_row_painted(&self, ui: &mut egui::Ui, icon: &dyn Fn(&Painter, Rect, Color32), text: &str, shortcut: &str, enabled: bool) -> bool {
         let (rect, resp) = ui.allocate_exact_size(
             vec2(ui.available_width().max(250.0), self.menu_row_h()),
             if enabled { Sense::click() } else { Sense::hover() },
@@ -2542,9 +2612,7 @@ impl App {
         } else {
             (alpha(t.fg, 110), alpha(t.fg_dim, 110))
         };
-        if !icon.is_empty() {
-            lineicons::paint(p, Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(16.0, 16.0)), icon, fg);
-        }
+        icon(p, Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(16.0, 16.0)), fg);
         self.text(p, rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, text, self.ui_text(), fg, PLAIN);
         if !shortcut.is_empty() {
             let shortcut = self.keys_text(shortcut);
@@ -2632,7 +2700,9 @@ impl App {
         }
         self.menu_line(ui);
         if self.menu_row(ui, "icons", self.t("Barra superior…"), "", true) {
-            self.open_settings(ui_settings::PAGE_TOOLBAR);
+            // MNU-60: the header's menu, where the pointer is.
+            let at = ui.ctx().pointer_latest_pos().unwrap_or_default();
+            self.header_menu = Some((at, false));
         }
         if self.menu_row(ui, "settings", self.t("Ajustes…"), "Ctrl+,", true) {
             self.open_settings(0);
@@ -2796,6 +2866,11 @@ impl App {
         if bar.width() > 60.0 {
             self.path_bar(ui, bar);
         }
+        // WIN-31: a right click on a button or a group (not the path).
+        let right_click = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten());
+        if let Some(at) = right_click.filter(|at| rect.contains(*at) && !(bar.width() > 60.0 && bar.contains(*at))) {
+            self.header_menu = Some((at, false));
+        }
         for side in [left, right] {
             if joined {
                 // One pill around each run of buttons.
@@ -2821,6 +2896,79 @@ impl App {
                 self.header_item(ui, item, r, narrow, with_text, joined);
             }
         }
+    }
+
+    /// MNU-70: the header's menu, as Luna 1.5.1's `headerMenu`.
+    fn header_menu_show(&mut self, ctx: &egui::Context) {
+        let Some((at, opened)) = self.header_menu else { return };
+        let id = egui::Id::unique("menu-cabecera");
+        let popup = egui::Popup::new(id, ctx.clone(), at, egui::LayerId::new(egui::Order::Foreground, id))
+            .kind(egui::PopupKind::Menu)
+            .layout(egui::Layout::top_down_justified(egui::Align::Min))
+            .style(egui::containers::menu::menu_style)
+            .width(250.0)
+            .open_memory((!opened).then_some(egui::SetOpenCommand::Bool(true)));
+        self.header_menu = Some((at, true));
+        let shown = popup.show(|ui| self.header_menu_rows(ui));
+        if shown.is_none() {
+            self.header_menu = None;
+        }
+    }
+
+    fn header_menu_rows(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.set_min_width(250.0);
+        let ctx = ui.ctx().clone();
+        let check = |on: bool| if on { "check" } else { "" };
+        for (title, key, options) in [
+            ("Estilo de la barra", "toolbar/style", ["Solo iconos", "Iconos y texto", "Iconos juntos"]),
+            ("Tamaño de los iconos", "toolbar/iconSize", ["Pequeños", "Medianos", "Grandes"]),
+        ] {
+            self.menu_section(ui, title);
+            let now = luna_core::setkeys::int(&self.settings, key);
+            for (k, option) in options.into_iter().enumerate() {
+                if self.menu_row(ui, check(now == k as i64), self.t(option), "", true) {
+                    self.settings.set(key, k as i64);
+                    self.settings_changed(&ctx);
+                    ui.close();
+                }
+            }
+        }
+        self.menu_section(ui, "Botones");
+        let layout = luna_core::setkeys::toolbar::read(&self.settings);
+        for (item, name) in [("back", "Atrás"), ("forward", "Adelante"), ("up", "Carpeta superior"), ("search", "Buscar")] {
+            let shown = layout.iter().any(|i| i == item);
+            if self.menu_row(ui, check(shown), self.t(name), "", true) {
+                // Hidden, it keeps its place.
+                let mut layout = layout.clone();
+                if let Some(i) = layout.iter_mut().find(|i| luna_core::setkeys::toolbar::name(i) == item) {
+                    *i = if shown { format!("-{item}") } else { item.to_string() };
+                }
+                self.settings.set_list("toolbar/layout", &luna_core::setkeys::toolbar::normalize(&layout));
+                self.settings_changed(&ctx);
+                ui.close();
+            }
+        }
+        self.menu_line(ui);
+        if self.menu_row(ui, "settings", self.t("Ordenar y agrupar botones…"), "", true) {
+            self.open_settings(ui_settings::PAGE_TOOLBAR);
+            ui.close();
+        }
+    }
+
+    /// A section's title in a menu: dimmed, small, in bold, with a line
+    /// before it unless it is the first.
+    fn menu_section(&self, ui: &mut egui::Ui, title: &'static str) {
+        if ui.min_rect().height() > 1.0 {
+            self.menu_line(ui);
+        }
+        let size = self.ui_text() * 0.85;
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), (size * 2.0).round()), Sense::hover());
+        let text = self.t(title);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+        let g = self.galley(ui.painter(), text, size, c(self.theme.fg_dim), BOLD);
+        ui.painter()
+            .galley(pos2(rect.left() + 10.0, rect.center().y - g.size().y / 2.0), g, c(self.theme.fg_dim));
     }
 
     /// WIN-62: is the window narrow and the sidebar set to hide then?
@@ -3473,6 +3621,7 @@ impl App {
                 pressed: Some(p),
                 from: egui::Vec2::ZERO,
                 kept,
+                column: None,
             });
         }
         if !ui.input(|i| i.pointer.primary_down()) {
@@ -4362,6 +4511,7 @@ impl App {
             .show_separator_line(false)
             .resizable(false)
             .show(ui, |ui| self.header(ui));
+        self.header_menu_show(ui.ctx());
         let r = header.response.rect;
         if !cards {
             ui.painter().hline(r.x_range(), r.bottom() - 0.5, line);
@@ -4398,7 +4548,7 @@ impl App {
             ui.painter().hline(r.x_range(), r.top() + 0.5, line);
         }
 
-        if !self.jobs.is_empty() || self.ui_tools_has_jobs() {
+        if !self.jobs.is_empty() || self.ui_tools_has_jobs() || self.ui_places_has_job() {
             let jobs = egui::Panel::bottom("trabajos")
                 .frame(self.ui_look_band(ui_look::Band::Jobs, dark.inner_margin(egui::Margin::symmetric(8, 3))))
                 .show_separator_line(false)

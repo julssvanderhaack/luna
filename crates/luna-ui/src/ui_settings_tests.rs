@@ -48,6 +48,51 @@ fn set_02_03_a_change_is_applied_at_once_and_saved_in_a_moment() {
 }
 
 #[test]
+fn set_13_the_icon_theme_is_chosen_from_a_list() {
+    let mut w = window("ajustes-iconos", 2, &["a.txt"]);
+    w.app_mut().open_settings(1);
+    w.h.step();
+    w.h.step();
+    // In a test the system's list is not read: it is handed over.
+    w.app_mut().ui_settings.icon_themes = Some(("Yaru".to_string(), vec![("Papirus".to_string(), false), ("Solo".to_string(), true)]));
+    w.h.step();
+    let open_list = |w: &mut super::super::window_tests::Window| {
+        let row = w.h.get_by_label("Tema de iconos GTK:").rect().center().y;
+        let list =
+            w.h.get_all_by_role(egui::accesskit::Role::ComboBox)
+                .find(|n| n.rect().y_range().contains(row))
+                .unwrap();
+        list.click();
+        w.h.step();
+        w.h.step();
+    };
+    open_list(&mut w);
+    assert!(w.h.query_by_label("Seguir al sistema (Yaru)").is_some());
+    assert!(w.h.query_by_label("Papirus").is_some());
+    w.button("Solo (incluido en Luna)");
+    w.h.step();
+    assert_eq!(w.app().settings.text("look/iconTheme"), "Solo");
+    open_list(&mut w);
+    w.button("Seguir al sistema (Yaru)");
+    w.h.step();
+    assert_eq!(w.app().settings.text("look/iconTheme"), "");
+}
+
+#[test]
+fn set_13_the_language_changes_at_once() {
+    let mut w = window("ajustes-idioma", 2, &["a.txt", "b.txt"]);
+    assert!(w.h.query_by_label("Buscar (Ctrl+F)").is_some());
+    let ctx = w.h.ctx.clone();
+    w.app_mut().settings.set("look/language", "en_US");
+    w.app_mut().settings_changed(&ctx);
+    w.h.step();
+    w.h.step();
+    // No restart: the window speaks the new language in the next frame.
+    assert!(w.h.query_by_label("Search (Ctrl+F)").is_some());
+    assert!(w.h.query_by_label("Buscar (Ctrl+F)").is_none());
+}
+
+#[test]
 fn set_15_the_editor_of_the_header() {
     let mut w = window("ajustes-barra", 2, &["a.txt"]);
     w.app_mut().open_settings(PAGE_TOOLBAR);
@@ -68,6 +113,31 @@ fn set_15_the_editor_of_the_header() {
         "menu | back forward up | path | search",
         "a separator at the end is dropped (SET-06)"
     );
+    // Dragged: «Buscar» taken up above «Atrás».
+    let (from, to) = (w.h.get_by_label("Buscar").rect().center(), w.h.get_by_label("Atrás").rect());
+    let to = egui::pos2(to.center().x, to.top() + 2.0);
+    w.h.hover_at(from);
+    w.h.step();
+    w.h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: NONE,
+    });
+    w.h.step();
+    for part in [0.2, 0.5, 0.8, 1.0] {
+        w.h.hover_at(from + (to - from) * part);
+        w.h.step();
+    }
+    w.h.event(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: NONE,
+    });
+    w.h.step();
+    w.h.step();
+    assert_eq!(layout(&w), "menu | search back forward up | path");
 }
 
 #[test]
@@ -189,6 +259,73 @@ fn win_24_the_styles_of_the_header() {
     w.h.step();
     assert_eq!(width(&w), 36.0);
     assert_eq!(w.h.get_by_label("Buscar (Ctrl+F)").rect().height(), 34.0);
+}
+
+#[test]
+fn mnu_70_win_31_the_menu_of_the_header() {
+    let mut w = window("menu-cabecera", 2, &["a.txt"]);
+    let open = |w: &mut super::super::window_tests::Window, on: &str| {
+        w.h.get_by_label(on).click_secondary();
+        w.h.step();
+        w.h.step();
+    };
+    // A right click on a button: the three sections, as Luna has them.
+    open(&mut w, "Buscar (Ctrl+F)");
+    for title in ["Estilo de la barra", "Tamaño de los iconos", "Botones", "Ordenar y agrupar botones…"] {
+        assert!(w.h.query_by_label(title).is_some(), "{title}");
+    }
+    w.button("Iconos juntos");
+    w.h.step();
+    assert_eq!(setkeys::int(&w.app().settings, "toolbar/style"), 2);
+    assert!(w.h.query_by_label("Estilo de la barra").is_none(), "a choice closes it");
+    // On the logo too; the size.
+    open(&mut w, "Menú de Luna");
+    w.button("Grandes");
+    w.h.step();
+    assert_eq!(setkeys::int(&w.app().settings, "toolbar/iconSize"), 2);
+    // A button hidden keeps its place in the layout, and comes back to it.
+    open(&mut w, "Carpeta superior (Alt+↑)");
+    w.button("Buscar");
+    w.h.step();
+    let layout = || ["menu", "|", "back", "forward", "up", "|", "path", "|"].map(String::from).to_vec();
+    assert_eq!(setkeys::toolbar::read(&w.app().settings), [layout(), vec!["-search".to_string()]].concat());
+    assert!(w.h.query_by_label("Buscar (Ctrl+F)").is_none());
+    open(&mut w, "Carpeta superior (Alt+↑)");
+    w.button("Buscar");
+    w.h.step();
+    assert_eq!(setkeys::toolbar::read(&w.app().settings), [layout(), vec!["search".to_string()]].concat());
+    // On the path, its own menu, not this one.
+    let (up, search) = (w.h.get_by_label("Carpeta superior (Alt+↑)").rect(), w.h.get_by_label("Buscar (Ctrl+F)").rect());
+    let path = egui::pos2((up.right() + search.left()) / 2.0, up.center().y);
+    w.h.hover_at(path);
+    w.h.event(egui::Event::PointerButton {
+        pos: path,
+        button: egui::PointerButton::Secondary,
+        pressed: true,
+        modifiers: NONE,
+    });
+    w.h.event(egui::Event::PointerButton {
+        pos: path,
+        button: egui::PointerButton::Secondary,
+        pressed: false,
+        modifiers: NONE,
+    });
+    w.h.step();
+    w.h.step();
+    assert!(w.h.query_by_label("Estilo de la barra").is_none());
+    w.key(NONE, egui::Key::Escape);
+    // MNU-60: «Barra superior…» of Luna's menu opens it too.
+    w.h.get_by_label("Menú de Luna").click();
+    w.h.step();
+    w.h.step();
+    w.button("Barra superior…");
+    w.h.step();
+    w.h.step();
+    assert!(w.h.query_by_label("Estilo de la barra").is_some());
+    w.button("Ordenar y agrupar botones…");
+    w.h.step();
+    assert!(w.app().ui_settings.open);
+    assert_eq!(w.app().ui_settings.page, PAGE_TOOLBAR);
 }
 
 #[test]

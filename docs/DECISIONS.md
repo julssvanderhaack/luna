@@ -108,6 +108,9 @@ looked over and corrected.
   the C++ Luna has; `makeWrapper` added for it. LibreOffice is left out.
 - **Test rig**: `raton` (luna-dnd's example) learnt the right button; keys
   are pressed with `wtype`, only inside the private headless sway.
+
+## 2026-12-19
+
 - **The desktop's font size is taken, for every text** (`look/uiFont`,
   THM-17, 21, 22; Jenny chose this on 2026-12-19). The first version took it
   only for the views and the sidebar, and the rest stayed at 12 px, so it
@@ -159,3 +162,40 @@ looked over and corrected.
   place. Turning ours on leaves a `luna` already in the line where it was.
   The Nix package installs both files; on NixOS it is listed in
   `xdg.portal.extraPortals` for D-Bus and the portal to see them.
+
+- **The «no read» emblem is not dimmed** (ICO-09, ICO-10). Luna 1.5.1
+  draws it at 110/255 only in Qt's disabled icon mode (`icons.cpp:195`).
+  Its file items are always enabled (`fsmodel.cpp:1234`), so that only
+  happens when a whole view is disabled, which Luna never does. Luna-rs
+  never draws an item's icon disabled either, so there is nothing to dim.
+  Disabled menu icons are dimmed. Who may read an item is decided as
+  Luna's `FsModel::mayRead` does: the owner's bits, else the group's when
+  the user is in that group, else the others'.
+- **`--help` and `--version` stay; other options are ignored** (CLI-03):
+  Luna has neither and ignores every argument starting with `-`. Luna-rs
+  ignores the others too, but keeps these two: they answer and exit, and
+  nothing in Luna's command line could mean something else by them.
+- **A menu entry of its own, `luna-rs.desktop`** (CLI-04, flake change):
+  the flake now installs `share/applications/luna-rs.desktop` and
+  `share/icons/hicolor/scalable/apps/luna-rs.svg`, made from Luna's
+  `data/luna.desktop` and `data/luna.svg`, with `Exec=luna-rs`,
+  `Icon=luna-rs`, `StartupWMClass=luna-rs` (the window's app id) and the
+  name «Luna (Rust)». Every name differs from Luna 1.5.1's, so both can be
+  in one system profile without a clash, and both can be told apart in
+  the menu.
+- **Ctrl+N starts another process** (WIN-80, Jenny's choice): Luna opens
+  the new window inside the same process; luna-rs starts `luna-rs <home>`.
+  What differs: each window has its own list of jobs, and a cut goes from
+  one to the other through the system clipboard (as between two Lunas).
+  Several egui windows in one event loop would share Ids (scroll places,
+  panel sizes) and need the drag and drop hooked to each; not worth the
+  risk now. It can be looked at again.
+- **The clip goes to PipeWire itself** (CLP-11, flake change): cpal's
+  own PipeWire output names its node `cpal-playback-<pid>` and cannot be
+  given properties, so on Linux luna-media has a small output of its own
+  over the `pipewire` crate (0.10, the one cpal uses; its API is safe, the
+  crate's `unsafe` stays inside it). It is tried first; cpal stays for
+  systems with no PipeWire and for Windows and macOS. The flake adds
+  `pipewire` to the libraries and `rustPlatform.bindgenHook` (clang, for
+  the crate's bindings) to the build and the dev shell. As in Luna's test
+  builds, a debug build sends the clip to `LUNA_AUDIO_TARGET` when set.

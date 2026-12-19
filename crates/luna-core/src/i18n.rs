@@ -272,6 +272,7 @@ const EN: &[(&str, &str)] = &[
     ("Copiando", "Copying"),
     ("Moviendo", "Moving"),
     ("Eliminando", "Deleting"),
+    ("Enlazando", "Linking"),
     ("Cancelado.", "Cancelled."),
     ("ya no existe.", "is no longer there."),
     ("No se puede copiar", "Cannot copy"),

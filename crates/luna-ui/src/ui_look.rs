@@ -35,7 +35,7 @@ pub(super) struct State {
     /// ICO-21: a Nerd Font is installed as `fonts::GLYPHS`.
     glyphs: bool,
     /// ICO-10: the user Luna runs as, asked once.
-    me: std::cell::OnceCell<Option<u32>>,
+    me: std::cell::OnceCell<(Option<u32>, Vec<u32>)>,
 }
 
 /// What the thread of the fonts found.
@@ -711,8 +711,11 @@ impl App {
     /// ICO-10: may the user read the item? From what the listing already
     /// has (bits and owner); an administrator's folder reads everything.
     pub(super) fn ui_look_readable(&self, e: &Entry) -> bool {
-        let me = *self.ui_look.me.get_or_init(luna_platform::perms::current_uid);
-        luna_core::admin::is(&e.path) || e.readable_by(me)
+        let (me, groups) = self
+            .ui_look
+            .me
+            .get_or_init(|| (luna_platform::perms::current_uid(), luna_platform::perms::current_groups()));
+        luna_core::admin::is(&e.path) || e.readable_by(*me, groups)
     }
 
     /// ICO-10: the emblem over an item's icon in `rect`, if it cannot be read.
@@ -820,10 +823,13 @@ impl App {
 
     /// ICO-24: the line drawing of a folder in a menu or a list of
     /// folders: its place's if it is a special one (ICO-23), else a folder.
-    pub(super) fn ui_look_folder_line(&self, path: &Path) -> &'static str {
-        match self.ui_look_special_path(path, None) {
-            Some(kind) if !lineicons::path(kind, true).is_empty() => kind,
-            _ => "folder",
+    /// A folder's icon where menus list places: the kind of place it is (or
+    /// a folder), in the icon style and the accent (ICO-19).
+    pub(super) fn ui_look_folder_icon(&self, p: &Painter, rect: Rect, path: &Path) {
+        let kind = self.ui_look_special_path(path, None).unwrap_or("folder");
+        let accent = c(self.theme.accent);
+        if !self.ui_look_place(p, rect, kind, accent) {
+            lineicons::paint(p, rect, Self::ui_look_place_line(kind), accent);
         }
     }
 

@@ -278,6 +278,35 @@ fn ren_01_10_batch_rename_previews_refuses_applies_and_undoes() {
     assert!(w.app().ui_search.batch.is_none() && w.app().renaming.is_some());
 }
 
+/// FALLO 16: a batch that swapped two names is undone and redone (Luna
+/// 1.5.1 stopped at «Ya existe»).
+#[test]
+fn ren_09_undoing_a_swap_of_names() {
+    let mut w = window("batch-swap", 2, &["a.txt", "b.txt", "c.txt"]);
+    let (a, b, c) = (w.dir.join("a.txt"), w.dir.join("b.txt"), w.dir.join("c.txt"));
+    std::fs::write(&a, "A").unwrap();
+    std::fs::write(&b, "B").unwrap();
+    std::fs::write(&c, "C").unwrap();
+    let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+    // a → b, b → c, c → a: a ring, made as the batch window makes it.
+    let applied = luna_core::batch::rename_all(&[(a.clone(), b.clone()), (b.clone(), c.clone()), (c.clone(), a.clone())]);
+    assert_eq!(applied.renamed.len(), 3);
+    w.app_mut().history.record(Step::Rename(applied.renamed));
+    assert_eq!((read(&a), read(&b), read(&c)), ("C".into(), "A".into(), "B".into()));
+    w.key(CTRL, Key::Z);
+    w.settle();
+    assert_eq!((read(&a), read(&b), read(&c)), ("A".into(), "B".into(), "C".into()));
+    assert!(
+        w.app().problems.is_empty() && w.app().note.as_deref().is_none_or(|n| !n.contains("Ya existe")),
+        "{:?}",
+        w.app().note
+    );
+    w.key(CTRL | egui::Modifiers::SHIFT, Key::Z);
+    w.settle();
+    assert_eq!((read(&a), read(&b), read(&c)), ("C".into(), "A".into(), "B".into()));
+    assert_eq!(w.on_disk(), "a.txt b.txt c.txt", "no temporary names left");
+}
+
 #[test]
 fn pan_61_typing_in_the_view() {
     let mut w = window("typing", 2, &["a.txt", "banana.txt", "berro.txt"]);
@@ -302,7 +331,7 @@ fn pan_61_typing_in_the_view() {
 /// (it scrolls sideways).
 #[test]
 fn scroll_kept_per_folder_going_back() {
-    for mode in [2, 1] {
+    for mode in [2, 1, 5] {
         let names: Vec<String> = (0..600).map(|i| format!("f{i:03}.txt")).chain(["sub/s.txt".to_string()]).collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut w = window(&format!("scroll{mode}"), mode, &refs);
@@ -310,6 +339,8 @@ fn scroll_kept_per_folder_going_back() {
         w.h.step();
         let dir = w.dir.clone();
         let offset = |w: &Window| w.app().ui_search.offsets.get(&dir).copied();
+        w.h.step();
+        w.h.step();
         let before = offset(&w).unwrap_or(0.0);
         assert!(before > 100.0, "view {mode}: {before}");
         let ctx = w.h.ctx.clone();

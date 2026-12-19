@@ -57,10 +57,16 @@ pub(super) struct State {
     shortcuts: bool,
     /// The row of the header's editor that is chosen (SET-15).
     row: usize,
+    /// SET-15: the row being dragged to another place, and where it would go.
+    dragging_row: Option<usize>,
+    drop_row: Option<usize>,
     /// The text of «Orden:» while it is being written (SET-21).
     terminal: Option<String>,
     /// The icon theme in use, to load another only when it changes.
     icon_theme: Option<String>,
+    /// SET-13: what «Seguir al sistema» follows and the themes installed,
+    /// looked for once each time the window opens.
+    icon_themes: Option<(String, Vec<(String, bool)>)>,
     /// THM-12: the watch on the desktop's theme and what it last said.
     theme_watch: Option<luna_platform::watch::Watcher>,
     theme_touched: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -74,6 +80,7 @@ impl App {
     /// SET-10, SET-11: the window, on the page asked for.
     pub(super) fn open_settings(&mut self, page: usize) {
         self.ui_settings.open = true;
+        self.ui_settings.icon_themes = None;
         self.ui_settings.page = page.min(PAGES.len() - 1);
         self.ui_settings.terminal = None;
     }
@@ -177,7 +184,7 @@ impl App {
     }
 
     /// A key was changed: the window follows now, the file in a moment.
-    fn settings_changed(&mut self, ctx: &egui::Context) {
+    pub(super) fn settings_changed(&mut self, ctx: &egui::Context) {
         self.apply_settings(ctx);
         self.ui_settings.pending.get_or_insert_with(Instant::now);
         ctx.request_repaint();
@@ -186,6 +193,7 @@ impl App {
     /// What the window keeps of the settings, read again from them (SET-02,
     /// SET-04). The other way round is `save_settings`.
     pub(super) fn apply_settings(&mut self, ctx: &egui::Context) {
+        let mut relabel = false;
         let s = &self.settings;
         self.filter.show_hidden = setkeys::flag(s, "view/showHidden");
         self.order = Order {
@@ -213,6 +221,7 @@ impl App {
         if lang != self.lang {
             self.lang = lang;
             self.names = NameOrder::new(lang);
+            relabel = true;
         }
         // SET-13: the theme's own accent, unless the file names a colour.
         self.theme = theme::find(&self.themes, &theme_name);
@@ -227,6 +236,9 @@ impl App {
                 self.icons = Icons::new(&icon_theme);
             }
             self.ui_settings.icon_theme = Some(icon_theme);
+        }
+        if relabel {
+            self.ui_open_language_changed();
         }
         self.arrange_all();
     }
@@ -434,6 +446,29 @@ impl App {
             ];
             app.choice(ui, "look/iconStyle", "Estilo de iconos:", &styles);
             app.choice(ui, "look/uiFont", "Tipografía:", &["Del sistema", "La de Omarchy, como Files"]);
+            // SET-13: «Tema de iconos GTK:», the system's and those installed.
+            let (system, installed) = app
+                .ui_settings
+                .icon_themes
+                .get_or_insert_with(|| {
+                    if app.fake_bin.is_some() {
+                        ("Adwaita".to_string(), Vec::new()) // the tests hand theirs over
+                    } else {
+                        (crate::icons::system_theme(), crate::icons::installed_themes())
+                    }
+                })
+                .clone();
+            let mut themes = vec![(String::new(), app.t("Seguir al sistema (%1)").replace("%1", &system))];
+            themes.extend(installed.into_iter().map(|(name, ours)| {
+                let shown = if ours {
+                    app.t("%1 (incluido en Luna)").replace("%1", &name)
+                } else {
+                    name.clone()
+                };
+                (name, shown)
+            }));
+            let now = app.settings.text("look/iconTheme");
+            app.pick(ui, "look/iconTheme", "Tema de iconos GTK:", now, &themes);
 
             // The accent: a colour of one's own, or the theme's.
             app.form_label(ui, "Color de acento:");
@@ -520,32 +555,67 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_min_size(vec2(360.0, 300.0));
                     ui.set_max_width(360.0);
-                    for (i, item) in layout.iter().enumerate() {
-                        let name = toolbar::name(item);
-                        ui.horizontal(|ui| {
-                            if item == "|" {
-                                ui.add_space(22.0);
-                            } else if name == "path" || name == "menu" {
-                                let mut on = true;
-                                ui.add_enabled(false, egui::Checkbox::without_text(&mut on))
-                                    .on_disabled_hover_text(self.t("Siempre visible; se puede mover"));
-                            } else {
-                                let mut on = !toolbar::hidden(item);
-                                if ui.add(egui::Checkbox::without_text(&mut on)).changed() {
+                    // One row under another (the frame would take the
+                    // left-to-right of the line it is in).
+                    ui.with_layout(egui::Layout::top_down(Align::Min), |ui| {
+                        let mut rows: Vec<Rect> = Vec::new();
+                        for (i, item) in layout.iter().enumerate() {
+                            let name = toolbar::name(item);
+                            let shown = ui.horizontal(|ui| {
+                                if item == "|" {
+                                    ui.add_space(22.0);
+                                } else if name == "path" || name == "menu" {
+                                    let mut on = true;
+                                    ui.add_enabled(false, egui::Checkbox::without_text(&mut on))
+                                        .on_disabled_hover_text(self.t("Siempre visible; se puede mover"));
+                                } else {
+                                    let mut on = !toolbar::hidden(item);
+                                    if ui.add(egui::Checkbox::without_text(&mut on)).changed() {
+                                        let mut l = layout.clone();
+                                        l[i] = if on { name.to_string() } else { format!("-{name}") };
+                                        next = Some((l.clone(), Some(l[i].clone())));
+                                    }
+                                }
+                                let mut label = ui.selectable_label(i == row, self.spelled_out(&ctx, &self.toolbar_name(item)));
+                                if item == "|" {
+                                    label = label.on_hover_text(self.t("Lo que hay debajo va en otro grupo"));
+                                }
+                                let label = label.interact(Sense::drag());
+                                if label.clicked() {
+                                    self.ui_settings.row = i;
+                                }
+                                if label.drag_started() {
+                                    self.ui_settings.dragging_row = Some(i);
+                                    self.ui_settings.row = i;
+                                }
+                            });
+                            rows.push(shown.response.rect);
+                        }
+                        // SET-15: a row is dragged to its new place; a line shows
+                        // where it would go.
+                        if let Some(from) = self.ui_settings.dragging_row {
+                            // Where it would go is kept while the pointer is known:
+                            // when the button goes up, it may be gone.
+                            if let Some(pointer) = ui.ctx().pointer_latest_pos() {
+                                let to = rows.iter().position(|r| pointer.y < r.center().y).unwrap_or(rows.len());
+                                let y = rows.get(to).map_or_else(|| rows.last().map_or(0.0, |r| r.bottom()), |r| r.top());
+                                ui.painter().hline(ui.min_rect().x_range(), y, Stroke::new(2.0, c(self.theme.accent)));
+                                self.ui_settings.drop_row = Some(to);
+                            }
+                            if !ui.input(|i| i.pointer.primary_down()) {
+                                self.ui_settings.dragging_row = None;
+                                let to = self.ui_settings.drop_row.take().unwrap_or(from);
+                                let to = if to > from { to - 1 } else { to };
+                                if to != from && from < layout.len() {
                                     let mut l = layout.clone();
-                                    l[i] = if on { name.to_string() } else { format!("-{name}") };
-                                    next = Some((l.clone(), Some(l[i].clone())));
+                                    let item = l.remove(from);
+                                    l.insert(to.min(l.len()), item.clone());
+                                    self.ui_settings.row = to;
+                                    next = Some((l, Some(item)));
                                 }
                             }
-                            let mut label = ui.selectable_label(i == row, self.spelled_out(&ctx, &self.toolbar_name(item)));
-                            if item == "|" {
-                                label = label.on_hover_text(self.t("Lo que hay debajo va en otro grupo"));
-                            }
-                            if label.clicked() {
-                                self.ui_settings.row = i;
-                            }
-                        });
-                    }
+                        }
+                    });
                 });
             ui.vertical(|ui| {
                 let moved = |to: usize| {
@@ -583,7 +653,7 @@ impl App {
         }
         self.note_text(
             ui,
-            "De arriba abajo = de izquierda a derecha. Marca para mostrar y usa las separaciones para formar grupos (con el estilo «Iconos juntos» cada grupo va unido).",
+            "De arriba abajo = de izquierda a derecha. Arrastra para mover, marca para mostrar y usa las separaciones para formar grupos (con el estilo «Iconos juntos» cada grupo va unido). Clic derecho sobre la barra para cambios rápidos.",
         );
     }
 

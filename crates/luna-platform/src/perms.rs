@@ -42,6 +42,19 @@ pub fn current_uid() -> Option<u32> {
     None
 }
 
+/// ICO-10: the groups the user is in (the main one and the others).
+#[cfg(unix)]
+pub fn current_groups() -> Vec<u32> {
+    let mut groups: Vec<u32> = rustix::process::getgroups().unwrap_or_default().into_iter().map(|g| g.as_raw()).collect();
+    groups.push(rustix::process::getegid().as_raw());
+    groups
+}
+
+#[cfg(not(unix))]
+pub fn current_groups() -> Vec<u32> {
+    Vec::new()
+}
+
 #[cfg(unix)]
 pub fn group_name(gid: u32) -> Option<String> {
     uzers::get_group_by_gid(gid).map(|g| g.name().to_string_lossy().into_owned())

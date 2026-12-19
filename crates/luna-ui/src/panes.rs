@@ -245,6 +245,13 @@ impl App {
         }
     }
 
+    /// CLI-01: what the last tab selects once it is listed.
+    pub(super) fn select_in_last_tab(&mut self, file: PathBuf) {
+        if let Some(Some(tab)) = self.tabs.last_mut() {
+            tab.pane.select_after = vec![file];
+        }
+    }
+
     /// WIN-44: the tab `to` comes to `App`, the one that was there waits.
     pub(super) fn switch_tab(&mut self, ctx: &egui::Context, to: usize) {
         if to == self.tab || to >= self.tabs.len() {

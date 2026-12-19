@@ -1,5 +1,5 @@
-//! CLP-01, CLP-11: the system's sound output for the clip, through `cpal`
-//! (ALSA on Linux, which a PipeWire desktop takes in; WASAPI on Windows;
+//! CLP-01, CLP-11: the system's sound output for the clip: PipeWire's own
+//! on Linux when it runs (`sound_pw`), else through `cpal` (ALSA on Linux; WASAPI on Windows;
 //! CoreAudio on macOS). Only with the feature `sound`. Nothing in the tests
 //! comes here: they play the clip into a [`crate::player::Recorder`].
 
@@ -19,6 +19,11 @@ impl Output for Stream {
 /// CLP-03: the default output at the rate of the file, in stereo if it
 /// takes it, else with the channels it has (the first two get the clip).
 fn open(rate: u32, shared: Arc<Shared>) -> Result<Box<dyn Output>, String> {
+    // CLP-11: PipeWire's own node first, where it runs.
+    #[cfg(target_os = "linux")]
+    if let Ok(node) = crate::sound_pw::open(rate, shared.clone()) {
+        return Ok(node);
+    }
     let device = cpal::default_host().default_output_device().ok_or_else(|| "no sound output".to_string())?;
     let own = device.default_output_config().map(|c| c.channels()).unwrap_or(2);
     let mut last = String::new();
@@ -38,7 +43,29 @@ fn open(rate: u32, shared: Arc<Shared>) -> Result<Box<dyn Output>, String> {
             Err(e) => last = e.to_string(),
         }
     }
-    Err(last)
+    // The output does not take the file's rate: its own, and the clip
+    // turned to it on the way (CLP-03).
+    let own = device.default_output_config().map_err(|e| format!("{last}; {e}"))?;
+    let (to, channels) = (own.sample_rate(), own.channels());
+    if to == rate {
+        return Err(last);
+    }
+    let config = cpal::StreamConfig {
+        channels,
+        sample_rate: to,
+        buffer_size: cpal::BufferSize::Default,
+    };
+    let mut resampler = crate::clip::Resampler::new(rate, to);
+    let stream = device
+        .build_output_stream::<f32, _, _>(
+            config,
+            move |out: &mut [f32], _| resampler.fill(out, usize::from(channels), |input| shared.fill(input, 2)),
+            |_| {},
+            None,
+        )
+        .map_err(|e| format!("{last}; {e}"))?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok(Box::new(Stream(stream)))
 }
 
 /// The [`Device`] of the system.

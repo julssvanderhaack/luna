@@ -638,7 +638,7 @@ fn ops_32_links_from_the_menu_and_by_dragging() {
 
 #[test]
 fn pan_15_the_rubber_band_and_ctrl_arrows() {
-    for mode in [2, 0] {
+    for mode in [2, 0, 5] {
         let mut w = window(&format!("band{mode}"), mode, &["a.txt", "b.txt", "c.txt", "d.txt"]);
         // From the empty part under and right of everything, up to the
         // second item: in the list it takes the rows it crosses, in the
@@ -679,7 +679,7 @@ fn pan_15_the_rubber_band_and_ctrl_arrows() {
         w.key(CTRL, Key::ArrowDown);
         assert_eq!(w.selected(), "a.txt");
         w.key(CTRL, Key::Space);
-        assert_eq!(w.selected(), if mode == 2 { "a.txt c.txt" } else { "a.txt d.txt" });
+        assert_eq!(w.selected(), if mode == 0 { "a.txt d.txt" } else { "a.txt c.txt" });
     }
 }
 
@@ -1112,4 +1112,36 @@ fn mnu_01_to_29_the_rows_of_a_files_menu_in_order() {
     for (pair, tops) in order.windows(2).zip(tops.windows(2)) {
         assert!(tops[0] < tops[1], "«{}» before «{}»", pair[0], pair[1]);
     }
+}
+
+/// CLI-01: what each argument opens.
+#[test]
+fn cli_01_the_arguments() {
+    let w = window("cli-args", 2, &["a b.txt", "sub/"]);
+    let dir = w.dir.clone();
+    assert_eq!(start_place(&dir), Some((dir.clone(), None)));
+    assert_eq!(start_place(&dir.join("a b.txt")), Some((dir.clone(), Some(dir.join("a b.txt")))));
+    let uri = format!("file://{}/a%20b.txt", dir.display());
+    assert_eq!(start_place(Path::new(&uri)), Some((dir.clone(), Some(dir.join("a b.txt")))));
+    assert_eq!(start_place(&dir.join("sub/../sub")), Some((dir.join("sub"), None)));
+    assert_eq!(start_place(&dir.join("no-esta")), None);
+    // Relative: from the current folder (the crate's, under cargo test).
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(start_place(Path::new("Cargo.toml")), Some((here.clone(), Some(here.join("Cargo.toml")))));
+}
+
+/// CLI-01: a file given for a tab other than the first is selected in it.
+#[test]
+fn cli_01_a_file_is_selected_in_its_tab() {
+    let mut w = window("cli-tab", 2, &["a.txt", "sub/", "sub/b.txt", "sub/c.txt"]);
+    let ctx = w.h.ctx.clone();
+    let (sub, file) = (w.dir.join("sub"), w.dir.join("sub/c.txt"));
+    w.app_mut().new_tab(&ctx, sub.clone(), false);
+    w.app_mut().select_in_last_tab(file);
+    w.settle();
+    w.key(CTRL, Key::Tab);
+    w.settle();
+    assert_eq!(w.app().path, sub);
+    w.until("listed", |app| app.shown.len() == 2);
+    assert_eq!(w.selected(), "c.txt");
 }
