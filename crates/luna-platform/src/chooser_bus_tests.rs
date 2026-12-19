@@ -242,6 +242,12 @@ fn cho_02_several_dialogs_at_once() {
     for _ in 0..2 {
         rx.recv_timeout(Duration::from_secs(10)).expect("both are shown");
     }
+    // «Shown» is said from inside `show`; the dialog is counted as open
+    // just after it, so the count may come a moment later.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while idle.open() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert_eq!(idle.open(), 2, "neither waits for the other");
     for done in fake.open.lock().unwrap().drain(..) {
         done(Some(Answer {
