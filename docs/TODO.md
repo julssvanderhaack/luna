@@ -109,7 +109,7 @@ and where Windows or macOS cannot do it the entry is hidden there, not broken.
 ## 5. Tools
 
 - [~] Compress and extract: «Comprimir…», «Extraer aquí», «Extraer en…», with progress and cancel (ARC-20 to 23). A .zip made from the menu in a real window with the real bsdtar. Extracting is not undone, as ARC-23 says. «Extraer en…» (a typed folder) is an addition: Luna 1.5.1 has only «Extraer aquí»; for Jenny to keep or drop. Missing: 7z and rar (they need 7z or unrar, never run)
-- [~] Batch rename, F2 with several items: four modes, live preview, one undo step (REN). Missing: undoing a swap of two names fails as in Luna 1.5.1 (FALLO 16); only the template mode has a window test
+- [~] Batch rename, F2 with several items: four modes, live preview, one undo step (REN). Undoing and redoing a batch goes through REN-09's temporary names, so swapped names come back (FALLO 16 fixed; a window test fails without it). Missing: only the template mode has a window test of the dialog itself
 - [~] Encrypt and decrypt with GnuPG: by password or for keys, signing, making and importing keys (GPG). Missing: **the real gpg was never run from the window** (only by an ignored test of the logic)
 - [x] git: colours in the list, summary in the status bar, with nothing of the repository run before it is trusted (GIT-01 to 05, MOD-55 to 62); seen in a real window, and a test with a hostile repository proves nothing of it runs
 - [~] git: the menu — add, unstage, discard, commit, branches, pull, push, fetch, stash, diff, blame, history, restore a version, .gitignore, init, lazygit (GIT-06 to 20). The actions that run what the repository says ask for trust once. Missing: pull, push and fetch were never run against a real remote

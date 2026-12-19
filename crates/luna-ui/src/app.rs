@@ -1316,6 +1316,18 @@ impl App {
                 self.history.undone(Step::Link(done));
                 error
             }
+            // FALLO 16: a batch goes back as it was made (REN-09), so names
+            // that were swapped come back without «Ya existe».
+            Step::Rename(pairs) if pairs.len() > 1 => {
+                let back: Vec<(PathBuf, PathBuf)> = pairs.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
+                let applied = luna_core::batch::rename_all(&back);
+                for (to, from) in &applied.renamed {
+                    self.selection.renamed(to, from);
+                }
+                let done = applied.renamed.iter().map(|(to, from)| (from.clone(), to.clone())).collect();
+                self.history.undone(Step::Rename(done));
+                applied.failures_text(self.lang)
+            }
             Step::Rename(pairs) => {
                 let (mut done, mut error) = (Vec::new(), None);
                 for (from, to) in pairs {
@@ -1395,6 +1407,14 @@ impl App {
                 }
                 self.history.redone(Step::Link(done));
                 error
+            }
+            Step::Rename(pairs) if pairs.len() > 1 => {
+                let applied = luna_core::batch::rename_all(&pairs);
+                for (from, to) in &applied.renamed {
+                    self.selection.renamed(from, to);
+                }
+                self.history.redone(Step::Rename(applied.renamed.clone()));
+                applied.failures_text(self.lang)
             }
             Step::Rename(pairs) => {
                 let (mut done, mut error) = (Vec::new(), None);
