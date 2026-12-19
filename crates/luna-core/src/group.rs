@@ -442,6 +442,7 @@ mod tests {
             items: None,
             mode: 0o644,
             uid: None,
+            gid: None,
             mtime,
             link_target: None,
         }

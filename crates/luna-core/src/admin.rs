@@ -483,6 +483,7 @@ impl Item {
             items: None,
             mode: self.mode,
             uid: Some(self.uid),
+            gid: None,
             mtime: self.mtime,
             link_target: self.link_target.clone(),
         }

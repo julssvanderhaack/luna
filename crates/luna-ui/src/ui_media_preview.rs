@@ -246,6 +246,7 @@ fn member_entry(node: &Node) -> Entry {
         items: None,
         mode: 0,
         uid: None,
+        gid: None,
         mtime: 0,
         link_target: None,
     }

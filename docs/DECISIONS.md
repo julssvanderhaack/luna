@@ -159,3 +159,14 @@ looked over and corrected.
   place. Turning ours on leaves a `luna` already in the line where it was.
   The Nix package installs both files; on NixOS it is listed in
   `xdg.portal.extraPortals` for D-Bus and the portal to see them.
+
+### The «no read» emblem is not dimmed
+
+Luna 1.5.1 draws the emblem at 110/255 only in Qt's disabled icon mode
+(`icons.cpp:195`). Its file items are always enabled
+(`fsmodel.cpp:1234`), so that only happens when a whole view is
+disabled, which Luna never does. Luna-rs never draws an item's icon
+disabled either, so there is nothing to dim. Disabled menu icons are
+dimmed (ICO-09). Who may read an item is decided as Luna's
+`FsModel::mayRead` does: the owner's bits, else the group's when the
+user is in that group, else the others'.

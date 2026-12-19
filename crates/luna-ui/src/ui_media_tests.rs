@@ -384,6 +384,7 @@ fn mime_of_knows_archives_and_fonts_without_the_database() {
         items: None,
         mode: 0,
         uid: None,
+        gid: None,
         mtime: 0,
         link_target: None,
     };
