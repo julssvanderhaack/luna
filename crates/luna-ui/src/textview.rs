@@ -10,6 +10,7 @@ pub struct Text {
     wide: usize,
     /// Son cambios de git: con sus colores.
     diff: bool,
+    syntax: Option<crate::preview_syntax::Spans>,
 }
 
 /// Qué teclas lo mueven.
@@ -28,11 +29,15 @@ impl Text {
     pub fn new(lines: Vec<String>) -> Text {
         // Las letras chinas o japonesas ocupan el doble.
         let width = |l: &String| l.chars().take(LONGEST).map(|c| if c as u32 >= 0x2e80 { 2 } else if c == '\t' { 4 } else { 1 }).sum();
-        Text { wide: lines.iter().map(width).max().unwrap_or(0), lines, diff: false }
+        Text { wide: lines.iter().map(width).max().unwrap_or(0), lines, diff: false, syntax: None }
     }
 
     pub fn diff(lines: Vec<String>) -> Text {
         Text { diff: true, ..Text::new(lines) }
+    }
+
+    pub fn code(lines: Vec<String>, syntax: Option<crate::preview_syntax::Spans>) -> Self {
+        Self { syntax, ..Self::new(lines) }
     }
 
     pub fn lines(&self) -> &[String] {
@@ -84,7 +89,16 @@ impl Text {
                     None => text,
                 };
                 ui.scope_builder(UiBuilder::new().max_rect(spot).id_salt(i).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                    ui.add(Label::new(RichText::new(text).font(font).color(color)).selectable(true).extend())
+                    if let Some(spans) = self.syntax.as_ref().and_then(|lines| lines.get(i)).filter(|_| text.len() == self.lines[i].len()) {
+                        let colors = [lk.fg, lk.muted, lk.pal.green, lk.pal.yellow, lk.pal.magenta, lk.pal.cyan, lk.pal.blue];
+                        let mut job = egui::text::LayoutJob::default();
+                        for (range, ink) in spans {
+                            job.append(&text[range.clone()], 0.0, egui::TextFormat::simple(font.clone(), colors.get(*ink as usize).copied().unwrap_or(lk.fg)));
+                        }
+                        ui.add(Label::new(job).selectable(true).extend())
+                    } else {
+                        ui.add(Label::new(RichText::new(text).font(font).color(color)).selectable(true).extend())
+                    }
                 });
             }
         });

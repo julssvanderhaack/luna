@@ -715,7 +715,10 @@ impl LunaApp {
     /// Las aplicaciones que lo abren (PRO-46, PRO-47). La predeterminada solo la deja cambiar Windows,
     /// en su diálogo.
     fn props_apps(&mut self, ui: &mut Ui, lk: &Look, w: &mut Props, asks: &mut Vec<Ask>) {
-        let (apps, path) = (self.apps_for(&w.first), w.first.path.clone());
+        let Some(apps) = self.apps_for(&w.first, true) else {
+            return note(ui, lk, &tr("Cargando…"), false);
+        };
+        let path = w.first.path.clone();
         if apps.is_empty() {
             note(ui, lk, &tr("Windows no conoce ninguna aplicación que lo abra."), false);
         } else {

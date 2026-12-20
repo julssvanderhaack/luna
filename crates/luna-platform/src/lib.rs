@@ -8,6 +8,16 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 mod extra;
+#[cfg(target_os = "linux")]
+mod linux_apps;
+#[cfg(target_os = "linux")]
+mod linux_clipboard;
+#[cfg(target_os = "linux")]
+mod linux_devices;
+#[cfg(target_os = "linux")]
+pub mod wayland_drag;
+#[cfg(target_os = "linux")]
+mod linux_trash;
 mod media;
 mod network;
 mod perms;

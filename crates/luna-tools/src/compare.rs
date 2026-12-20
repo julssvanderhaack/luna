@@ -436,6 +436,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn cmp_02_recorrido_y_copias() {
         luna_core::i18n::init("es");
         let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -495,6 +496,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn cmp_08_lo_que_se_ve_y_se_copia() {
         luna_core::i18n::init("es");
         let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

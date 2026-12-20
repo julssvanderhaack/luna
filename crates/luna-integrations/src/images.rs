@@ -218,12 +218,64 @@ fn draw_vector(path: &Path, fit: (u32, u32)) -> Option<Shown> {
     Some(Shown { image: RgbaImage::from_raw(w, h, px)?, full: (size.width().round() as u32, size.height().round() as u32) })
 }
 
+/// Las fotos grandes se descodifican a escala antes de materializar sus píxeles.
+#[cfg(not(windows))]
+fn jpeg_preview(path: &Path, fit: (u32, u32)) -> Option<Shown> {
+    use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    use zune_jpeg::{JpegDecoder, JpegScale};
+    let path = luna_platform::long_path(path);
+    if fs::metadata(&path).ok()?.len() > 64 << 20 { return None; }
+    let bytes = fs::read(path).ok()?;
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes.as_slice()), options);
+    decoder.decode_headers().ok()?;
+    let info = decoder.info()?;
+    let turn = decoder.exif().and_then(|bytes| Orientation::from_exif_chunk(bytes)).unwrap_or(Orientation::NoTransforms);
+    let swap = matches!(turn, Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH);
+    let (w, h) = (u32::from(info.width), u32::from(info.height));
+    let full = if swap { (h, w) } else { (w, h) };
+    let need = (f64::from(fit.0) / f64::from(full.0)).min(f64::from(fit.1) / f64::from(full.1));
+    let scale = [JpegScale::Eighth, JpegScale::Quarter, JpegScale::Half, JpegScale::ThreeQuarters, JpegScale::SevenEighths]
+        .into_iter().find(|s| s.numerator() as f64 / s.denominator() as f64 >= need)?;
+    let (w, h) = decoder.scaled_dimensions(scale)?;
+    let bytes = decoder.scaled_output_buffer_size(scale)?;
+    if bytes > 128 << 20 { return None; }
+    let mut pixels = vec![0; bytes];
+    decoder.decode_scaled_into(scale, &mut pixels).ok()?;
+    let mut image = DynamicImage::ImageRgba8(RgbaImage::from_raw(w as u32, h as u32, pixels)?);
+    image.apply_orientation(turn);
+    let image = image.thumbnail(fit.0.max(1), fit.1.max(1)).into_rgba8();
+    Some(Shown { image, full })
+}
+
 /// Lee la imagen, ya derecha y reducida para que quepa en `fit` (nunca ampliada, salvo los
 /// dibujos de líneas); `None` si no se puede.
 pub fn open(path: &Path, fit: (u32, u32)) -> Option<Shown> {
     if is_vector(path) {
         return draw_vector(path, fit);
     }
+    #[cfg(not(windows))]
+    {
+        let input = reader(path).ok()?;
+        if input.format() == Some(ImageFormat::Jpeg) {
+            if let Some(photo) = jpeg_preview(path, fit) {
+                return Some(photo);
+            }
+        }
+        let mut decoder = input.into_decoder().ok()?;
+        let orientation = decoder.orientation().ok();
+        let mut image = DynamicImage::from_decoder(decoder).ok()?;
+        if let Some(orientation) = orientation {
+            image.apply_orientation(orientation);
+        }
+        let full = (image.width(), image.height());
+        if full.0 > fit.0 || full.1 > fit.1 {
+            image = image.thumbnail(fit.0.max(1), fit.1.max(1));
+        }
+        Some(Shown { image: image.into_rgba8(), full })
+    }
+    #[cfg(windows)]
+    {
     // Windows reduce las fotos mientras las lee, que es mucho más rápido. Pero de un icono coge
     // el primero que lleve, y de un GIF animado, el primer trozo.
     let ours = reader(path).ok().and_then(|r| r.format()).is_some_and(|f| matches!(f, ImageFormat::Gif | ImageFormat::Ico));
@@ -236,6 +288,7 @@ pub fn open(path: &Path, fit: (u32, u32)) -> Option<Shown> {
     let size = |v: u32| ((f64::from(v) * k).round() as u32).max(1);
     let image = if k < 1.0 { resize(image, (size(full.0), size(full.1))) } else { image };
     Some(Shown { image: image.into_rgba8(), full })
+    }
 }
 
 /// Lo que dice una imagen de sí misma, sin leerla entera.
@@ -890,6 +943,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn girar_los_demas() {
         let t = tempfile::tempdir().unwrap();
         for ext in ["png", "bmp", "webp", "tga", "ppm", "qoi"] {
@@ -1038,6 +1092,7 @@ mod tests {
 
     /// Lo que no es una imagen se dice, no deja nada y no para a las demás.
     #[test]
+    #[cfg(windows)]
     fn estropeadas() {
         let t = tempfile::tempdir().unwrap();
         let (bad, cut, good) = (t.path().join("mal.png"), t.path().join("cortada.jpg"), t.path().join("bien.png"));

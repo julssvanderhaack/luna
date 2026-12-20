@@ -6,7 +6,7 @@ use crate::app::{Action, Dialog, LunaApp, Msg, Tone};
 use crate::chores::Done;
 use crate::widgets::{self, Part};
 use crossbeam_channel::{RecvTimeoutError, Sender};
-use egui::{Context, Id, Key, RichText};
+use egui::{Context, Id, Key, Rect, RichText};
 use luna_core::bg::{Task, Waker};
 use luna_core::i18n::{tr, trf};
 use luna_core::names::unique_name_with;
@@ -931,34 +931,53 @@ impl LunaApp {
         }
     }
 
-    /// Lo de un servidor no se puede arrastrar con Windows (no está en el disco): se sigue al
-    /// puntero dentro de la ventana y al soltar va adonde caiga.
-    pub fn remote_dragging(&mut self, ctx: &Context, acts: &mut Vec<Action>) {
-        let Some(paths) = &self.remote_drag else { return };
-        let count = paths.len();
+    /// Dentro de la ventana seguimos el cursor y usamos nuestras zonas de destino.
+    pub fn file_dragging(&mut self, ctx: &Context, acts: &mut Vec<Action>) {
+        let Some(paths) = &self.file_drag else { return };
         let (at, down, esc) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.any_down(), i.key_pressed(Key::Escape)));
         if esc {
-            self.remote_drag = None;
-        } else if down {
-            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-            let lk = self.look();
-            if let Some(at) = at {
-                let text = if count == 1 { name_of(&paths[0]) } else { trf("%1 elementos", &[&count.to_string()]) };
-                egui::Area::new(Id::unique("arrastre-remoto")).order(egui::Order::Tooltip).fixed_pos(at + egui::vec2(14.0, 10.0)).interactable(false).show(ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| ui.add(egui::Label::new(RichText::new(text).font(lk.font(1.0))).extend()));
-                });
+            self.file_drag = None;
+            return;
+        }
+        if !down {
+            if let (Some(paths), Some(at)) = (self.file_drag.take(), at) {
+                self.drop_at(ctx, acts, paths, at, false);
             }
-            ctx.request_repaint();
-        } else if let Some(paths) = self.remote_drag.take() {
-            let Some(at) = at.filter(|at| !widgets::covered(ctx, *at)) else { return };
-            if self.bookmark_zones.iter().any(|r| r.contains(at)) {
-                return acts.push(Action::DropOnBookmarks(paths));
+            return;
+        }
+        let folder = self.dragged_folder(&paths[0]);
+        let folder_color = crate::theme::mix(self.pal.folder, self.pal.fg, 0.42);
+        #[cfg(all(target_os = "linux", not(test)))]
+        if at.is_some_and(|at| !ctx.viewport_rect().contains(at)) && paths.iter().all(|p| !luna_core::remote::is_remote_path(p)) {
+            let ink = if folder { folder_color } else { self.pal.fg };
+            if self.wayland_drag.as_mut().is_some_and(|drag| drag.start(paths, folder, [ink.r(), ink.g(), ink.b()])) {
+                self.file_drag = None;
+                self.wayland_release = true;
+                ctx.request_repaint();
+                return;
             }
-            // La zona más pequeña que contiene el punto, como al soltar desde fuera.
-            let zone = self.drop_zones.iter().filter(|z| z.rect.contains(at)).min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()));
+        }
+        let Some(at) = at else { return };
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        let lk = self.look();
+        let icon = Rect::from_min_size(at + egui::vec2(12.0, 9.0), egui::Vec2::splat(38.0 * lk.k()));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("arrastre-archivo")));
+        let bookmark = folder && (self.bookmark_section.is_some_and(|r| r.contains(at)) || self.bookmark_zones.iter().any(|r| r.contains(at)));
+        if bookmark {
+            let zone = self.bookmark_section.filter(|r| r.contains(at))
+                .or_else(|| self.bookmark_zones.iter().copied().find(|r| r.contains(at)));
             if let Some(zone) = zone {
-                acts.push(Action::Drop { paths, to: zone.to.clone() });
+                painter.rect_stroke(zone.shrink(1.0), lk.radius, egui::Stroke::new(1.0, lk.accent), egui::StrokeKind::Inside);
             }
+        }
+        if folder {
+            crate::fileicons::folder(&painter, icon, folder_color, lk.surface);
+        } else {
+            crate::lineicons::draw(&painter, icon.center(), icon.width() * 0.8, crate::lineicons::Icon::File, lk.fg);
+        }
+        if paths.len() > 1 {
+            painter.circle_filled(icon.right_bottom(), 9.0 * lk.k(), lk.accent);
+            painter.text(icon.right_bottom(), egui::Align2::CENTER_CENTER, paths.len(), lk.bold(0.8), lk.pal.accent_text);
         }
     }
 

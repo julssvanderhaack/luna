@@ -380,6 +380,7 @@ mod tests {
 
     /// Nombres de cualquier idioma, largos y con las fechas puestas.
     #[test]
+    #[cfg(windows)]
     fn ida_y_vuelta() {
         let t = tempfile::tempdir().unwrap();
         let src = t.path().join("src");

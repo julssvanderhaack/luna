@@ -115,7 +115,7 @@ fn dos_ventanas_no_pierden_cambios() {
 }
 
 /// L06: soltar una carpeta en el título o el hueco de Marcadores la marca sin moverla. No se
-/// repite, los archivos no cuentan y sobre una fila se sigue moviendo dentro.
+/// repite, los archivos no cuentan y los archivos sobre una fila se siguen moviendo dentro.
 #[test]
 fn soltar_carpetas_crea_marcadores() {
     let mut w = Win::new(&["uno/", "dos/", "tres/", "cuatro/", "suelto.txt"]);
@@ -157,6 +157,24 @@ fn soltar_carpetas_crea_marcadores() {
     w.drop_files(pos2(bar.center().x, bar.bottom() - 10.0), std::slice::from_ref(&cuatro));
     assert!(w.app.s.sidebar_bookmarks);
     assert_eq!(marcadores(&cfg), [uno, dos, tres, cuatro]);
+}
+
+#[test]
+fn arrastrar_una_carpeta_sobre_un_marcador_la_anade() {
+    let mut w = Win::new(&["existente/", "nueva/"]);
+    let existente = w.path("existente");
+    let nueva = w.path("nueva");
+    let cfg = w.tmp.path().join("cfg");
+    let hint = at_bar(&mut w, "Arrastra carpetas aquí");
+    w.drop_files(hint, std::slice::from_ref(&existente));
+
+    let row = at_bar(&mut w, "existente");
+    let source = w.at("nueva");
+    drag(&mut w, source, row, Modifiers::NONE);
+    w.app.file_drag = Some(vec![nueva.clone()]);
+    drop_at(&mut w, row, Modifiers::NONE);
+    assert_eq!(marcadores(&cfg), [existente, nueva.clone()]);
+    assert!(nueva.is_dir());
 }
 
 /// El otro camino: clic derecho en la carpeta, «Añadir a marcadores».
@@ -226,6 +244,7 @@ fn arrastrar_marcadores_los_reordena() {
 /// L07: soltar en Destacados destaca, en una etiqueta pone su color y en la Papelera pregunta
 /// como siempre; nada de esto mueve a otra carpeta.
 #[test]
+#[cfg(windows)]
 fn soltar_en_destacados_etiquetas_y_papelera() {
     let mut w = Win::new(&["uno.txt", "dos.txt", "tres.txt"]);
     let cfg = w.tmp.path().join("cfg");

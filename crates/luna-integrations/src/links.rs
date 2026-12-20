@@ -224,6 +224,7 @@ mod tests {
 
     /// Lo que puede salir mal en los enlaces de un comprimido, y lo que se hace sin permisos.
     #[test]
+    #[cfg(windows)]
     fn solo_los_que_no_se_salen() {
         let t = tempfile::tempdir().unwrap();
         write(&t.path().join("secreto"), "no");
@@ -272,6 +273,7 @@ mod tests {
 
     /// Con permiso, se crea tal cual venía: relativo y con las barras de Windows.
     #[test]
+    #[cfg(windows)]
     fn lo_que_se_pide_a_windows() {
         let t = tempfile::tempdir().unwrap();
         write(&t.path().join("a/b.txt"), "b");
@@ -290,6 +292,7 @@ mod tests {
     /// Se comprime una carpeta con enlaces y sale igual: el de dentro sigue siendo un enlace y el
     /// que lleva a otra carpeta se queda fuera, y se dice.
     #[test]
+    #[cfg(windows)]
     fn ida_y_vuelta() {
         let t = tempfile::tempdir().unwrap();
         write(&t.path().join("otro/ajeno.txt"), "ajeno");
@@ -316,6 +319,7 @@ mod tests {
 
     /// Los enlaces a archivos que traen un zip o un tar hechos en otro sistema.
     #[test]
+    #[cfg(windows)]
     fn de_otro_sistema() {
         let t = tempfile::tempdir().unwrap();
         let zip = t.path().join("de-zip.zip");

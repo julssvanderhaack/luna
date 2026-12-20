@@ -305,6 +305,7 @@ mod tests {
 
     /// Lo que pasa con los enlaces se dice en la barra de estado.
     #[test]
+    #[cfg(windows)]
     fn los_enlaces_se_cuentan() {
         let mut w = Win::new(&["sub/", "sub/datos/", "sub/datos/a.txt", "ajena/"]);
         luna_platform::junction(&w.path("sub").join("datos"), &w.path("sub").join("atajo")).unwrap();

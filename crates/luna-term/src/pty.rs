@@ -246,10 +246,13 @@ pub(crate) fn has_children(pid: u32) -> bool {
     }
 }
 
-#[cfg(not(windows))]
-pub(crate) fn has_children(_pid: u32) -> bool {
-    false
+#[cfg(target_os = "linux")]
+pub(crate) fn has_children(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).is_ok_and(|s| !s.trim().is_empty())
 }
+
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(crate) fn has_children(_pid: u32) -> bool { false }
 
 /// Mata el proceso `pid` (el shell) sin esperar.
 #[cfg(windows)]
@@ -266,5 +269,5 @@ pub(crate) fn kill(pid: u32) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 pub(crate) fn kill(_pid: u32) {}

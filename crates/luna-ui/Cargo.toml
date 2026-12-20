@@ -19,6 +19,8 @@ regex = "1"
 toml = "1"
 resvg = { version = "0.45", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 
 [dev-dependencies]
 tempfile.workspace = true

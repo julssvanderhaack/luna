@@ -89,12 +89,14 @@ impl BadName {
     }
 }
 
+#[cfg(windows)]
 const RESERVED: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²",
     "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
 ];
 
 /// Valida un nombre nuevo (ya recortado) para Windows (WIN32-06).
+#[cfg(windows)]
 pub fn validate(name: &str) -> Result<(), BadName> {
     if name.is_empty() {
         return Err(BadName::Empty);
@@ -117,6 +119,15 @@ pub fn validate(name: &str) -> Result<(), BadName> {
     if name.encode_utf16().count() > 255 {
         return Err(BadName::TooLong);
     }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn validate(name: &str) -> Result<(), BadName> {
+    if name.is_empty() || name == "." || name == ".." { return Err(BadName::Empty); }
+    if name.contains('/') { return Err(BadName::BadChar('/')); }
+    if name.contains('\0') { return Err(BadName::Control); }
+    if name.len() > 255 { return Err(BadName::TooLong); }
     Ok(())
 }
 
@@ -167,6 +178,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn win32_06_validacion() {
         assert!(validate("hola.txt").is_ok());
         assert_eq!(validate("a/b"), Err(BadName::BadChar('/')));
@@ -176,6 +188,17 @@ mod tests {
         assert_eq!(validate("NUL.txt"), Err(BadName::Reserved("NUL".into())));
         assert!(validate("console").is_ok());
         assert_eq!(validate(""), Err(BadName::Empty));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn nombres_unix() {
+        assert!(validate("a:b").is_ok());
+        assert!(validate("con").is_ok());
+        assert!(validate("nombre.").is_ok());
+        assert_eq!(validate("a/b"), Err(BadName::BadChar('/')));
+        assert_eq!(validate(".."), Err(BadName::Empty));
+        assert_eq!(validate("x\0y"), Err(BadName::Control));
     }
 
     #[test]

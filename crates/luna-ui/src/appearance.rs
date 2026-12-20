@@ -10,6 +10,7 @@ use crate::fonts::{OWN_MONO, OWN_UI};
 use crate::settings_dlg::Rows;
 use crate::lineicons::{self, Icon};
 use crate::theme::{alpha, mix, Palette};
+use crate::themes::SYSTEM;
 use crate::widgets::{self, closes, combo_button, drop_down, drop_frame, drop_place, line, Look};
 use crate::winbtn;
 use egui::{pos2, vec2, Align2, Color32, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
@@ -40,7 +41,7 @@ fn button_row(p: &egui::Painter, lk: &Look, style: winbtn::Style, r: Rect, left:
 
 /// Una fila del desplegable de temas, pintada con sus colores.
 struct Sample {
-    /// Lo que se guarda en `look/theme` (vacío = el de Windows).
+    /// Lo que se guarda en `look/theme`.
     key: String,
     label: String,
     surface: Color32,
@@ -52,8 +53,9 @@ struct Sample {
 
 impl LunaApp {
     /// El nombre que se enseña de una tipografía guardada.
-    fn font_label(value: &str, is_ui: bool) -> String {
+    fn font_label(&self, value: &str, is_ui: bool) -> String {
         match value {
+            "" if is_ui && self.desktop_appearance() => format!("{OWN_MONO} ({})", tr("Sistema")),
             "" if is_ui => format!("Segoe UI ({})", tr("la de Windows")),
             "" => format!("{} ({})", crate::fonts::windows_mono_name(), tr("la de Windows")),
             v if v.eq_ignore_ascii_case(OWN_UI) => format!("{OWN_UI} ({})", tr("la de Cid")),
@@ -62,17 +64,26 @@ impl LunaApp {
         }
     }
 
-    /// Las filas del desplegable: primero la de Windows y luego todos los temas.
+    /// Las filas del desplegable: primero la del sistema y luego todos los temas.
     fn theme_samples(&self) -> Vec<Sample> {
-        let sys = Palette::system(self.look, &self.s);
+        let sys = Palette::new(self.look, &self.s, self.desktop_theme.as_ref());
+        let native = Palette::system(self.look, &self.s);
         let mut v = vec![Sample {
-            key: String::new(),
-            label: tr("Windows (el del sistema)"),
+            key: SYSTEM.into(),
+            label: tr("Sistema"),
             surface: sys.bg,
             fg: sys.fg,
             border: sys.muted,
             accent: sys.accent,
             swatches: [sys.accent, sys.red, sys.green, sys.yellow, sys.blue, sys.cyan],
+        }, Sample {
+            key: String::new(),
+            label: if cfg!(windows) { tr("Windows") } else { tr("Claro u oscuro") },
+            surface: native.bg,
+            fg: native.fg,
+            border: native.muted,
+            accent: native.accent,
+            swatches: [native.accent, native.red, native.green, native.yellow, native.blue, native.cyan],
         }];
         v.extend(self.themes.iter().map(|t| Sample {
             key: t.name.clone(),
@@ -95,7 +106,11 @@ impl LunaApp {
 
     fn theme_combo(&mut self, ui: &mut Ui, lk: &Look) {
         let samples = self.theme_samples();
-        let cur_key = crate::themes::find(&self.themes, &self.s.theme).map(|t| t.name.clone()).unwrap_or_default();
+        let cur_key = if self.s.theme == SYSTEM {
+            SYSTEM
+        } else {
+            crate::themes::find(&self.themes, &self.s.theme).map_or("", |t| t.name.as_str())
+        };
         let cur = samples.iter().find(|s| s.key == cur_key).unwrap_or(&samples[0]);
         let (combo, resp) = combo_button(ui, lk, (300.0 * lk.k()).min(ui.available_width()).max(160.0), |p, r| {
             line(p, pos2(r.left() + 14.0, r.center().y), r.width() - 136.0, &cur.label, lk.bold(1.0), lk.fg);
@@ -122,7 +137,7 @@ impl LunaApp {
                     continue;
                 }
                 let hot = rr.hovered();
-                let on = s.key == cur_key;
+                let on = s.key == cur.key;
                 let p = ui.painter();
                 let bx = r.shrink2(vec2(1.0, 1.5));
                 p.rect_filled(bx, 4.0, s.surface);
@@ -199,7 +214,7 @@ impl LunaApp {
     /// El botón de una tipografía y, si está abierto, su selector con buscador.
     fn font_button(&mut self, ui: &mut Ui, lk: &Look, is_ui: bool) {
         let cur = if is_ui { self.s.ui_font.clone() } else { self.s.mono_font.clone() };
-        let label = Self::font_label(&cur, is_ui);
+        let label = self.font_label(&cur, is_ui);
         let text_w = widgets::text_w(ui, &label, lk.font(1.0));
         let (button, resp) = combo_button(ui, lk, (text_w + 48.0).max(200.0 * lk.k()).min(ui.available_width()).max(140.0), |p, r| {
             p.text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, &label, lk.font(1.0), lk.fg);
@@ -217,9 +232,9 @@ impl LunaApp {
         let fams = self.font_families(&ctx);
         // Las de serie primero; luego las instaladas (para la monoespaciada, solo las que lo son).
         let mut entries: Vec<(String, String)> = if is_ui {
-            vec![(String::new(), Self::font_label("", true)), (OWN_UI.to_string(), Self::font_label(OWN_UI, true))]
+            vec![(String::new(), self.font_label("", true)), (OWN_UI.to_string(), self.font_label(OWN_UI, true))]
         } else {
-            vec![(String::new(), Self::font_label("", false)), (OWN_MONO.to_string(), Self::font_label(OWN_MONO, false))]
+            vec![(String::new(), self.font_label("", false)), (OWN_MONO.to_string(), self.font_label(OWN_MONO, false))]
         };
         if let Some(f) = &fams {
             entries.extend(
@@ -308,13 +323,13 @@ impl LunaApp {
         match self.settings_sub {
             0 => {
                 rows.row(ui, "Tema", |ui, lk| self.theme_combo(ui, lk));
-                if !themed {
+                if !themed && !self.desktop_appearance() {
                     rows.row(ui, "Claro u oscuro", |ui, lk| {
                         widgets::choice(ui, lk, &mut self.s.theme_mode, &[(0, tr("Como el sistema")), (1, tr("Oscuro")), (2, tr("Claro"))]);
                     });
                 }
                 rows.row(ui, "Color de acento", |ui, lk| {
-                    let hint = if themed { tr("#rrggbb o vacío = el del tema") } else { tr("#rrggbb o vacío = el de Windows") };
+                    let hint = if themed { tr("#rrggbb o vacío = el del tema") } else { tr("#rrggbb o vacío = el del sistema") };
                     let r = widgets::field(ui, lk, egui::Id::unique("luna-acento"), &mut self.accent_edit, &hint, 260.0);
                     if r.changed() {
                         let t = self.accent_edit.trim();
@@ -379,6 +394,11 @@ impl LunaApp {
                     if let Some(d) = widgets::stepper(ui, lk, &v, self.s.corner_radius == DEFAULT_RADIUS) {
                         self.s.corner_radius = if d == 0 { DEFAULT_RADIUS } else { (self.s.corner_radius + d as i64).clamp(0, 16) };
                     }
+                });
+                rows.row(ui, "Posición de los botones", |ui, lk| {
+                    use luna_core::settings::WindowButtonPosition::{Hidden, Left, Right, Theme};
+                    let options = [(Theme, tr("Como el tema")), (Left, tr("Izquierda")), (Right, tr("Derecha")), (Hidden, tr("Ocultos"))];
+                    ui.horizontal_wrapped(|ui| widgets::choice(ui, lk, &mut self.s.window_button_position, &options));
                 });
                 rows.row(ui, "Botones de la ventana", |ui, lk| self.winbtn_combo(ui, lk));
                 rows.row(ui, "Iconos de los archivos", |ui, lk| {

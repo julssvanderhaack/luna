@@ -9,8 +9,8 @@
       <translation> (limit reached)</translation>
     </message>
     <message>
-      <source>#rrggbb o vacío = el de Windows</source>
-      <translation>#rrggbb, or empty for the Windows one</translation>
+      <source>#rrggbb o vacío = el del sistema</source>
+      <translation>#rrggbb, or empty for the system accent</translation>
     </message>
     <message>
       <source>#rrggbb o vacío = el del tema</source>
@@ -1863,6 +1863,78 @@ You are asked only once for each repository.</translation>
     <message>
       <source>«%1» no da un terminal: %2</source>
       <translation>“%1” does not give a terminal: %2</translation>
+    </message>
+    <message>
+      <source>Git no está instalado.</source>
+      <translation>Git is not installed.</translation>
+    </message>
+    <message>
+      <source>Historial de operaciones</source>
+      <translation>Operation history</translation>
+    </message>
+    <message>
+      <source>La carpeta activa no está en un repositorio Git.</source>
+      <translation>The active folder is not in a Git repository.</translation>
+    </message>
+    <message>
+      <source>Rama actual</source>
+      <translation>Current branch</translation>
+    </message>
+    <message>
+      <source>Ramas y commits de Git</source>
+      <translation>Git branches and commits</translation>
+    </message>
+    <message>
+      <source>Terminado</source>
+      <translation>Completed</translation>
+    </message>
+    <message>
+      <source>Todavía no hay operaciones.</source>
+      <translation>No operations yet.</translation>
+    </message>
+    <message>
+      <source>Reproducir sin sonido</source>
+      <translation>Play without sound</translation>
+    </message>
+    <message>
+      <source>No se puede reproducir la vista previa. Comprueba que FFmpeg esté disponible.</source>
+      <translation>Cannot play the preview. Check that FFmpeg is available.</translation>
+    </message>
+    <message>
+      <source>Posición de los botones</source>
+      <translation>Window button position</translation>
+    </message>
+    <message>
+      <source>Como el tema</source>
+      <translation>Follow theme</translation>
+    </message>
+    <message>
+      <source>Ocultos</source>
+      <translation>Hidden</translation>
+    </message>
+    <message>
+      <source>Botón de Luna</source>
+      <translation>Luna button</translation>
+    </message>
+    <message>
+      <source>Solo icono</source>
+      <translation>Icon only</translation>
+    </message>
+    <message>
+      <source>Solo texto</source>
+      <translation>Text only</translation>
+    </message>
+    <message>
+      <source>Icono y texto</source>
+      <translation>Icon and text</translation>
+    </message>
+    <message>
+      <source>Autores: %1</source>
+      <translation>Authors: %1</translation>
+    </message>
+    <message>
+      <source>Esta base de datos no incluye una miniatura.</source>
+      <translation>This database does not include a thumbnail.</translation>
     </message>
   </context>
 </TS>

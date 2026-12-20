@@ -187,7 +187,7 @@ impl IconCache {
         if self.pending.insert(key.clone()) {
             let pile = match job {
                 Job::Icon(_) => 0,
-                Job::Thumb(mime, ..) if thumbs::is_comic(mime) || thumbs::is_book(mime) => 2,
+                Job::Thumb(mime, ..) if thumbs::is_comic(mime) || thumbs::is_book(mime) || office::is_office(mime) || mime.starts_with("video/") => 2,
                 _ => 1,
             };
             q.jobs[pile].push(Req { key, path: path.to_path_buf(), job });

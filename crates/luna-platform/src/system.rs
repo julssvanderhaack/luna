@@ -125,10 +125,89 @@ mod imp {
 #[cfg(windows)]
 pub use imp::{watch_system, SystemWatcher};
 
-#[cfg(not(windows))]
+/// Las ubicaciones actual y anterior de la paleta activa de Omarchy.
+#[cfg(target_os = "linux")]
+pub fn desktop_theme_dirs(home: &std::path::Path) -> [std::path::PathBuf; 2] {
+    [
+        home.join(".local/state/omarchy/current/theme"),
+        home.join(".config/omarchy/current/theme"),
+    ]
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::SystemChange;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    pub struct SystemWatcher {
+        stop: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    fn theme_stamp() -> Option<Vec<(std::path::PathBuf, std::time::SystemTime)>> {
+        let home = std::env::var_os("HOME")?;
+        Some(super::desktop_theme_dirs(std::path::Path::new(&home)).iter()
+            .flat_map(|dir| ["colors.toml", "alacritty.toml", "light.mode"].map(|file| dir.join(file)))
+            .filter_map(|file| {
+                let modified = std::fs::metadata(&file).ok()?.modified().ok()?;
+                Some((file, modified))
+            })
+            .collect())
+    }
+
+    /// Sin un bus de ventanas que avise, se pregunta de vez en cuando por lo que pudo cambiar.
+    pub fn watch_system(notify: impl Fn(SystemChange) + Send + 'static) -> Option<SystemWatcher> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("avisos-del-sistema".into())
+            .spawn(move || {
+                let mut last_mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+                let mut last_look = (crate::system_look(), theme_stamp());
+                let mut tick = 0u64;
+                while !stop2.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_secs(1));
+                    if stop2.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+                    if mounts != last_mounts {
+                        last_mounts = mounts;
+                        notify(SystemChange::Drives);
+                    }
+                    tick += 1;
+                    if tick % 5 == 0 {
+                        let look = (crate::system_look(), theme_stamp());
+                        if look != last_look {
+                            last_look = look;
+                            notify(SystemChange::Look);
+                        }
+                    }
+                }
+            })
+            .ok()?;
+        Some(SystemWatcher { stop, thread: Some(thread) })
+    }
+
+    impl Drop for SystemWatcher {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::{watch_system, SystemWatcher};
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub struct SystemWatcher;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn watch_system(_notify: impl Fn(SystemChange) + Send + 'static) -> Option<SystemWatcher> {
     None
 }

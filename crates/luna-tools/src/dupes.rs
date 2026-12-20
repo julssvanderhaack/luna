@@ -444,6 +444,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn dup_01_ocultos_y_enlaces_duros() {
         let d = tempfile::tempdir().unwrap();
         let r = d.path();

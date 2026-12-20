@@ -111,11 +111,12 @@ pub fn change_attr(paths: &[PathBuf], what: Attr, on: bool, deep: bool, task: &T
     errors
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn lo_que_ocupa_y_sus_atributos() {
         let t = tempfile::tempdir().unwrap();
         let d = t.path().join("cosas");

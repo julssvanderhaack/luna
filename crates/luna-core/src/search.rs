@@ -147,7 +147,7 @@ pub fn search_names(
         for de in rd.flatten() {
             let Ok(meta) = de.metadata() else { continue };
             let attrs = luna_platform::attrs(&meta);
-            if attrs.hidden && !show_hidden {
+            if (attrs.hidden || (cfg!(unix) && de.file_name().to_string_lossy().starts_with('.'))) && !show_hidden {
                 continue;
             }
             let name = de.file_name();

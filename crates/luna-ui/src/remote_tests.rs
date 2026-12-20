@@ -261,7 +261,7 @@ fn arrastrar_dentro_de_la_ventana() {
     // Windows no sabe llevar lo de un servidor: lo sigue la propia ventana.
     let (from, to) = (w.at("a.txt"), w.at("docs"));
     drag(&mut w, from, to, Modifiers::NONE);
-    assert!(w.app.remote_drag.is_some());
+    assert!(w.app.file_drag.is_some());
     assert!(w.app.dragged.is_empty());
     drop_at(&mut w, to, Modifiers::NONE);
     w.finish();

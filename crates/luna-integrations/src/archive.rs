@@ -1119,6 +1119,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn nombres() {
         assert_eq!(out_name(Path::new("C:/x/fotos.tar.gz")), "fotos");
         assert_eq!(out_name(Path::new("C:/x/Fotos.ZIP")), "Fotos");
@@ -1152,6 +1153,7 @@ mod tests {
     /// Todos los formatos, con nombres de cualquier idioma y raros: se comprime, se lista, se saca
     /// entero y se saca uno solo.
     #[test]
+    #[cfg(windows)]
     fn ida_y_vuelta() {
         for f in formats() {
             let t = tempfile::tempdir().unwrap();

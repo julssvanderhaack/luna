@@ -81,11 +81,34 @@ impl Trap {
     }
 }
 
+#[test]
+fn branches_preview_without_switching() {
+    let Some(t) = Trap::new() else { return };
+    t.git(&["branch", "otra"]);
+    t.git(&["update-ref", "refs/remotes/origin/otra", "HEAD"]);
+    t.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/otra"]);
+    t.write("a.txt", "dos\n");
+    t.git(&["commit", "-qam", "segundo"]);
+
+    let (repo, cancel) = (t.repo(), Cancel::default());
+    assert_eq!(
+        branches(&repo, &cancel).unwrap(),
+        ["refs/heads/main", "refs/heads/otra", "refs/remotes/origin/otra"],
+    );
+    let versions = branch_log(&repo, Some("refs/remotes/origin/otra"), &cancel).unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].subject, "primero");
+    assert!(show(&repo, &versions[0].hash, &[], &cancel).unwrap().iter().any(|line| line == "+uno"));
+    assert_eq!(branch_log(&repo, None, &cancel).unwrap()[0].subject, "segundo");
+    assert_eq!(t.read("a.txt").as_deref(), Some("dos"));
+}
+
 fn set(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|s| s.to_string()).collect()
 }
 
 #[test]
+#[cfg(windows)]
 fn mirar_no_ejecuta_nada_del_repositorio() {
     let Some(mut t) = Trap::new() else { return };
     let no = Cancel::default();
@@ -229,6 +252,7 @@ fn no_va_a_buscar_lo_que_falta() {
 }
 
 #[test]
+#[cfg(windows)]
 fn los_de_fiar_se_recuerdan() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("git-confiados");

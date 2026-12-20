@@ -128,6 +128,16 @@ impl LunaApp {
     pub(crate) fn header_page(&mut self, ui: &mut Ui, rows: &mut Rows) {
         rows.row(ui, "Estilo de la barra", |ui, lk| widgets::choice(ui, lk, &mut self.s.toolbar_style, &styles()));
         rows.row(ui, "Tamaño de los iconos", |ui, lk| widgets::choice(ui, lk, &mut self.s.toolbar_icon_size, &sizes()));
+        rows.row(ui, "Botón de Luna", |ui, lk| {
+            use luna_core::settings::LunaLabel::{Automatic, Both, Icon, Text};
+            let options = [
+                (Automatic, tr("Automático")),
+                (Icon, tr("Solo icono")),
+                (Text, tr("Solo texto")),
+                (Both, tr("Icono y texto")),
+            ];
+            ui.horizontal_wrapped(|ui| widgets::choice(ui, lk, &mut self.s.toolbar_luna_label, &options));
+        });
         rows.row(ui, "Orden de los botones", |ui, lk| {
             ui.vertical(|ui| self.header_editor(ui, lk));
         });

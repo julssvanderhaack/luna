@@ -11,6 +11,7 @@ pub mod git;
 pub mod gpg;
 pub mod images;
 pub mod media;
+pub mod video;
 pub mod office;
 pub mod remote;
 pub mod text;

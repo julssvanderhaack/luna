@@ -47,6 +47,16 @@ fn font_dirs() -> Vec<PathBuf> {
 /// Las caras instaladas: se leen las tablas `name`, `OS/2` y `post` de cada fichero.
 fn faces() -> Vec<Face> {
     let mut v = Vec::new();
+    #[cfg(target_os = "linux")]
+    if let Ok(output) = std::process::Command::new("fc-list").args(["--format", "%{file}\\n"]).output() {
+        if output.status.success() {
+            let mut paths = std::collections::HashSet::new();
+            for path in String::from_utf8_lossy(&output.stdout).lines().map(PathBuf::from) {
+                if paths.insert(path.clone()) { v.extend(sfnt::scan(&path)); }
+            }
+            return v;
+        }
+    }
     for d in font_dirs() {
         let Ok(rd) = std::fs::read_dir(d) else { continue };
         for e in rd.flatten() {

@@ -37,6 +37,14 @@ pub fn pdf_page(path: &Path, page: u32, fit: (u32, u32)) -> Option<PdfPage> {
     imp::pdf_page(path, page, fit)
 }
 
+/// Renderiza sin consultar el número de páginas, para miniaturas y páginas sucesivas.
+pub fn pdf_raster(path: &Path, page: u32, fit: (u32, u32)) -> Option<RgbaImage> {
+    #[cfg(windows)]
+    { pdf_page(path, page, fit).map(|p| p.image) }
+    #[cfg(not(windows))]
+    { imp::pdf_raster(path, page, fit) }
+}
+
 /// Lo que se sabe de una canción o un vídeo. Los ceros y los textos vacíos son «no se sabe».
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MediaInfo {
@@ -664,23 +672,155 @@ mod imp {
 
 }
 
+#[cfg(all(test, unix))]
+mod unix_image_tests {
+    use super::*;
+
+    #[test]
+    fn decode_png_and_thumbnail() {
+        let path = std::env::temp_dir().join(format!("luna-image-{}.png", std::process::id()));
+        image::RgbaImage::from_pixel(20, 10, image::Rgba([1, 2, 3, 255])).save(&path).unwrap();
+        assert_eq!(image_size(&path), Some(((20, 10), 1)));
+        let decoded = decode_image(&path, 8).unwrap();
+        assert_eq!(decoded.full, (20, 10));
+        assert_eq!((decoded.image.width, decoded.image.height), (8, 4));
+        assert_eq!(decoded.image.pixels.len(), 8 * 4 * 4);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn render_pdf_page_when_poppler_is_available() {
+        if std::process::Command::new("pdftoppm").arg("-v").output().is_err() || std::process::Command::new("pdfinfo").arg("-v").output().is_err() { return; }
+        let path = std::env::temp_dir().join(format!("luna-pdf-{}.pdf", std::process::id()));
+        let objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> >>"];
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for (i, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, object));
+        }
+        let xref = pdf.len();
+        pdf.push_str("xref\n0 4\n0000000000 65535 f \n");
+        for offset in offsets { pdf.push_str(&format!("{offset:010} 00000 n \n")); }
+        pdf.push_str(&format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"));
+        std::fs::write(&path, pdf).unwrap();
+        let page = pdf_page(&path, 0, (200, 200)).unwrap();
+        assert_eq!((page.pages, page.image.width, page.image.height), (1, 200, 100));
+        assert!(pdf_page(&path, 1, (200, 200)).is_none());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn read_audio_info_when_ffprobe_is_available() {
+        if std::process::Command::new("ffprobe").arg("-version").output().is_err() { return; }
+        let path = std::env::temp_dir().join(format!("luna-audio-{}.wav", std::process::id()));
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF"); wav.extend_from_slice(&8036u32.to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt "); wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8000u32.to_le_bytes()); wav.extend_from_slice(&8000u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); wav.extend_from_slice(&8u16.to_le_bytes());
+        wav.extend_from_slice(b"data"); wav.extend_from_slice(&8000u32.to_le_bytes()); wav.resize(8044, 128);
+        std::fs::write(&path, wav).unwrap();
+        let info = media_info(&path).unwrap();
+        assert_eq!((info.audio[0].rate, info.audio[0].channels), (8000, 1));
+        assert!((info.duration - 1.0).abs() < 0.01);
+        if std::process::Command::new("mpv").arg("--version").output().is_ok() {
+            let clip = AudioClip::new(&path, "audio/wav", 0.3, 0.0, Arc::new(|| {}));
+            let start = std::time::Instant::now();
+            while !matches!(clip.now().state, ClipState::Finished | ClipState::Failed) && start.elapsed() < std::time::Duration::from_secs(8) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert_eq!(clip.now().state, ClipState::Finished);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
 #[cfg(not(windows))]
 mod imp {
     use super::*;
+    use image::{GenericImageView, ImageDecoder};
 
     pub type Store = ();
 
-    pub fn decode_image(_path: &Path, _max: u32) -> Option<Decoded> {
-        None
+    pub fn decode_image(path: &Path, max: u32) -> Option<Decoded> {
+        let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+        let mut decoder = reader.into_decoder().ok()?;
+        let orientation = decoder.orientation().ok();
+        let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+        if let Some(orientation) = orientation { image.apply_orientation(orientation); }
+        let full = image.dimensions();
+        if max > 0 && (full.0 > max || full.1 > max) { image = image.thumbnail(max, max); }
+        let image = image.into_rgba8();
+        Some(Decoded { image: RgbaImage { width: image.width(), height: image.height(), pixels: image.into_raw() }, full })
     }
-    pub fn image_size(_path: &Path) -> Option<((u32, u32), u16)> {
-        None
+    pub fn image_size(path: &Path) -> Option<((u32, u32), u16)> {
+        let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+        let mut decoder = reader.into_decoder().ok()?;
+        let size = decoder.dimensions();
+        let orientation = decoder.orientation().map(|o| u16::from(o.to_exif())).unwrap_or(1);
+        Some((size, orientation))
     }
-    pub fn pdf_page(_path: &Path, _page: u32, _fit: (u32, u32)) -> Option<PdfPage> {
-        None
+    pub fn pdf_page(path: &Path, page: u32, fit: (u32, u32)) -> Option<PdfPage> {
+        if fit.0 == 0 || fit.1 == 0 { return None; }
+        let path = std::fs::canonicalize(path).ok()?;
+        let info = std::process::Command::new("pdfinfo").env("LC_ALL", "C").arg(&path).output().ok()?;
+        if !info.status.success() { return None; }
+        let pages: u32 = String::from_utf8_lossy(&info.stdout).lines()
+            .find_map(|line| line.strip_prefix("Pages:")?.trim().parse().ok())?;
+        if page >= pages { return None; }
+        Some(PdfPage { image: pdf_raster(&path, page, fit)?, pages })
     }
-    pub fn media_info(_path: &Path) -> Option<MediaInfo> {
-        None
+
+    pub fn pdf_raster(path: &Path, page: u32, fit: (u32, u32)) -> Option<RgbaImage> {
+        if fit.0 == 0 || fit.1 == 0 { return None; }
+        let path = std::fs::canonicalize(path).ok()?;
+        let page = page.checked_add(1)?.to_string();
+        let scale = fit.0.max(fit.1).min(4096).to_string();
+        // PPM evita comprimir y descomprimir un PNG entre Poppler y Luna.
+        let output = std::process::Command::new("pdftoppm")
+            .args(["-f", &page, "-l", &page, "-singlefile", "-scale-to", &scale])
+            .arg(path).output().ok()?;
+        if !output.status.success() { return None; }
+        let image = image::load_from_memory_with_format(&output.stdout, image::ImageFormat::Pnm).ok()?;
+        let image = if image.width() > fit.0 || image.height() > fit.1 {
+            image.thumbnail(fit.0, fit.1)
+        } else {
+            image
+        }.into_rgba8();
+        Some(RgbaImage { width: image.width(), height: image.height(), pixels: image.into_raw() })
+    }
+
+    pub fn media_info(path: &Path) -> Option<MediaInfo> {
+        let output = std::process::Command::new("ffprobe").args(["-v", "error", "-show_streams", "-show_format", "-of", "json", "-i"]).arg(path).output().ok()?;
+        if !output.status.success() || output.stdout.len() > 4 * 1024 * 1024 { return None; }
+        let data: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+        let number = |v: &serde_json::Value| v.as_u64().or_else(|| v.as_str()?.parse().ok()).unwrap_or(0);
+        let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+        let ratio = |s: &str| -> f64 {
+            let Some((a, b)) = s.split_once('/') else { return s.parse().unwrap_or(0.0) };
+            let a = a.parse::<f64>().unwrap_or(0.0);
+            let b = b.parse::<f64>().unwrap_or(0.0);
+            if b == 0.0 { 0.0 } else { a / b }
+        };
+        let mut info = MediaInfo::default();
+        info.duration = data["format"]["duration"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        for stream in data["streams"].as_array()? {
+            match stream["codec_type"].as_str().unwrap_or("") {
+                "video" => {
+                    if number(&stream["disposition"]["attached_pic"]) != 0 { continue; }
+                    let pixel = stream["sample_aspect_ratio"].as_str().and_then(|s| s.split_once(':'))
+                        .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((1, 1));
+                    let hdr = match stream["color_transfer"].as_str() { Some("smpte2084") => Some(Hdr::Pq), Some("arib-std-b67") => Some(Hdr::Hlg), _ => None };
+                    info.video.push(VideoTrack { codec: text(&stream["codec_name"]), profile: text(&stream["profile"]), size: (number(&stream["width"]) as u32, number(&stream["height"]) as u32), pixel, fps: ratio(stream["avg_frame_rate"].as_str().unwrap_or("0")), bitrate: number(&stream["bit_rate"]), depth: number(&stream["bits_per_raw_sample"]) as u32, hdr });
+                }
+                "audio" => info.audio.push(AudioTrack { codec: text(&stream["codec_name"]), profile: text(&stream["profile"]), channels: number(&stream["channels"]) as u32, rate: number(&stream["sample_rate"]) as u32, bitrate: number(&stream["bit_rate"]), depth: number(&stream["bits_per_raw_sample"]) as u32, language: text(&stream["tags"]["language"]) }),
+                "subtitle" => info.subtitles.push((text(&stream["tags"]["language"]), text(&stream["codec_name"]))),
+                _ => {}
+            }
+        }
+        if info.video.is_empty() && info.audio.is_empty() { None } else { Some(info) }
     }
     pub fn open_store(_path: &Path) -> Option<Store> {
         None
@@ -691,7 +831,47 @@ mod imp {
     pub fn time(_s: &Store, _name: &str) -> Option<i64> {
         None
     }
-    pub fn play(_path: &Path, _mime: &str, _seconds: f64, _volume: f64, _shared: &Mutex<ClipNow>, _orders: &mpsc::Receiver<ClipOrder>, _wake: &Arc<dyn Fn() + Send + Sync>) -> bool {
-        false
+    pub fn play(path: &Path, _mime: &str, seconds: f64, volume: f64, shared: &Mutex<ClipNow>, orders: &mpsc::Receiver<ClipOrder>, wake: &Arc<dyn Fn() + Send + Sync>) -> bool {
+        use std::process::Stdio;
+        use std::time::{Duration, Instant};
+        if !seconds.is_finite() || seconds <= 0.0 || !volume.is_finite() { return false; }
+        let total = media_info(path).map_or(0.0, |i| i.duration);
+        let (start, length) = fragment(total, seconds);
+        let mut command = std::process::Command::new("mpv");
+        command.args(["--no-config", "--no-video", "--no-terminal", "--input-terminal=no"])
+            .arg(format!("--start={start}"))
+            .arg(format!("--length={length}"))
+            .arg(format!("--volume={}", volume.clamp(0.0, 1.0) * 100.0))
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if volume <= 0.0 { command.arg("--ao=null"); }
+        command.arg("--").arg(path);
+        let Ok(mut child) = command.spawn() else { return false };
+        *shared.lock().unwrap() = ClipNow { state: ClipState::Playing, start, length, at: 0.0 };
+        wake();
+        let (mut at, mut last, mut paused) = (0.0f64, Instant::now(), false);
+        loop {
+            let now = Instant::now();
+            if !paused { at += now.duration_since(last).as_secs_f64(); }
+            last = now;
+            shared.lock().unwrap().at = at.min(length);
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if status.success() { shared.lock().unwrap().state = ClipState::Finished; }
+                    return status.success();
+                }
+                Err(_) => { let _ = child.kill(); let _ = child.wait(); return false; }
+                Ok(None) => {}
+            }
+            match orders.recv_timeout(Duration::from_millis(100)) {
+                Ok(ClipOrder::Pause(value)) => {
+                    if let Some(pid) = i32::try_from(child.id()).ok().and_then(rustix::process::Pid::from_raw) {
+                        let signal = if value { rustix::process::Signal::STOP } else { rustix::process::Signal::CONT };
+                        if rustix::process::kill_process(pid, signal).is_ok() { paused = value; }
+                    }
+                }
+                Ok(ClipOrder::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => { let _ = child.kill(); let _ = child.wait(); return true; }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
     }
 }

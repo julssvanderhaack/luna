@@ -26,12 +26,242 @@ pub enum Announce {
 #[cfg(windows)]
 pub use self::windows_dns::{advertise, browse, Advert, Browser};
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub use self::linux_avahi::{advertise, browse, Advert, Browser};
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub struct Browser;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn browse(_service: &str, _on: impl Fn(Announce) + Send + Sync + 'static) -> Option<Browser> {
     None
+}
+
+#[cfg(target_os = "linux")]
+mod linux_avahi {
+    use super::{label, Announce, Found};
+    use std::collections::HashMap;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Child, Command, Stdio};
+
+    type On = Box<dyn Fn(Announce) + Send + Sync>;
+
+    fn unescape(raw: &[u8]) -> String {
+        let mut out = Vec::with_capacity(raw.len());
+        let mut i = 0;
+        while i < raw.len() {
+            if raw[i] == b'\\' && i + 3 < raw.len() && raw[i + 1..=i + 3].iter().all(u8::is_ascii_digit) {
+                let n = raw[i + 1..=i + 3].iter().fold(0u32, |n, d| n * 10 + u32::from(d - b'0'));
+                out.push(n as u8);
+                i += 4;
+            } else if raw[i] == b'\\' && i + 1 < raw.len() {
+                out.push(raw[i + 1]);
+                i += 2;
+            } else {
+                out.push(raw[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn own_host() -> String {
+        crate::host_name()
+    }
+
+    /// La línea de `avahi-browse -p -r` convertida en servicio; `None` si no es un
+    /// anuncio resuelto o es el de este equipo.
+    fn parse_line(line: &[u8], own_host: &str) -> Option<Option<Found>> {
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let f: Vec<&[u8]> = line.split(|b| *b == b';').collect();
+        if f.len() < 6 || f[2] != b"IPv4" {
+            return None;
+        }
+        let name = unescape(f[3]);
+        if f[0] == b"-" {
+            return Some(None).filter(|_| !name.is_empty());
+        }
+        if f[0] != b"=" || f.len() < 9 {
+            return None;
+        }
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        let host = text(f[6]);
+        if host.eq_ignore_ascii_case(&format!("{own_host}.local")) {
+            return None;
+        }
+        let txt_all = text(&f[9..].join(&b';'));
+        let txt = parse_txt(&txt_all);
+        let address = text(f[7]);
+        Some(Some(Found {
+            name,
+            host,
+            address: (!address.is_empty()).then_some(address),
+            port: text(f[8]).trim().parse().unwrap_or(0),
+            txt,
+        }))
+    }
+
+    fn parse_txt(text: &str) -> Vec<(String, String)> {
+        // Avahi separa los TXT con espacios y comillas; también acepta `k=v`.
+        let mut out = Vec::new();
+        let mut rest = text;
+        loop {
+            let Some(start) = rest.find('"') else { break };
+            rest = &rest[start + 1..];
+            let Some(end) = rest.find('"') else { break };
+            let item = &rest[..end];
+            rest = &rest[end + 1..];
+            if let Some((k, v)) = item.split_once('=') {
+                out.push((k.to_string(), v.to_string()));
+            }
+        }
+        if out.is_empty() {
+            for item in text.split_whitespace() {
+                if let Some((k, v)) = item.split_once('=') {
+                    out.push((k.trim_matches('"').to_string(), v.trim_matches('"').to_string()));
+                }
+            }
+        }
+        out
+    }
+
+    pub struct Browser {
+        child: Child,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for Browser {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+        }
+    }
+
+    pub fn browse(service: &str, on: impl Fn(Announce) + Send + Sync + 'static) -> Option<Browser> {
+        let service = service.trim();
+        if service.is_empty() {
+            return None;
+        }
+        let mut child = Command::new("avahi-browse")
+            .args(["-p", "-r", "-k", service])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let stdout = child.stdout.take()?;
+        let on: On = Box::new(on);
+        let thread = std::thread::Builder::new()
+            .name("avahi-browse".into())
+            .spawn(move || {
+                let own = own_host();
+                let mut reader = BufReader::new(stdout);
+                let mut line = Vec::new();
+                let mut known: HashMap<String, Found> = HashMap::new();
+                while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                    if let Some(found) = parse_line(&line, &own) {
+                        match found {
+                            None => {
+                                let name = unescape(line.split(|b| *b == b';').nth(3).unwrap_or_default());
+                                if known.remove(&name).is_some() {
+                                    on(Announce::Down(name));
+                                }
+                            }
+                            Some(found) => {
+                                let changed = known.get(&found.name).is_none_or(|old| {
+                                    old.host != found.host || old.address != found.address || old.port != found.port || old.txt != found.txt
+                                });
+                                if changed {
+                                    let name = found.name.clone();
+                                    known.insert(name, found.clone());
+                                    on(Announce::Up(found));
+                                }
+                            }
+                        }
+                    }
+                    line.clear();
+                }
+            })
+            .ok()?;
+        Some(Browser { child, thread: Some(thread) })
+    }
+
+    pub struct Advert {
+        child: Child,
+    }
+
+    impl Drop for Advert {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    fn split_instance(instance: &str) -> Option<(String, String)> {
+        let full = instance.trim().trim_end_matches('.');
+        let full = full.strip_suffix(".local").unwrap_or(full);
+        let mut parts = full.rsplitn(3, '.');
+        let proto = parts.next()?;
+        let service = parts.next()?;
+        let name = parts.next()?;
+        if name.is_empty() || service.is_empty() || !matches!(proto, "_tcp" | "_udp") {
+            return None;
+        }
+        Some((name.replace("\\.", "."), format!("{service}.{proto}")))
+    }
+
+    /// Anuncia un servicio local con `avahi-publish-service` mientras viva `Advert`.
+    pub fn advertise(instance: &str, _host: &str, port: u16, txt: &[(&str, &str)]) -> Option<Advert> {
+        let (name, service) = split_instance(instance)?;
+        if port == 0 {
+            return None;
+        }
+        let mut cmd = Command::new("avahi-publish-service");
+        if let Some(avahi_name) = Some(name.as_str()) {
+            cmd.arg(avahi_name);
+        }
+        cmd.arg(&service).arg(port.to_string());
+        for (k, v) in txt {
+            if k.contains('=') || k.contains('\0') || v.contains('\0') {
+                continue;
+            }
+            cmd.arg(format!("{k}={v}"));
+        }
+        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        if let Ok(Some(_)) = child.try_wait() {
+            return None;
+        }
+        Some(Advert { child })
+    }
+
+    #[allow(dead_code)]
+    fn _keep_label() -> Option<String> {
+        label("x._sftp-ssh._tcp.local", "_sftp-ssh._tcp.local")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn parses_avahi_lines() {
+            let pixel = b"=;wlan0;IPv4;Luna\\032en\\032Pixel;_sftp-ssh._tcp;local;pixel.local;192.168.1.5;2222;\"luna=1\" \"user=julss\"";
+            let found = parse_line(pixel, "articuno").unwrap().unwrap();
+            assert_eq!(found.name, "Luna en Pixel");
+            assert_eq!(found.address.as_deref(), Some("192.168.1.5"));
+            assert_eq!(found.port, 2222);
+            assert_eq!(found.txt, [("luna".into(), "1".into()), ("user".into(), "julss".into())]);
+            let own = b"=;eth0;IPv4;Articuno;_sftp-ssh._tcp;local;ARticuno.local;10.0.0.1;22;";
+            assert!(parse_line(own, "articuno").is_none());
+            assert!(parse_line(b"+;wlan0;IPv4;x", "x").is_none());
+            assert_eq!(split_instance("Luna en Pixel._sftp-ssh._tcp.local").unwrap(), ("Luna en Pixel".into(), "_sftp-ssh._tcp".into()));
+        }
+    }
 }
 
 /// El nombre de la instancia en `Nombre._sftp-ssh._tcp.local`, sin los escapes del DNS.

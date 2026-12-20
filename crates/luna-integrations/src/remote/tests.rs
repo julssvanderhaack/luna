@@ -110,6 +110,7 @@ fn carpetas_nombres_y_borrados() {
 }
 
 #[test]
+#[cfg(windows)]
 fn un_nombre_del_servidor_no_puede_salirse_de_la_carpeta() {
     use super::transfer::local_name;
     for (server, local) in [

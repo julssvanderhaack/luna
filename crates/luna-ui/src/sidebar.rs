@@ -131,6 +131,7 @@ struct Rows<'a> {
     font: egui::FontId,
     icon: f32,
     height: f32,
+    compact: bool,
     here: &'a Location,
     zones: &'a mut Vec<DropZone>,
 }
@@ -151,14 +152,15 @@ impl Rows<'_> {
         } else if resp.hovered() {
             p.rect_filled(r, rad, mix(lk.pal.bg_dark, lk.raised, 0.6));
         }
-        let at = pos2(r.left() + 8.0 + self.icon * 0.5, r.center().y);
+        let inset = if self.compact { 0.0 } else { 8.0 };
+        let at = pos2(r.left() + inset + self.icon * 0.5, r.center().y);
         match lead {
-            Lead::Icon(icon) => lineicons::draw(p, at, self.icon, icon, if here { lk.accent } else { lk.muted }),
+            Lead::Icon(icon) => lineicons::draw(p, at, self.icon, icon, if here { lk.accent } else if self.compact { lk.fg } else { lk.muted }),
             Lead::Dot(color) => {
                 p.circle_filled(at, self.icon * 0.32, color);
             }
         }
-        let x = r.left() + self.icon + 18.0;
+        let x = r.left() + self.icon + inset + 10.0;
         let (_, cut) = line(p, pos2(x, at.y), r.right() - x - 6.0, label, self.font.clone(), lk.fg);
         if cut { resp.on_hover_text(label) } else { resp }
     }
@@ -178,7 +180,8 @@ impl Rows<'_> {
     fn section(&self, ui: &mut Ui, name: &str) -> Rect {
         let h = (self.lk.size * 1.5).round();
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h + 8.0), Sense::hover());
-        ui.painter().text(pos2(r.left() + 8.0, r.bottom() - h * 0.5), Align2::LEFT_CENTER, name, self.lk.font(0.9), self.lk.muted);
+        let label = if self.compact { name.to_uppercase() } else { name.to_owned() };
+        ui.painter().text(pos2(r.left() + 8.0, r.bottom() - h * 0.5), Align2::LEFT_CENTER, label, self.lk.font(0.9), self.lk.muted);
         r
     }
 
@@ -203,11 +206,18 @@ impl LunaApp {
         let lk = self.look();
         let side = (rail.width() - 10.0).round();
         let mut y = rail.top() + 8.0;
-        let tabs = [(0u8, Icon::Folder, tr("Lugares")), (1, Icon::Search, tr("Buscar (Ctrl+F)"))];
-        for (tab, icon, tip) in tabs {
+        let tabs = [
+            (0u8, Icon::Folder, "raíl-lugares", "Lugares"),
+            (1, Icon::Search, "raíl-buscar", "Buscar (Ctrl+F)"),
+            (2, Icon::Recent, "raíl-historial", "Historial de operaciones"),
+        ];
+        for (tab, icon, spot, tip) in tabs {
             let r = Rect::from_min_size(pos2(rail.left() + 5.0, y), vec2(side, side));
             let on = self.s.sidebar_visible && self.side_tab == tab;
-            crate::spots::mark(if tab == 0 { "raíl-lugares" } else { "raíl-buscar" }, r);
+            if r.bottom() > rail.bottom() {
+                break;
+            }
+            crate::spots::mark(spot, r);
             let resp = flat_button(ui, &lk, r, Id::unique(("raíl", tab)), icon, on);
             if resp.clicked() {
                 self.s.sidebar_visible = !on;
@@ -215,7 +225,12 @@ impl LunaApp {
                 self.search.focus = !on && tab == 1;
                 self.touch_settings();
             }
-            resp.on_hover_text(tip);
+            resp.on_hover_text(tr(tip));
+            y += side + 6.0;
+        }
+        let git = Rect::from_min_size(pos2(rail.left() + 5.0, y), vec2(side, side));
+        if git.bottom() <= rail.bottom() {
+            self.sidebar_git_button(ui, &lk, git, acts);
             y += side + 6.0;
         }
         // Si no cabe debajo de los otros, los ajustes siguen en el menú.
@@ -230,29 +245,72 @@ impl LunaApp {
         }
     }
 
+    fn sidebar_git_button(&self, ui: &mut Ui, lk: &Look, r: Rect, acts: &mut Vec<Action>) {
+        crate::spots::mark("raíl-git", r);
+        let response = flat_button(ui, lk, r, Id::unique("raíl-git"), Icon::Git, false);
+        if response.clicked() {
+            acts.push(Action::BrowseGit);
+        }
+        response.on_hover_text(tr("Ramas y commits de Git"));
+    }
+
     /// El panel elegido en la columna, con su título.
     pub fn side_panel(&mut self, ui: &mut Ui, side: Rect, acts: &mut Vec<Action>) {
         let lk = self.look();
         let s = lk.size;
         let cur = self.pane().loc.dir().map(|d| d.to_path_buf());
         let searching = self.side_tab == 1;
-        let title = if searching { tr("Buscar") } else { tr("Lugares") };
+        let compact = self.desktop_appearance();
+        let history = self.side_tab == 2;
+        let title = match self.side_tab {
+            1 => tr("Buscar"),
+            2 => tr("Historial de operaciones"),
+            _ => tr("Lugares"),
+        };
+        let title = if compact { title.to_uppercase() } else { title };
+        let show_back = compact && self.side_tab != 0;
+        let title_inset = if show_back { 34.0 } else if compact { 10.0 } else { 16.0 };
         let y = side.top() + s * 1.5;
         let head = ui.painter_at(side);
-        head.text(pos2(side.left() + 16.0, y), Align2::LEFT_CENTER, &title, lk.font(1.0), lk.muted);
+        if show_back {
+            let back = Rect::from_center_size(pos2(side.left() + 17.0, y), vec2(s * 1.6, s * 1.6));
+            let resp = flat_button(ui, &lk, back, Id::unique("volver-a-lugares"), Icon::ChevronLeft, false);
+            if resp.clicked() {
+                self.side_tab = 0;
+            }
+            resp.on_hover_text(tr("Lugares"));
+        }
+        let font = lk.font(if compact { 0.8 } else { 1.0 });
+        let right = if compact && !searching {
+            let size = vec2(s * 1.6, s * 1.6);
+            let git = Rect::from_center_size(pos2(side.right() - s, y), size);
+            let history_button = git.translate(vec2(-size.x, 0.0));
+            self.sidebar_git_button(ui, &lk, git, acts);
+            let response = flat_button(ui, &lk, history_button, Id::unique("historial-compacto"), Icon::Recent, history);
+            if response.clicked() {
+                self.side_tab = if history { 0 } else { 2 };
+            }
+            response.on_hover_text(tr("Historial de operaciones"));
+            history_button.left()
+        } else {
+            side.right()
+        };
+        line(&head, pos2(side.left() + title_inset, y), right - side.left() - title_inset, &title, font.clone(), lk.muted);
         if let Some(root) = self.search.effective_root(cur.clone()).filter(|_| searching) {
             // En qué carpeta se busca.
             let name = display_name(&Location::Dir(root.clone()), &self.kf);
-            let x = side.left() + 30.0 + text_w(ui, &title, lk.font(1.0));
+            let x = side.left() + title_inset + 14.0 + text_w(ui, &title, font);
             let (w, _) = line(&head, pos2(x, y), (side.right() - x - 10.0).max(10.0), &name, lk.bold(1.0), lk.pal.blue);
             let r = Rect::from_min_size(pos2(x, y - s * 0.8), vec2(w, s * 1.6));
             ui.interact(r, Id::unique("buscar-en"), Sense::hover()).on_hover_text(root.to_string_lossy());
         }
-        let body = Rect::from_min_max(pos2(side.left(), side.top() + (s * 2.9).round()), side.max);
+        let body = Rect::from_min_max(pos2(side.left(), side.top() + (s * if compact && !searching { 2.0 } else { 2.9 }).round()), side.max);
         let mut child = ui.new_child(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)).id_salt(("panel-lateral", self.side_tab)));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         if searching {
             self.search_tab(&mut child, cur, acts);
+        } else if history {
+            egui::Frame::NONE.inner_margin(egui::Margin::same(8)).show(&mut child, |ui| self.operations_panel(ui));
         } else {
             self.places(&mut child, acts);
         }
@@ -322,12 +380,15 @@ impl LunaApp {
         // Su letra propia o la de la interfaz (los ajustes la dan en puntos tipográficos).
         let letter = if self.s.sidebar_font_pt > 0.0 { self.s.sidebar_font_pt as f32 * 4.0 / 3.0 } else { lk.size };
         let icon = (self.s.sidebar_icon_size as f32 * (letter / 14.0).max(1.0)).round();
-        let air = [7.0, 13.0, 19.0][self.s.sidebar_spacing.clamp(0, 2) as usize];
+        let compact = self.desktop_appearance();
+        let spacing = self.s.sidebar_spacing.clamp(0, 2) as usize;
+        let air = if compact { [3.0, 5.0, 11.0][spacing] } else { [7.0, 13.0, 19.0][spacing] };
         let mut rows = Rows {
             lk,
             font: egui::FontId::proportional(letter),
             icon,
             height: (icon + air).max(letter * 1.3 + air * 0.8).round(),
+            compact,
             here: &here,
             zones: &mut self.drop_zones,
         };
@@ -367,8 +428,8 @@ impl LunaApp {
                     }
                 }
                 if self.s.sidebar_bookmarks {
-                    // Soltar carpetas en su título o en su hueco las marca, sin moverlas (L06).
-                    // Sobre una fila, en cambio, se mueven dentro, como en los demás lugares.
+                    // Se puede añadir una carpeta soltándola en toda la sección. Los archivos
+                    // soltados sobre una fila entran en la carpeta de ese marcador.
                     let title = rows.section(ui, &tr("Marcadores"));
                     self.bookmark_zones.push(title.intersect(ui.clip_rect()));
                     let marks = self.bookmarks.items();
@@ -429,6 +490,7 @@ impl LunaApp {
                     };
                     crate::spots::mark("hueco-marcadores", gap.rect);
                     self.bookmark_zones.push(gap.rect.intersect(ui.clip_rect()));
+                    self.bookmark_section = Some(title.union(gap.rect).intersect(ui.clip_rect()));
                     menus::context(&lk, &gap, |m| section_items(m, shown, acts));
                 }
                 if !self.s.sidebar_devices {

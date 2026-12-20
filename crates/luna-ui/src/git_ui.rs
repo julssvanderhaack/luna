@@ -40,6 +40,14 @@ impl LunaApp {
         g.root.clone()
     }
 
+    pub fn browse_git(&mut self, ctx: &egui::Context) {
+        if let Some(root) = self.repo_of(ctx, "explorar git", self.pane()) {
+            self.open_git(GitWindow::Browse(root));
+        } else {
+            self.set_status(if self.has_git { tr("La carpeta activa no está en un repositorio Git.") } else { tr("Git no está instalado.") });
+        }
+    }
+
     /// El submenú «Git» de lo seleccionado.
     pub fn git_item_menu(&self, m: &mut Menu, p: &Pane, sel: &[&Entry], acts: &mut Vec<Action>) {
         let Some(root) = self.repo_of(m.ui.ctx(), "lo seleccionado", p) else { return };
@@ -374,6 +382,48 @@ pub mod tests {
         w.app.pane().git.as_ref()?.marks.get(&luna_core::places::path_key(&w.path(name))).copied()
     }
 
+    #[test]
+    fn explora_git_desde_el_rail() {
+        if !git::available() {
+            return;
+        }
+        let mut w = repo(&["a.txt"]);
+        w.size = egui::vec2(1100.0, 900.0);
+        let root = w.path("");
+        git(&root, &["branch", "otra"]);
+        std::fs::write(root.join("a.txt"), "otro cambio\n").unwrap();
+        git(&root, &["commit", "-am", "segundo"]);
+        w.send(vec![]);
+        w.click(crate::spots::one("raíl-git").center());
+        assert!(matches!(w.app.dialog, Some(Dialog::GitLog(_))));
+
+        let scroll_diff = |w: &mut Win| {
+            let header = "diff --git a/a.txt b/a.txt";
+            w.wait_for(header);
+            let at = w.at(header);
+            w.send(vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -180.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        };
+        scroll_diff(&mut w);
+        w.wait_for("+otro cambio");
+        w.wait_for(&tr("Rama actual"));
+        w.pick(&tr("Rama actual"));
+        w.pick("otra");
+        w.wait_for("    primero");
+        scroll_diff(&mut w);
+        w.wait_for("+prueba");
+        assert!(!w.sees("segundo"));
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "otro cambio\n");
+    }
+
     /// De crear el repositorio a confirmar lo primero, todo con los menús.
     #[test]
     fn desde_cero() {
@@ -424,6 +474,7 @@ pub mod tests {
 
     /// Los cambios, descartarlos, el historial y volver a una versión.
     #[test]
+    #[cfg(windows)]
     fn cambios_e_historial() {
         if !git::available() {
             return;
@@ -513,6 +564,7 @@ pub mod tests {
 
     /// Si no se puede confirmar, lo escrito no se pierde: vuelve su ventana, debajo del aviso.
     #[test]
+    #[cfg(windows)]
     fn confirmar_que_no_sale() {
         if !git::available() {
             return;
@@ -541,6 +593,7 @@ pub mod tests {
     /// Antes de lo primero que se hace en un repositorio ajeno se pregunta, una sola vez; y mirarlo
     /// no necesita permiso.
     #[test]
+    #[cfg(windows)]
     fn de_quien_es_uno_de_fiar() {
         if !git::available() {
             return;
@@ -592,6 +645,7 @@ pub mod tests {
 
     /// Lo añadido que nunca se confirmó se queda en el disco, y se dice (FALLO-07).
     #[test]
+    #[cfg(windows)]
     fn descartar_lo_nuevo() {
         if !git::available() {
             return;

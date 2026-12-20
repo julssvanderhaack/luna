@@ -101,7 +101,10 @@ fn start_dir(cwd: &Path) -> PathBuf {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("USERPROFILE").map(PathBuf::from).filter(|h| h.is_dir()).unwrap_or_else(|| PathBuf::from("C:\\"))
+    #[cfg(windows)]
+    { std::env::var_os("USERPROFILE").map(PathBuf::from).filter(|h| h.is_dir()).unwrap_or_else(|| PathBuf::from("C:\\")) }
+    #[cfg(not(windows))]
+    { std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_dir()).unwrap_or_else(|| PathBuf::from("/")) }
 }
 
 /// El entorno de más. A Linux solo pasan las variables que nombra `WSLENV`.
@@ -174,8 +177,16 @@ impl Terminal {
         let cwd = if linux { cwd.to_path_buf() } else { start_dir(cwd) };
 
         let size = WindowSize { num_lines: 24, num_cols: 80, cell_width: 8, cell_height: 16 };
+        #[cfg(windows)]
+        let terminal_shell = tty::Shell::new(cmdline, Vec::new());
+        #[cfg(unix)]
+        let terminal_shell = {
+            let mut words = shlex::split(&cmdline).ok_or_else(|| format!("Orden de intérprete inválida: {cmdline}"))?.into_iter();
+            let executable = words.next().ok_or_else(|| "Falta el intérprete de comandos".to_string())?;
+            tty::Shell::new(executable, words.collect())
+        };
         let options = tty::Options {
-            shell: Some(tty::Shell::new(cmdline, Vec::new())),
+            shell: Some(terminal_shell),
             working_directory: Some(if linux { home() } else { cwd.clone() }),
             drain_on_exit: true,
             env: environment(kind),
@@ -186,8 +197,8 @@ impl Terminal {
         let raw = tty::new(&options, size, 0).map_err(err)?;
         #[cfg(windows)]
         let pid = raw.child_watcher().pid().map(|p| p.get());
-        #[cfg(not(windows))]
-        let pid = None;
+        #[cfg(unix)]
+        let pid = Some(raw.child().id());
 
         let shared = Arc::new(Shared::new(size, hello));
         shared.waiting.lock().unwrap().at = Some(cwd.clone());
@@ -784,6 +795,20 @@ mod tests {
         assert_eq!(start_dir(d.path()), d.path());
         let missing = d.path().join("no-existe");
         assert_ne!(start_dir(&missing), missing);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn terminal_posix_ejecuta_ordenes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut term = Terminal::new(dir.path(), "/bin/sh").unwrap();
+        term.send_input(b"printf 'luna-posix-ok\\n'\r".to_vec());
+        let start = std::time::Instant::now();
+        while term.text().matches("luna-posix-ok").count() < 2 && start.elapsed() < std::time::Duration::from_secs(8) {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(term.text().matches("luna-posix-ok").count() >= 2);
+        term.send_input(b"exit\r".to_vec());
     }
 }
 

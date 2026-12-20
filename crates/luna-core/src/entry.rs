@@ -62,6 +62,7 @@ impl Entry {
     /// MOD-03: si el `stat` falla del todo, se lista igualmente como roto.
     pub fn broken(name: OsString, path: PathBuf) -> Entry {
         let display = name.to_string_lossy().into_owned();
+        let hidden = cfg!(unix) && display.starts_with('.');
         Entry {
             key: sort_key(&display, crate::i18n::is_spanish()),
             display,
@@ -72,7 +73,7 @@ impl Entry {
             is_dir: false,
             is_link: false,
             broken: true,
-            hidden: false,
+            hidden,
             system: false,
             readonly: false,
             online_only: false,
@@ -94,7 +95,7 @@ impl Entry {
         e.is_link = is_link;
         // Windows marca como ocultas y de sistema las raíces de los discos.
         let root = e.path.parent().is_none();
-        e.hidden = attrs.hidden && !root;
+        e.hidden = (attrs.hidden || (cfg!(unix) && e.name.to_string_lossy().starts_with('.'))) && !root;
         e.system = attrs.system && !root;
         e.readonly = attrs.readonly;
         e.online_only = attrs.online_only;
@@ -222,7 +223,8 @@ pub fn count_items(dir: &Path, show_hidden: bool) -> i64 {
             .flatten()
             .filter(|d| {
                 show_hidden
-                    || d.metadata().map(|m| !luna_platform::attrs(&m).hidden).unwrap_or(true)
+                    || (!(cfg!(unix) && d.file_name().to_string_lossy().starts_with('.'))
+                        && d.metadata().map(|m| !luna_platform::attrs(&m).hidden).unwrap_or(true))
             })
             .count() as i64,
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => DENIED,
@@ -234,8 +236,10 @@ pub fn count_items(dir: &Path, show_hidden: bool) -> i64 {
 /// y barras repetidas; acepta `/` como separador.
 pub fn normalize(path: &Path) -> PathBuf {
     use std::path::Component;
-    let s = path.to_string_lossy().replace('/', "\\");
-    let p = PathBuf::from(&s);
+    #[cfg(windows)]
+    let p = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
+    #[cfg(not(windows))]
+    let p = path.to_path_buf();
     let mut out = PathBuf::new();
     for c in p.components() {
         match c {
@@ -252,9 +256,12 @@ pub fn normalize(path: &Path) -> PathBuf {
         return p;
     }
     // «C:» → «C:\»
-    let t = out.to_string_lossy();
-    if t.len() == 2 && t.ends_with(':') {
-        return PathBuf::from(format!("{t}\\"));
+    #[cfg(windows)]
+    {
+        let t = out.to_string_lossy();
+        if t.len() == 2 && t.ends_with(':') {
+            return PathBuf::from(format!("{t}\\"));
+        }
     }
     out
 }
@@ -264,6 +271,22 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)]
+    fn rutas_y_ocultos_unix() {
+        assert_eq!(normalize(Path::new("/tmp/a/../b")), PathBuf::from("/tmp/b"));
+        let d = tempfile::tempdir().unwrap();
+        let visible = d.path().join("visible");
+        let hidden = d.path().join(".oculto");
+        std::fs::write(&visible, b"").unwrap();
+        std::fs::write(&hidden, b"").unwrap();
+        assert!(!Entry::from_path(&visible).hidden);
+        assert!(Entry::from_path(&hidden).hidden);
+        assert_eq!(count_items(d.path(), false), 1);
+        assert_eq!(count_items(d.path(), true), 2);
+    }
+
+    #[test]
+    #[cfg(windows)]
     fn adonde_lleva_un_enlace() {
         let to = |p: &str| plain(p.into()).to_string_lossy().into_owned();
         assert_eq!([r"\\?\C:\a b\ñ.txt", r"\\?\UNC\equipo\fotos", r"..\otro.txt", r"\\?\Volume{1234}\x"].map(to), [r"C:\a b\ñ.txt", r"\\equipo\fotos", r"..\otro.txt", r"\\?\Volume{1234}\x"]);
@@ -279,6 +302,7 @@ mod tests {
 
     /// Una carpeta que no se deja ver se distingue de una vacía y de una que no está.
     #[test]
+    #[cfg(windows)]
     fn mod_10_contar_sin_permiso() {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path().join("cerrada");

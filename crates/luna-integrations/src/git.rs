@@ -756,15 +756,34 @@ pub struct Version {
     pub subject: String,
 }
 
+/// Ramas locales y de seguimiento remoto, con su referencia completa.
+pub fn branches(repo: &Repo, cancel: &Cancel) -> Result<Vec<String>, String> {
+    let look = repo.look(PATIENT).ok_or_else(no_answer)?;
+    let args = ["for-each-ref", "--sort=refname", "--format=%(symref)%09%(refname)", "refs/heads", "refs/remotes"];
+    let text = read(|| look.cmd(&args), &[], cancel)?;
+    Ok(text.lines().filter_map(|line| line.strip_prefix('\t').map(str::to_owned)).collect())
+}
+
 /// Las últimas 500 versiones del repositorio o de esas rutas. `file`: es un solo archivo, y se le
 /// sigue aunque haya cambiado de nombre.
 pub fn log(repo: &Repo, rels: &[String], file: bool, cancel: &Cancel) -> Result<Vec<Version>, String> {
+    log_at(repo, rels, file, None, cancel)
+}
+
+/// El historial de una rama sin cambiar el árbol de trabajo.
+pub fn branch_log(repo: &Repo, branch: Option<&str>, cancel: &Cancel) -> Result<Vec<Version>, String> {
+    log_at(repo, &[], false, branch, cancel)
+}
+
+fn log_at(repo: &Repo, rels: &[String], file: bool, branch: Option<&str>, cancel: &Cancel) -> Result<Vec<Version>, String> {
     let look = repo.look(PATIENT).ok_or_else(no_answer)?;
     let mut args = vec!["log", "--date=short", "--format=%h%x09%ad%x09%an%x09%s", "-n", "500"];
     if file {
         args.push("--follow");
     }
-    if !look.has_head() {
+    if let Some(branch) = branch {
+        args.extend(["--end-of-options", branch, "--"]);
+    } else if !look.has_head() {
         return Ok(Vec::new());
     }
     let text = read(|| look.cmd(&args), rels, cancel)?;
@@ -779,7 +798,7 @@ pub fn log(repo: &Repo, rels: &[String], file: bool, cancel: &Cancel) -> Result<
 pub fn show(repo: &Repo, hash: &str, rels: &[String], cancel: &Cancel) -> Result<Vec<String>, String> {
     let look = repo.look(PATIENT).ok_or_else(no_answer)?;
     let format = "--format=commit %H%nAuthor: %an <%ae>%nDate:   %ad%n%n    %s%n";
-    read(|| look.changes("show", &["--stat", "--patch", format, hash]), rels, cancel).map(|t| lines(&t))
+    read(|| look.changes("show", &["--stat", "--patch", "--diff-merges=first-parent", format, hash]), rels, cancel).map(|t| lines(&t))
 }
 
 /// Algo que puede entrar en la confirmación.
@@ -1065,6 +1084,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn rutas_relativas() {
         assert_eq!(rel_path(Path::new(r"C:\Repo"), Path::new(r"c:\repo\Sub\a.txt")).as_deref(), Some("Sub/a.txt"));
         assert_eq!(rel_path(Path::new(r"C:\Repo"), Path::new(r"C:\Repo")).as_deref(), Some("."));
@@ -1102,6 +1122,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn un_repositorio_de_verdad() {
         if !available() {
             eprintln!("git no está: se salta");

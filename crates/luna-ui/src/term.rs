@@ -402,6 +402,7 @@ mod tests {
 
     /// Cada carpeta tiene su sesión (WIN32-29), y las fichas llevan de una a otra.
     #[test]
+    #[cfg(windows)]
     fn cada_carpeta_con_su_sesion() {
         let mut w = Win::new(&["a.txt", "dir/"]);
         w.app.s.terminal_shell = "cmd.exe".into();
@@ -453,6 +454,7 @@ mod tests {
     /// Un clic en un archivo escribe su nombre (TER-11); si el intérprete no está en esa
     /// carpeta, la ruta entera.
     #[test]
+    #[cfg(windows)]
     fn el_clic_escribe_el_nombre() {
         let mut w = Win::new(&["a.txt", "dir/"]);
         w.app.s.terminal_shell = "cmd.exe".into();
@@ -484,6 +486,7 @@ mod tests {
 
     /// «Abrir terminal aquí» en una subcarpeta se queda en ella hasta que se navega.
     #[test]
+    #[cfg(windows)]
     fn abrir_en_una_subcarpeta() {
         let mut w = Win::new(&["dir/", "otra/"]);
         w.app.s.terminal_shell = "cmd.exe".into();

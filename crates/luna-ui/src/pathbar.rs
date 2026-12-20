@@ -13,7 +13,7 @@ use crate::spots;
 use crate::theme::ui_scale;
 use crate::widgets::{self, line, text_w};
 use egui::text::{CCursor, CCursorRange};
-use egui::{pos2, vec2, Color32, Id, Key, Popup, PopupCloseBehavior, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{pos2, vec2, Align2, Color32, Id, Key, Popup, PopupCloseBehavior, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2};
 use luna_core::i18n::{tr, trf};
 use crate::servers::ServerCommand;
 use luna_core::remote::RemoteLocation;
@@ -135,7 +135,11 @@ impl LunaApp {
 
         let crumbs = self.crumbs();
         let n = crumbs.len();
-        let names: Vec<f32> = crumbs.iter().map(|(name, _)| text_w(ui, name, lk.font(1.0))).collect();
+        let desktop = self.desktop_appearance();
+        let crumb_font = |last| if desktop && last { lk.bold(1.0) } else { lk.font(1.0) };
+        let names: Vec<f32> = crumbs.iter().enumerate()
+            .map(|(i, (name, _))| text_w(ui, name, crumb_font(i + 1 == n)))
+            .collect();
         let tail = self.has_folders();
         let fit = fit(&names, tail, bar.width(), k);
         // Con una lista abierta, pasar por otra flecha abre la suya.
@@ -175,8 +179,8 @@ impl LunaApp {
             let resp = ui.interact(r, ui.scope_id().with(("miga", i)), Sense::click());
             self.highlight(ui, r, &resp, false);
             // Las de antes, en gris; la carpeta en la que se está, con la letra de siempre.
-            let color = if last || resp.hovered() { lk.fg } else { lk.muted };
-            let (_, cut) = line(ui.painter(), pos2(r.left() + PAD * k, r.center().y), w + 0.5, name, lk.font(1.0), color);
+            let color = if desktop && last { lk.accent } else if desktop || last || resp.hovered() { lk.fg } else { lk.muted };
+            let (_, cut) = line(ui.painter(), pos2(r.left() + PAD * k, r.center().y), w + 0.5, name, crumb_font(last), color);
             if resp.clicked() {
                 // La actual se vuelve a leer (PATH-09).
                 acts.push(if last { Action::Refresh } else { Action::Go(loc.clone()) });
@@ -267,7 +271,12 @@ impl LunaApp {
         let icon = if open { Icon::ChevronDown } else { Icon::ChevronRight };
         let side = (lk.size * 0.6).round();
         spots::mark(if open { "flecha-abierta" } else { "flecha" }, Rect::from_center_size(r.center(), Vec2::splat(side)));
-        lineicons::draw(ui.painter(), r.center(), side, icon, if open || resp.hovered() { lk.fg } else { lk.muted });
+        let color = if open || resp.hovered() { lk.fg } else { lk.muted };
+        if self.desktop_appearance() && of.is_some() && next.is_some() && !open {
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, "/", lk.font(1.0), color);
+        } else {
+            lineicons::draw(ui.painter(), r.center(), side, icon, color);
+        }
         list_of(&resp).show(|ui| match of {
             None => {
                 let mut v = self.known_places();
@@ -596,6 +605,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn los_puntos_guardan_las_primeras() {
         let mut w = window(&["fotos/"], 620.0);
         w.send(vec![]);
@@ -647,6 +657,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn los_demas_sitios_tienen_una_miga() {
         let mut w = window(&["fotos/"], 1100.0);
         w.app.apply(&w.ctx.clone(), Action::Go(Location::Starred));

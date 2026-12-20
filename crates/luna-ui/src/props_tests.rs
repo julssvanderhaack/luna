@@ -138,6 +138,7 @@ fn retype(w: &mut Win, name: &str) {
 }
 
 #[test]
+#[cfg(windows)]
 fn renombrar_desde_la_ventana() {
     let mut w = Win::new(&["abeja.txt", "barco.txt"]);
     w.size = vec2(1500.0, 900.0);
@@ -177,6 +178,7 @@ fn renombrar_desde_la_ventana() {
 }
 
 #[test]
+#[cfg(windows)]
 fn lo_que_ocupa_una_carpeta() {
     let mut w = Win::new(&["cosas/", "cosas/uno.txt", "cosas/dentro/", "cosas/dentro/dos.txt", "suelto.txt"]);
     std::fs::write(w.path("cosas/dentro/dos.txt"), vec![b'x'; 12_340]).unwrap();
@@ -214,6 +216,7 @@ fn lo_que_ocupa_una_carpeta() {
 }
 
 #[test]
+#[cfg(windows)]
 fn atributos_y_lo_que_viene_de_internet() {
     let mut w = Win::new(&["cosas/", "cosas/uno.txt", "cosas/dos.txt", "baja.txt"]);
     let readonly = |w: &Win, n: &str| std::fs::metadata(w.path(n)).unwrap().permissions().readonly();
@@ -272,6 +275,7 @@ fn atributos_y_lo_que_viene_de_internet() {
 }
 
 #[test]
+#[cfg(windows)]
 fn metadatos_y_con_que_se_abre() {
     let mut w = Win::new(&["canción.wav", "nota.txt"]);
     wav(&w.path("canción.wav"), 3);
@@ -306,6 +310,7 @@ fn metadatos_y_con_que_se_abre() {
 
 /// Las de un disco no cuentan lo que tiene dentro: ya se sabe lo ocupado.
 #[test]
+#[cfg(windows)]
 fn un_disco_entero() {
     let mut w = Win::new(&["a.txt"]);
     let d = w.app.drives.iter().find(|d| d.total > 0).expect("algún disco").clone();

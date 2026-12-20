@@ -31,11 +31,18 @@ pub fn find_in_path(exe: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
 
 /// Shell por defecto: `pwsh.exe` si está en el PATH (ruta completa entre comillas), si no
 /// `powershell.exe`.
+#[cfg(windows)]
 pub fn default_shell(path_var: Option<&OsStr>) -> String {
     match find_in_path("pwsh.exe", path_var) {
         Some(p) => format!("\"{}\"", p.display()),
         None => "powershell.exe".to_string(),
     }
+}
+
+#[cfg(not(windows))]
+pub fn default_shell(_path_var: Option<&OsStr>) -> String {
+    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".to_string());
+    if shell.contains(char::is_whitespace) { format!("\"{shell}\"") } else { shell }
 }
 
 /// Separa el programa (primer elemento, con o sin comillas) del resto de la línea.
@@ -198,7 +205,11 @@ pub fn follow_input(kind: ShellKind, dir: &Path) -> Option<String> {
     match kind {
         ShellKind::PowerShell => Some(format!("\x1b[1;5F\x1b[1;5H Set-Location -LiteralPath {}\r", quote_powershell(path))),
         ShellKind::Cmd => (!path.contains(['%', '"'])).then(|| format!("\x1b[1;5F\x1b[1;5Hcd /d \"{path}\"\r")),
-        ShellKind::Posix => Some(cd_posix(&path.replace('\\', "/"))),
+        ShellKind::Posix => {
+            #[cfg(windows)]
+            let path = path.replace('\\', "/");
+            Some(cd_posix(&path))
+        },
         ShellKind::Wsl | ShellKind::Other => None,
     }
 }
@@ -265,6 +276,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn eleccion_de_shell() {
         let dir = tempfile::tempdir().unwrap();
         let path = std::env::join_paths([dir.path()]).unwrap();
@@ -280,13 +292,18 @@ mod tests {
     #[test]
     fn familias() {
         assert_eq!(shell_kind("pwsh.exe"), ShellKind::PowerShell);
+        #[cfg(windows)]
         assert_eq!(shell_kind(r#""C:\Program Files\PowerShell\7\pwsh.exe""#), ShellKind::PowerShell);
         assert_eq!(shell_kind("powershell"), ShellKind::PowerShell);
         assert_eq!(shell_kind("cmd.exe /k echo"), ShellKind::Cmd);
         assert_eq!(shell_kind("wsl.exe -d Ubuntu"), ShellKind::Wsl);
         assert_eq!(shell_kind("ubuntu2404.exe"), ShellKind::Wsl);
+        #[cfg(windows)]
         assert_eq!(shell_kind(r"C:\Windows\System32\bash.exe"), ShellKind::Wsl);
+        #[cfg(windows)]
         assert_eq!(shell_kind(r#""C:\Program Files\Git\bin\bash.exe" -l"#), ShellKind::Posix);
+        #[cfg(unix)]
+        assert_eq!(shell_kind("/bin/bash"), ShellKind::Posix);
         assert_eq!(shell_kind("nu.exe"), ShellKind::Other);
         assert_eq!(
             split_program(r#""C:\a b\x.exe" -c 1"#),
@@ -365,6 +382,7 @@ mod tests {
             "\x1b[1;5F\x1b[1;5Hcd /d \"C:\\a b\"\r"
         );
         assert!(follow_input(ShellKind::Cmd, Path::new(r"C:\100%")).is_none());
+        #[cfg(windows)]
         assert_eq!(
             follow_input(ShellKind::Posix, Path::new(r"C:\a'b")).unwrap(),
             "\x05\x15 cd -- 'C:/a'\\''b'\r"

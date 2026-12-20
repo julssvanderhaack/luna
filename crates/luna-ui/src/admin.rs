@@ -478,15 +478,21 @@ impl LunaApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use crate::app::Dialog;
+    #[cfg(windows)]
     use crate::keys_tests::Win;
+    #[cfg(windows)]
     use egui::{Key, Modifiers};
+    #[cfg(windows)]
     use std::sync::Mutex;
 
     /// Quita a este usuario unos permisos sobre algo de las pruebas, y los devuelve al soltarlo.
     /// `WD,AD`: crear dentro; `RD`: ver lo que hay; `DE`: quitarlo; `DC`: quitar lo de dentro.
+    #[cfg(windows)]
     struct Locked(PathBuf, &'static str);
 
+    #[cfg(windows)]
     fn icacls(path: &Path, args: &[String]) {
         // Lo que se ha quitado o cambiado de nombre ya no está; al soltar, no se falla.
         if !path.exists() {
@@ -496,10 +502,12 @@ mod tests {
         assert!(out.status.success() || std::thread::panicking(), "{}", String::from_utf8_lossy(&out.stdout));
     }
 
+    #[cfg(windows)]
     fn me() -> String {
         format!("*{}", luna_platform::user_sid().unwrap())
     }
 
+    #[cfg(windows)]
     impl Locked {
         fn new(path: PathBuf, rights: &'static str) -> Locked {
             let l = Locked(path, rights);
@@ -514,6 +522,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     impl Drop for Locked {
         fn drop(&mut self) {
             self.open();
@@ -522,6 +531,7 @@ mod tests {
 
     /// Un auxiliar de mentira: hace lo pedido sin esos impedimentos, que es lo que tiene de más un
     /// administrador. Devuelve cuántas veces se le ha llamado.
+    #[cfg(windows)]
     fn admin(w: &mut Win, locks: Vec<Locked>) -> Arc<Mutex<usize>> {
         let asked = Arc::new(Mutex::new(0));
         let count = asked.clone();
@@ -538,6 +548,7 @@ mod tests {
     }
 
     /// El título y el texto de la pregunta que está abierta.
+    #[cfg(windows)]
     fn asked(w: &Win) -> (String, String) {
         match &w.app.dialog {
             Some(Dialog::Confirm { title, text, .. }) => (title.clone(), text.clone()),
@@ -545,9 +556,12 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     const TITLE: &str = "Hace falta permiso de administrador";
+    #[cfg(windows)]
     const GO: &str = "Continuar como administrador";
 
+    #[cfg(windows)]
     fn accept(w: &mut Win) -> String {
         w.send(vec![]);
         w.pick(GO);
@@ -572,6 +586,7 @@ mod tests {
 
     /// Copiar y mover a una carpeta protegida: se pregunta y, si se acepta, lo hace el auxiliar.
     #[test]
+    #[cfg(windows)]
     fn copiar_y_mover() {
         let mut w = Win::new(&["a.txt", "b.txt", "protegida/"]);
         let dest = w.path("protegida");
@@ -602,6 +617,7 @@ mod tests {
 
     /// Crear y cambiar de nombre donde no dejan.
     #[test]
+    #[cfg(windows)]
     fn crear_y_renombrar() {
         let mut w = Win::new(&["cerrada/", "cerrada/viejo.txt"]);
         let dir = w.path("cerrada");
@@ -624,6 +640,7 @@ mod tests {
 
     /// Eliminar del todo lo que no se deja. (La papelera no se prueba: sería la de verdad.)
     #[test]
+    #[cfg(windows)]
     fn eliminar() {
         let mut w = Win::new(&["cerrada/", "cerrada/fijo.txt"]);
         let dir = w.path("cerrada");
@@ -640,6 +657,7 @@ mod tests {
 
     /// Sin el permiso de Windows no se hace nada, y se dice.
     #[test]
+    #[cfg(windows)]
     fn sin_permiso() {
         let mut w = Win::new(&["a.txt", "protegida/"]);
         let dest = w.path("protegida");
@@ -657,6 +675,7 @@ mod tests {
 
     /// Una carpeta que no se puede ver se lee como administrador, y la lista se queda.
     #[test]
+    #[cfg(windows)]
     fn leer_una_carpeta() {
         let mut w = Win::new(&["secreta/", "secreta/dentro.txt", "secreta/sub/"]);
         let dir = w.path("secreta");

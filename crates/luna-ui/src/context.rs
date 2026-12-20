@@ -240,15 +240,19 @@ impl LunaApp {
         let kind = ext(first);
         let same = sel.iter().all(|e| ext(e) == kind);
         let program = luna_platform::is_executable_name(&first.display);
-        let apps = if same { self.apps_for(first) } else { Vec::new() };
+        let apps = same.then(|| self.apps_for(first, false)).flatten();
+        let choices = apps.as_deref().unwrap_or_default();
         // Un programa no se abre con nada.
-        let usual = apps.iter().find(|a| a.default).filter(|_| !program);
+        let usual = choices.iter().find(|a| a.default).filter(|_| !program);
         if m.item(usual.map_or(tr("Abrir"), |a| trf("Abrir con %1", &[&a.name])), "Intro") {
             acts.push(Action::Open(paths.to_vec()));
         }
         if same {
             m.sub(tr("Abrir con"), |m| {
-                for a in &apps {
+                if apps.is_none() {
+                    m.item_if(false, tr("Cargando…"), "");
+                }
+                for a in choices {
                     let label = if a.default { trf("%1 (predeterminada)", &[&a.name]) } else { a.name.clone() };
                     if m.item(label, "") {
                         acts.push(Action::OpenWithApp(paths.to_vec(), a.id.clone()));

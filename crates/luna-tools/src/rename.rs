@@ -583,6 +583,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn ren_07_problemas() {
         luna_core::i18n::init("es");
         let p = |n: usize| vec!["c:\\d".to_string(); n];

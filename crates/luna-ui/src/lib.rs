@@ -39,6 +39,7 @@ pub mod logo;
 mod markdown;
 mod menus;
 mod network;
+mod operation_history;
 mod own_actions;
 mod pack;
 mod pane;
@@ -48,6 +49,7 @@ mod pestanas_tests;
 mod picker;
 mod pictures;
 mod preview;
+mod preview_syntax;
 mod props;
 #[cfg(test)]
 mod props_tests;
@@ -101,7 +103,8 @@ pub fn run(args: Vec<String>) -> eframe::Result<()> {
         .with_drag_and_drop(true)
         // Sin barra de título del sistema: los botones de la ventana van en la fila de la ruta.
         .with_decorations(false)
-        // El icono de Luna (luna.svg), como en la versión en C++.
+        .with_app_id("luna")
+        // El mismo icono que enseña el botón del menú.
         .with_icon(std::sync::Arc::new(egui::IconData { rgba: logo::rgba(256), width: 256, height: 256 }));
     // Antes de crear la ventana: agrupa la barra de tareas y la lista de accesos (WIN32-30).
     luna_platform::set_app_user_model_id();
@@ -137,7 +140,10 @@ fn start_place(arg: &str) -> Option<(Location, Option<PathBuf>)> {
 fn file_url_to_path(s: &str) -> Option<PathBuf> {
     let rest = s.strip_prefix("file://")?;
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    #[cfg(windows)]
     let rest = rest.strip_prefix('/').unwrap_or(rest);
+    #[cfg(unix)]
+    if !rest.starts_with('/') { return None; }
     let bytes = rest.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -153,7 +159,10 @@ fn file_url_to_path(s: &str) -> Option<PathBuf> {
         out.push(bytes[i]);
         i += 1;
     }
-    Some(PathBuf::from(String::from_utf8_lossy(&out).into_owned()))
+    #[cfg(unix)]
+    { use std::os::unix::ffi::OsStringExt; Some(PathBuf::from(std::ffi::OsString::from_vec(out))) }
+    #[cfg(not(unix))]
+    { Some(PathBuf::from(String::from_utf8_lossy(&out).into_owned())) }
 }
 
 #[cfg(test)]
@@ -163,7 +172,10 @@ mod tests {
     #[test]
     fn file_url_becomes_a_path() {
         let p = file_url_to_path("file:///C:/Mis%20fotos/a%C3%B1o.txt").unwrap();
+        #[cfg(windows)]
         assert_eq!(p.to_string_lossy().replace('\\', "/"), "C:/Mis fotos/año.txt");
+        #[cfg(unix)]
+        assert_eq!(p, PathBuf::from("/C:/Mis fotos/año.txt"));
         assert!(file_url_to_path("file://localhost/D:/x").is_some());
         assert!(file_url_to_path(r"C:\fotos").is_none());
     }

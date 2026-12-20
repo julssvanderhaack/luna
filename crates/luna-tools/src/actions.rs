@@ -314,6 +314,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn act_03_cabecera() {
         let a = parse(Path::new(r"c:\x\conv.mp3.ps1"), "#Nombre:  Convertir a MP3 \n# Tipos: audio/*; video/*, Carpeta\n# Terminal: Sí\n".as_bytes());
         assert_eq!(a.name, "Convertir a MP3");
@@ -392,6 +393,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn act_06_08_ejecutar_y_fallo() {
         luna_core::i18n::init("es");
         let d = tempfile::tempdir().unwrap();

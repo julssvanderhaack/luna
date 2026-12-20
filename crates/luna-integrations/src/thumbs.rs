@@ -2,7 +2,7 @@
 //! de los cómics y de los libros (THB-21…23), la muestra de un tipo de letra (THB-24), la primera
 //! página de un PDF (THB-19), los dibujos de líneas y la que llevan dentro los documentos.
 
-use crate::{archive, images, office};
+use crate::{archive, images, office, video};
 use image::RgbaImage;
 use luna_core::bg::Task;
 use luna_core::mime::{class_of, FileClass};
@@ -61,8 +61,16 @@ pub fn make(path: &Path, mime: &str, side: u32, local: bool, task: &Task) -> Opt
     }
     let made = match class {
         FileClass::Image => images::open(path, (side, side)).map(|s| s.image),
-        _ if mime == "application/pdf" => luna_platform::pdf_page(path, 0, (side, side)).and_then(|p| from(p.image)),
-        _ if office::is_office(mime) => office::thumbnail(path).map(|i| reduced(i.into(), side)),
+        FileClass::Video => video::frame(path, (side, side), 0.0, task),
+        _ if mime == "application/pdf" => luna_platform::pdf_raster(path, 0, (side, side)).and_then(from),
+        _ if office::is_office(mime) => {
+            office::thumbnail(path).map(|i| reduced(i.into(), side)).or_else(|| {
+                if !office::has_pages(mime) { return None; }
+                let cache = root.as_deref()?.parent()?;
+                let pdf = office::convert(path, cache, task).ok()?;
+                luna_platform::pdf_raster(&pdf, 0, (side, side)).and_then(from)
+            })
+        },
         _ => None,
     };
     if let (Some(r), Some(img)) = (root.as_deref(), &made) {
@@ -71,27 +79,30 @@ pub fn make(path: &Path, mime: &str, side: u32, local: bool, task: &Task) -> Opt
     made
 }
 
-/// La segunda de modificación, como la clave de la caché (THB-04): si el archivo cambia, cambia el nombre.
-fn mtime_of(path: &Path) -> Option<i64> {
-    let t = std::fs::metadata(path).ok()?.modified().ok()?;
-    match t.duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => Some(d.as_secs() as i64),
-        Err(e) => Some(-(e.duration().as_secs() as i64)),
-    }
+/// Tamaño y modificación con precisión de la caché (THB-04).
+fn revision(path: &Path) -> Option<(u64, u128)> {
+    let info = std::fs::metadata(path).ok()?;
+    Some((info.len(), info.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()))
 }
 
 /// El fichero de la caché: md5 de la ruta (sin distinguir mayúsculas, como compara
 /// Windows), la modificación y el lado pedido.
-fn cache_file(root: &Path, path: &Path, mtime: i64, side: u32) -> PathBuf {
+fn cache_file(root: &Path, path: &Path, revision: (u64, u128), side: u32) -> PathBuf {
     use md5::Digest as _;
     let mut h = md5::Md5::new();
     h.update(luna_core::places::path_key(path).as_bytes());
-    root.join(format!("{:x}_{mtime}_{side}.png", h.finalize()))
+    root.join(format!("{:x}_{}_{}_{side}.png", h.finalize(), revision.0, revision.1))
+}
+
+/// Una miniatura ya disponible para mostrar mientras se lee la vista previa grande.
+pub fn cached_preview(path: &Path) -> Option<RgbaImage> {
+    let root = luna_platform::thumbnail_cache_dir()?;
+    [512, 256, 96].into_iter().find_map(|side| cache_get(&root, path, side))
 }
 
 /// La miniatura ya hecha, si sigue valiendo para este archivo.
 fn cache_get(root: &Path, path: &Path, side: u32) -> Option<RgbaImage> {
-    let file = cache_file(root, path, mtime_of(path)?, side);
+    let file = cache_file(root, path, revision(path)?, side);
     let mut r = image::ImageReader::open(&file).ok()?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(256 << 20);
@@ -101,11 +112,11 @@ fn cache_get(root: &Path, path: &Path, side: u32) -> Option<RgbaImage> {
 
 /// Guarda la miniatura recién hecha (temporal y renombrar: nadie ve una a medias).
 fn cache_put(root: &Path, path: &Path, side: u32, img: &RgbaImage) {
-    let Some(mtime) = mtime_of(path) else { return };
+    let Some(revision) = revision(path) else { return };
     if std::fs::create_dir_all(root).is_err() {
         return;
     }
-    let file = cache_file(root, path, mtime, side);
+    let file = cache_file(root, path, revision, side);
     if file.exists() {
         return;
     }
@@ -115,10 +126,34 @@ fn cache_put(root: &Path, path: &Path, side: u32, img: &RgbaImage) {
     if enc.write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8).is_err() {
         return;
     }
-    let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let id = WRITES.fetch_add(1, Ordering::Relaxed);
+    let tmp = file.with_extension(format!("tmp{}-{id}", std::process::id()));
     if std::fs::write(&tmp, &buf).is_ok() {
         let _ = std::fs::rename(&tmp, &file);
         let _ = std::fs::remove_file(&tmp);
+    }
+    if id % 64 == 0 {
+        trim_cache(root);
+    }
+}
+
+fn trim_cache(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let mut files: Vec<_> = entries.flatten().filter_map(|entry| {
+        let path = entry.path();
+        if path.extension()?.to_str()? != "png" { return None; }
+        let m = entry.metadata().ok()?;
+        Some((m.modified().ok()?, m.len(), path))
+    }).collect();
+    let mut bytes: u64 = files.iter().map(|(_, size, _)| *size).sum();
+    const LIMIT: u64 = 192 << 20;
+    if bytes <= LIMIT { return; }
+    files.sort_unstable();
+    for (_, size, path) in files {
+        if std::fs::remove_file(path).is_ok() { bytes -= size; }
+        if bytes <= LIMIT { break; }
     }
 }
 
@@ -489,6 +524,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn thb_24_la_muestra_de_una_letra() {
         let fonts = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("Fonts");
         let i = make(&fonts.join("arial.ttf"), "font/ttf", 256, true, &Task::default()).unwrap();
@@ -510,6 +546,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn el_nombre_en_dos_lineas_como_mucho() {
         let fonts = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("Fonts");
         let bytes = std::fs::read(fonts.join("arial.ttf")).unwrap();
@@ -544,8 +581,9 @@ mod tests {
         let src = d.path().join("a.txt");
         std::fs::write(&src, b"hola").unwrap();
         let root = d.path().join("cache");
-        let mtime = mtime_of(&src).unwrap();
-        assert_ne!(cache_file(&root, &src, mtime, 96), cache_file(&root, &src, mtime + 1, 96));
+        let mtime = revision(&src).unwrap();
+        let changed = (mtime.0, mtime.1 + 1);
+        assert_ne!(cache_file(&root, &src, mtime, 96), cache_file(&root, &src, changed, 96));
         assert_ne!(cache_file(&root, &src, mtime, 96), cache_file(&root, &src, mtime, 48));
         assert!(cache_get(&root, &src, 96).is_none());
         let img = RgbaImage::from_pixel(4, 3, image::Rgba([200u8, 10, 30, 255]));

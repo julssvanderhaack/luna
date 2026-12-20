@@ -17,6 +17,18 @@ const PANE_MIN: f32 = 220.0;
 
 impl eframe::App for LunaApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        #[cfg(all(target_os = "linux", not(test)))]
+        if std::mem::take(&mut self.wayland_release) {
+            // El compositor toma el puntero al iniciar el arrastre y ya no entrega a
+            // winit la suelta de ese botón.
+            for button in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
+                if ctx.input(|i| i.pointer.button_down(button)) {
+                    raw.events.insert(0, egui::Event::PointerButton {
+                        pos: pos2(-1.0, -1.0), button, pressed: false, modifiers: ctx.input(|i| i.modifiers),
+                    });
+                }
+            }
+        }
         self.clipboard_keys(ctx, raw);
         self.take_gestures(ctx, raw);
     }
@@ -29,6 +41,7 @@ impl eframe::App for LunaApp {
         let mut acts: Vec<Action> = std::mem::take(&mut self.gesture.acts);
         self.drop_zones.clear();
         self.bookmark_zones.clear();
+        self.bookmark_section = None;
         self.window_frame(&ctx);
         if self.dialog.is_none() && self.conflicts.is_empty() {
             // Con una ventana de propiedades delante, las teclas son suyas.
@@ -52,7 +65,9 @@ impl eframe::App for LunaApp {
         self.props_windows(&ctx, &mut acts);
         self.dialogs(&ctx, &mut acts);
         self.handle_drop_files(&ctx, &mut acts);
-        self.remote_dragging(&ctx, &mut acts);
+        #[cfg(all(target_os = "linux", not(test)))]
+        self.poll_wayland_drag(&ctx, _frame, &mut acts);
+        self.file_dragging(&ctx, &mut acts);
         for a in acts {
             self.apply(&ctx, a);
         }
@@ -63,11 +78,35 @@ impl eframe::App for LunaApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(all(target_os = "linux", not(test)))]
+        { self.wayland_drag = None; }
         self.on_close();
     }
 }
 
 impl LunaApp {
+    #[cfg(all(target_os = "linux", not(test)))]
+    fn poll_wayland_drag(&mut self, ctx: &egui::Context, frame: &eframe::Frame, acts: &mut Vec<Action>) {
+        if !self.wayland_drag_checked {
+            self.wayland_drag_checked = true;
+            let wake = ctx.clone();
+            self.wayland_drag = frame.winit_window().cloned()
+                .and_then(|window| luna_platform::wayland_drag::DragWindow::new(window, move || wake.request_repaint()));
+        }
+        let Some(drag) = &self.wayland_drag else { return };
+        let events: Vec<_> = drag.events().collect();
+        let scale = ctx.input(|i| i.viewport().native_pixels_per_point.unwrap_or(1.0) / i.pixels_per_point);
+        for (drops, finished) in events {
+            if finished {
+                self.refresh_all();
+            }
+            for drop in drops {
+                let at = pos2(drop.position.0 * scale, drop.position.1 * scale);
+                self.drop_at(ctx, acts, drop.paths, at, !drop.internal);
+            }
+        }
+    }
+
     fn keys(&mut self, ctx: &egui::Context, acts: &mut Vec<Action>) {
         // Con un menú abierto las teclas son suyas: las flechas y la letra de una fila no
         // mueven también la lista de detrás.
@@ -452,7 +491,7 @@ impl LunaApp {
         let (top, rest) = full.split_top_bottom_at_y(full.top() + topbar::bar_height(&lk, self.s.toolbar_icon_size == 2));
         let (body, status) = rest.split_top_bottom_at_y(rest.bottom() - statusbar::height(&lk));
         let right = self.s.sidebar_right;
-        let rail_w = sidebar::rail_width(&lk);
+        let rail_w = if self.desktop_appearance() { 0.0 } else { sidebar::rail_width(&lk) };
         // Los archivos se quedan siempre con algo de sitio.
         let side_w = if self.s.sidebar_visible { (self.side_w * lk.k()).min(body.width() - rail_w - 200.0).max(120.0).round() } else { 0.0 };
         let cut = |r: Rect, w: f32| {
@@ -468,7 +507,9 @@ impl LunaApp {
         let tabs_h = if self.tabs.len() > 1 { topbar::tabs_height(&lk) } else { 0.0 };
         let (tabs, main) = main.split_top_bottom_at_y(main.top() + tabs_h);
 
-        self.rail(ui, rail, acts);
+        if rail_w > 0.0 {
+            self.rail(ui, rail, acts);
+        }
         if self.s.sidebar_visible {
             self.side_panel(ui, side, acts);
         }
@@ -488,7 +529,9 @@ impl LunaApp {
         if tabs_h > 0.0 {
             ui.painter().hline(tabs.x_range(), tabs.bottom(), edge);
         }
-        ui.painter().vline(if right { rail.left() } else { rail.right() }, body.y_range(), edge);
+        if rail_w > 0.0 {
+            ui.painter().vline(if right { rail.left() } else { rail.right() }, body.y_range(), edge);
+        }
         if self.s.sidebar_visible {
             self.side_grip(ui, side);
         }
@@ -653,7 +696,7 @@ pub fn expand_env(s: &str) -> String {
     }
     out.push_str(rest);
     if out == "~" || out.starts_with("~\\") || out.starts_with("~/") {
-        if let Ok(h) = std::env::var("USERPROFILE") {
+        if let Ok(h) = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
             out = format!("{h}{}", &out[1..]);
         }
     }

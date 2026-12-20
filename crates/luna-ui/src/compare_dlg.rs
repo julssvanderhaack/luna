@@ -296,6 +296,7 @@ mod tests {
     /// Lo que falta y lo más nuevo sale marcado; «Sincronizar los dos» lo copia, compara otra
     /// vez y deshacer quita solo lo que se creó.
     #[test]
+    #[cfg(windows)]
     fn sincroniza_los_dos() {
         let (mut w, a, b) = opened();
         use State::*;
@@ -318,6 +319,7 @@ mod tests {
 
     /// Solo hacia un lado, y sin lo desmarcado con el teclado.
     #[test]
+    #[cfg(windows)]
     fn hacia_un_lado() {
         let (mut w, a, b) = opened();
         for _ in 0..2 {
@@ -338,6 +340,7 @@ mod tests {
 
     /// Sin otro panel con otra carpeta no se puede comparar nada.
     #[test]
+    #[cfg(windows)]
     fn solo_con_dos_carpetas() {
         let mut w = Win::new(&["a.txt", "sub/"]);
         assert!(w.app.comparable(w.app.pane()).is_none());

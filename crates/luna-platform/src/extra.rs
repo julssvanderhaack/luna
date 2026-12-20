@@ -8,6 +8,21 @@ use std::path::{Path, PathBuf};
 #[cfg(windows)]
 pub(crate) use imp::app_window;
 
+/// El nombre de este equipo, tal como se anuncia en la red local.
+pub fn host_name() -> String {
+    #[cfg(windows)]
+    {
+        std::env::var("COMPUTERNAME").unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .or_else(|_| std::fs::read_to_string("/etc/hostname"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| std::env::var("HOSTNAME").unwrap_or_default())
+    }
+}
+
 /// Identificador de modelo de aplicación (AppUserModelID) de Luna. La barra de tareas agrupa
 /// las ventanas y asocia la lista de accesos (WIN32-30) por este identificador.
 pub const APP_USER_MODEL_ID: &str = "Luna.GestorDeArchivos";
@@ -43,7 +58,12 @@ pub struct OpenWithApp {
 
 /// Aplicaciones recomendadas para abrir `path`, la predeterminada primero.
 pub fn open_with_apps(path: &Path) -> Vec<OpenWithApp> {
-    imp::open_with_apps(path)
+    imp::open_with_apps(path, true)
+}
+
+/// Las mismas aplicaciones, sin buscar iconos para los menús de texto.
+pub fn open_with_choices(path: &Path) -> Vec<OpenWithApp> {
+    imp::open_with_apps(path, false)
 }
 
 /// Abre `paths` con la aplicación `id`.
@@ -509,7 +529,7 @@ pub(crate) mod imp {
     // El identificador es «nombre interno|nombre visible» ('|' no cabe en rutas).
     const ID_SEP: char = '|';
 
-    pub fn open_with_apps(path: &Path) -> Vec<OpenWithApp> {
+    pub fn open_with_apps(path: &Path, icons: bool) -> Vec<OpenWithApp> {
         let Some(ext) = extension_of(path) else { return Vec::new() };
         let _com = ComGuard::new();
         let default_exe = default_executable(&ext).map(|s| s.to_lowercase());
@@ -524,7 +544,8 @@ pub(crate) mod imp {
                 continue;
             }
             let default = default_exe.as_deref().is_some_and(|d| d == name.to_lowercase());
-            apps.push(OpenWithApp { name: if ui.is_empty() { name } else { ui }, id, icon: handler_icon(&h), default });
+            let icon = if icons { handler_icon(&h) } else { None };
+            apps.push(OpenWithApp { name: if ui.is_empty() { name } else { ui }, id, icon, default });
         }
         // Si no se reconoce la predeterminada, el sistema la enumera primero.
         if !apps.iter().any(|a| a.default) {
@@ -1071,14 +1092,32 @@ pub(crate) mod imp {
         false
     }
 
-    pub fn open_with_apps(_path: &Path) -> Vec<OpenWithApp> {
+    #[cfg(target_os = "linux")]
+    pub fn open_with_apps(path: &Path, icons: bool) -> Vec<OpenWithApp> {
+        crate::linux_apps::open_with_apps(path, icons)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn open_with_apps(_path: &Path, _icons: bool) -> Vec<OpenWithApp> {
         Vec::new()
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn open_with_app(paths: &[PathBuf], id: &str) -> Result<(), String> {
+        crate::linux_apps::open_with_app(paths, id)
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub fn open_with_app(_paths: &[PathBuf], _id: &str) -> Result<(), String> {
         Err("no disponible en este sistema".into())
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn eject_drive(root: &Path) -> Result<(), String> {
+        crate::linux_devices::eject_drive(root)
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub fn eject_drive(_root: &Path) -> Result<(), String> {
         Err("no disponible en este sistema".into())
     }
@@ -1089,6 +1128,22 @@ pub(crate) mod imp {
         Vec::new()
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn run_elevated_and_wait(exe: &Path, args: &[String]) -> Result<i32, String> {
+        let status = std::process::Command::new("pkexec")
+            .arg(exe)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("No se pudo iniciar pkexec: {e}"))?;
+        match status.code() {
+            Some(126 | 127) => Err("No se concedieron permisos de administrador.".into()),
+            Some(code) => Ok(code),
+            None => Err("El proceso elevado terminó de forma inesperada.".into()),
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub fn run_elevated_and_wait(_exe: &Path, _args: &[String]) -> Result<i32, String> {
         Err("no disponible en este sistema".into())
     }
@@ -1100,7 +1155,7 @@ pub(crate) mod imp {
     pub fn update_jump_list(_folders: &[PathBuf]) {}
 
     pub fn thumbnail_cache_dir() -> Option<PathBuf> {
-        None
+        Some(crate::other::cache_dir().join("thumbnails"))
     }
 }
 

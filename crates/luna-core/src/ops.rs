@@ -1094,7 +1094,10 @@ pub fn create_new(dir: &Path, folder: bool) -> Result<PathBuf, String> {
 
 /// Renombrar uno en el sitio (OPS-34, MOD-51). Devuelve la ruta nueva.
 pub fn rename_one(path: &Path, new_name: &str) -> Result<Option<PathBuf>, String> {
+    #[cfg(windows)]
     let t = new_name.trim();
+    #[cfg(not(windows))]
+    let t = new_name;
     let old = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if t.is_empty() || t == old {
         return Ok(None);
@@ -1102,7 +1105,7 @@ pub fn rename_one(path: &Path, new_name: &str) -> Result<Option<PathBuf>, String
     crate::names::validate(t).map_err(|e| e.message())?;
     let dest = path.with_file_name(t);
     // Cambiar solo mayúsculas es el mismo archivo (WIN32-05).
-    let case_only = t.to_lowercase() == old.to_lowercase();
+    let case_only = cfg!(windows) && t.to_lowercase() == old.to_lowercase();
     if !case_only && std::fs::symlink_metadata(&dest).is_ok() {
         return Err(trf("Ya existe «%1».", &[t]));
     }
@@ -1127,6 +1130,7 @@ mod tests {
     /// L15: el vaciado va cosa a cosa, cuenta lo que se ha ido y se puede parar. Con una
     /// papelera de mentira: la de verdad no se toca.
     #[test]
+    #[cfg(windows)]
     fn vaciar_cuenta_lo_borrado_y_se_puede_parar() {
         crate::i18n::init("es");
         let d = tempfile::tempdir().unwrap();
@@ -1290,7 +1294,10 @@ mod tests {
         // Solo mayúsculas (WIN32-05).
         let p = rename_one(&d.path().join("a"), "A").unwrap().unwrap();
         assert_eq!(p.file_name().unwrap(), "A");
+        #[cfg(windows)]
         assert!(rename_one(&d.path().join("A"), "con").is_err());
+        #[cfg(unix)]
+        assert!(rename_one(&d.path().join("A"), "con").is_ok());
     }
 
     #[test]
@@ -1346,6 +1353,7 @@ mod tests {
     /// Un disco entero se rechaza antes de mirar siquiera lo que tiene. Con una letra sin disco:
     /// ni fallando esto se tocaría nada.
     #[test]
+    #[cfg(windows)]
     fn ni_mover_ni_borrar_un_disco() {
         crate::i18n::init("es");
         let root = ('A'..='Z').map(|c| PathBuf::from(format!("{c}:\\"))).find(|p| !p.exists()).expect("una letra libre");

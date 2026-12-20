@@ -325,6 +325,7 @@ mod tests {
 
     /// JMP-03: todas las palabras, en cualquier orden y sin tildes; delante, la que se llama así.
     #[test]
+    #[cfg(windows)]
     fn busca_por_trozos() {
         let p = places(&[(r"C:\Users\ana\src\luna-web", 40.0), (r"C:\Users\ana\src\luna", 10.0), (r"D:\copias\src\Lúnula\viejo", 5.0), (r"C:\Users\ana\Música", 1.0)]);
         let found = |q: &str| search(&p, q).iter().map(|i| p[*i].name.clone()).collect::<Vec<_>>();
@@ -338,6 +339,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn rutas_con_la_personal() {
         let p = places(&[(r"C:\Users\ana", 1.0), (r"C:\Users\ana\src\luna", 1.0), (r"C:\Users\anabel\x", 1.0), (r"D:\", 1.0)]);
         assert_eq!(p.iter().map(|x| (x.name.as_str(), x.parent.as_str())).collect::<Vec<_>>(), [("ana", r"C:\Users"), ("luna", r"~\src"), ("x", r"C:\Users\anabel"), (r"D:\", "")]);
@@ -362,6 +364,7 @@ mod tests {
 
     /// Ctrl+P, escribir y con las flechas e Intro: la ventana se cierra y el panel va allí.
     #[test]
+    #[cfg(windows)]
     fn con_el_teclado() {
         let mut w = Win::new(&["uno/", "uno/zorros/", "dos/", "dos/zorros viejos/", "informe.txt"]);
         let dir = w.tmp.path().join("carpeta");
@@ -398,6 +401,7 @@ mod tests {
 
     /// Con el ratón: un clic la marca y el doble clic va.
     #[test]
+    #[cfg(windows)]
     fn con_el_raton() {
         let mut w = Win::new(&["uno/", "dos/"]);
         w.app.kf.home = w.tmp.path().join("carpeta");

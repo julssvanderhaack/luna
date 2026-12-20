@@ -7,6 +7,9 @@
 use egui::Color32;
 use std::path::{Path, PathBuf};
 
+/// Clave persistida del aspecto del escritorio.
+pub(crate) const SYSTEM: &str = "@system";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     pub name: String,
@@ -390,7 +393,7 @@ pub fn folder_theme(dir: &Path) -> Option<Theme> {
             surface: bgc,
             bg: g("dark_background").unwrap_or(mix(bgc, Color32::BLACK, if light { 0.06 } else { 0.30 })),
             raised,
-            border: mix(bgc, fgc, 0.22),
+            border: g("muted").unwrap_or(mix(bgc, fgc, 0.22)),
             fg: fgc,
             muted: g("dark_foreground").unwrap_or(mix(fgc, bgc, 0.38)),
             accent: g("accent").unwrap_or(blue),
@@ -419,6 +422,17 @@ pub fn folder_theme(dir: &Path) -> Option<Theme> {
     let light = light_file || bgc.r() as u32 + bgc.g() as u32 + bgc.b() as u32 > 384;
     let accent = hex(c.get("cursor").and_then(|p| p.get("cursor"))).unwrap_or(ansi[4]);
     Some(seed(&name, light, to_u(bgc), to_u(fgc), to_u(accent), ansi.map(to_u)))
+}
+
+/// La paleta activa de Omarchy, con compatibilidad para la ubicación anterior.
+pub fn desktop_theme() -> Option<Theme> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = std::env::var_os("HOME")?;
+        luna_platform::desktop_theme_dirs(Path::new(&home)).iter().find_map(|dir| folder_theme(dir))
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 /// Las carpetas de temas: la de Luna (`<config>\themes`) y la de Omarchy en la carpeta

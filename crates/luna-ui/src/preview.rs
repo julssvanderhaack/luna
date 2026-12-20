@@ -17,9 +17,11 @@ use luna_core::i18n::{tr, trf};
 use luna_core::places::path_key;
 use luna_core::{mime, Entry};
 use luna_integrations::tree::{Order, Tree};
-use luna_integrations::{archive, images, media, office, text, thumbs};
+use luna_integrations::{archive, images, media, office, text, thumbs, video};
 use luna_platform::{AudioClip, ClipState, ComGuard, ImageMode};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Lo más que se lee de un texto (PRV-41).
@@ -37,6 +39,7 @@ const CLIP: f64 = 30.0;
 /// Lo que va llegando del hilo que lee.
 enum Found {
     Image(ColorImage),
+    VideoInfo(f64),
     /// Una página de ese PDF: cuál es y cuántas tiene.
     Page(ColorImage, PathBuf, u32, u32),
     Text(Text),
@@ -83,12 +86,53 @@ pub struct Preview {
     /// El PDF que se ve (el suyo, o el de un documento), la página y cuántas tiene.
     pdf: Option<(PathBuf, u32, u32)>,
     clip: Option<AudioClip>,
+    video: Option<Video>,
     /// Lo que se está sacando de un comprimido para abrirlo.
     pub member: Option<(String, Load<Result<PathBuf, String>>)>,
     /// Los puntos que hay para una imagen.
     fit: (u32, u32),
     /// ¿Se abrió desde lo encontrado en el panel «Buscar»? Entonces las flechas pasan por ahí.
     found: bool,
+}
+
+#[derive(Default)]
+struct Video {
+    duration: f64,
+    at: f64,
+    seeking: Option<f64>,
+    work: Option<VideoWork>,
+}
+
+type NextFrame = Arc<Mutex<Option<(ColorImage, f64)>>>;
+
+struct VideoWork {
+    next: NextFrame,
+    done: Load<bool>,
+    playing: bool,
+}
+
+impl Video {
+    fn request(&mut self, waker: &Waker, path: PathBuf, fit: (u32, u32), playing: bool) {
+        let next = NextFrame::default();
+        let slot = next.clone();
+        let wake = waker.clone();
+        let at = self.at;
+        let done = Load::new(waker, move |task| {
+            let put = |image, at| {
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((image, at));
+                wake();
+            };
+            if playing {
+                video::play(&path, at, task, |pixels, at| put(color(video::SIZE, pixels), at))
+            } else if let Some(frame) = video::frame(&path, fit, at, task) {
+                put(color(frame.dimensions(), frame.as_raw()), at);
+                true
+            } else {
+                false
+            }
+        });
+        self.work = Some(VideoWork { next, done, playing });
+    }
 }
 
 /// Lo que hace falta para leer un archivo.
@@ -101,6 +145,51 @@ struct Job {
     cache: PathBuf,
 }
 
+#[derive(PartialEq, Eq)]
+struct PictureKey {
+    path: PathBuf,
+    modified: std::time::SystemTime,
+    length: u64,
+    fit: (u32, u32),
+    page: u32,
+}
+
+type PreviewPicture = (ColorImage, (u32, u32));
+static RECENT_PICTURES: Mutex<VecDeque<(PictureKey, PreviewPicture)>> = Mutex::new(VecDeque::new());
+
+fn preview_picture(
+    path: &Path,
+    fit: (u32, u32),
+    page: u32,
+    render: impl FnOnce() -> Option<PreviewPicture>,
+) -> Option<PreviewPicture> {
+    let identity = || {
+        let metadata = std::fs::metadata(luna_platform::long_path(path)).ok()?;
+        Some(PictureKey { path: path.to_path_buf(), modified: metadata.modified().ok()?, length: metadata.len(), fit, page })
+    };
+    let Some(key) = identity() else { return render() };
+    {
+        let mut cache = RECENT_PICTURES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = cache.iter().position(|(id, _)| id == &key) {
+            let item = cache.remove(i)?;
+            let image = item.1.clone();
+            cache.push_back(item);
+            return Some(image);
+        }
+    }
+    let picture = render()?;
+    const PIXELS: usize = 8 * 1024 * 1024;
+    if picture.0.pixels().len() <= PIXELS && identity().as_ref() == Some(&key) {
+        let mut cache = RECENT_PICTURES.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|(id, _)| id != &key);
+        while cache.iter().map(|(_, (image, _))| image.pixels().len()).sum::<usize>() + picture.0.pixels().len() > PIXELS || cache.len() >= 8 {
+            cache.pop_front();
+        }
+        cache.push_back((key, picture.clone()));
+    }
+    Some(picture)
+}
+
 /// Lee un archivo y va diciendo lo que encuentra; si no dice nada, se queda su icono (PRV-15).
 fn read(job: &Job, task: &Task, say: &(dyn Fn(Found) + Sync)) {
     let path = job.path.as_path();
@@ -108,25 +197,45 @@ fn read(job: &Job, task: &Task, say: &(dyn Fn(Found) + Sync)) {
         return say(note(format::item_count(luna_core::entry::count_items(path, true))));
     }
     let mime = mime::of_file(path, job.mime);
+    let visual = matches!(mime::class_of(mime), mime::FileClass::Image | mime::FileClass::Video)
+        || mime == "application/pdf" || office::is_office(job.mime);
+    if visual && !task.is_cancelled() {
+        if let Some(thumb) = thumbs::cached_preview(path) {
+            say(Found::Image(color(thumb.dimensions(), thumb.as_raw())));
+        }
+    }
     if mime.starts_with("image/") {
-        if let Some(i) = images::open(path, job.fit) {
-            say(Found::Image(color(i.image.dimensions(), i.image.as_raw())));
-            return say(note(format!("{} × {}", i.full.0, i.full.1)));
+        let image = preview_picture(path, job.fit, 0, || {
+            let i = images::open(path, job.fit)?;
+            Some((color(i.image.dimensions(), i.image.as_raw()), i.full))
+        });
+        if let Some((image, (w, h))) = image {
+            say(Found::Image(image));
+            return say(note(format!("{w} × {h}")));
         }
     }
     if mime == "application/pdf" {
-        return page(path, 0, job.fit, say);
+        return page(path, 0, job.fit, None, say);
     }
     if mime.starts_with("video/") || mime.starts_with("audio/") {
         // Lo que tarde uno no retrasa al otro.
         return std::thread::scope(|s| {
             s.spawn(|| {
                 let _com = ComGuard::new();
-                let facts = media::summary(path, mime);
+                let (facts, duration) = media::preview_info(path);
+                if mime.starts_with("video/") {
+                    say(Found::VideoInfo(duration));
+                }
                 if !facts.is_empty() {
                     say(Found::Facts(facts));
                 }
             });
+            if mime.starts_with("video/") {
+                if let Some(frame) = video::frame(path, job.fit, 0.0, task) {
+                    say(Found::Image(color(frame.dimensions(), frame.as_raw())));
+                    return;
+                }
+            }
             if let Some(i) = luna_platform::shell_image(path, job.fit.0.max(job.fit.1).min(1600), ImageMode::Thumbnail, true) {
                 say(Found::Image(color((i.width, i.height), &i.pixels)));
             }
@@ -139,8 +248,8 @@ fn read(job: &Job, task: &Task, say: &(dyn Fn(Found) + Sync)) {
         }
     }
     // Antes que los comprimidos: un .docx es un zip por dentro.
-    if office::is_office(mime) {
-        return document(job, task, say);
+    if office::is_office(mime) || office::is_office(job.mime) {
+        return document(job, mime, task, say);
     }
     if archive::is_archive(path) {
         say(note(tr("Leyendo el contenido…")));
@@ -161,33 +270,50 @@ fn read(job: &Job, task: &Task, say: &(dyn Fn(Found) + Sync)) {
         if t.cut {
             lines.extend([String::new(), tr("… (solo los primeros 512 KB)")]);
         }
-        say(Found::Text(Text::new(lines)));
+        let syntax = crate::preview_syntax::highlight(path, &lines, || task.is_cancelled());
+        say(Found::Text(Text::code(lines, syntax)));
     } else if job.size == 0 {
         say(note(tr("Está vacío.")));
     }
 }
 
 /// Un documento de oficina (PRV-25): su miniatura, si la lleva, mientras se prepara el PDF.
-fn document(job: &Job, task: &Task, say: &(dyn Fn(Found) + Sync)) {
+fn document(job: &Job, mime: &str, task: &Task, say: &(dyn Fn(Found) + Sync)) {
     if let Some(pdf) = office::cached(&job.path, &job.cache) {
-        return page(&pdf, 0, job.fit, say);
+        return page(&pdf, 0, job.fit, None, say);
     }
-    if let Some(i) = office::thumbnail(&job.path) {
+    let thumb = office::thumbnail(&job.path);
+    if let Some(i) = &thumb {
         say(Found::Image(color(i.dimensions(), i.as_raw())));
+    }
+    if !office::has_pages(mime) {
+        if thumb.is_none() {
+            say(note(tr("Esta base de datos no incluye una miniatura.")));
+        }
+        return;
     }
     if !office::available() {
         return say(note(tr("Instala LibreOffice para ver las páginas")));
     }
     say(note(tr("Preparando las páginas con LibreOffice…")));
     match office::convert(&job.path, &job.cache, task) {
-        Ok(pdf) => page(&pdf, 0, job.fit, say),
+        Ok(pdf) => page(&pdf, 0, job.fit, None, say),
         Err(e) => say(note(e)),
     }
 }
 
-fn page(pdf: &Path, n: u32, fit: (u32, u32), say: &(dyn Fn(Found) + Sync)) {
-    match luna_platform::pdf_page(pdf, n, fit) {
-        Some(p) => say(Found::Page(color((p.image.width, p.image.height), &p.image.pixels), pdf.to_path_buf(), n, p.pages)),
+fn page(pdf: &Path, n: u32, fit: (u32, u32), pages: Option<u32>, say: &(dyn Fn(Found) + Sync)) {
+    let result = preview_picture(pdf, fit, n, || {
+        let (image, pages) = if let Some(pages) = pages {
+            (luna_platform::pdf_raster(pdf, n, fit)?, pages)
+        } else {
+            let p = luna_platform::pdf_page(pdf, n, fit)?;
+            (p.image, p.pages)
+        };
+        Some((color((image.width, image.height), &image.pixels), (pages, 0)))
+    });
+    match result {
+        Some((image, (pages, _))) => say(Found::Page(image, pdf.to_path_buf(), n, pages)),
         None => say(note(tr("No se puede mostrar (¿protegido?)"))),
     }
 }
@@ -222,7 +348,14 @@ impl Preview {
         loop {
             let Some(r) = &self.reading else { break };
             match r.next() {
-                Ok(Found::Image(i)) => self.body = self.image(ctx, i),
+                Ok(Found::Image(i)) => {
+                    if self.video.as_ref().is_none_or(|v| v.work.is_none() && v.at == 0.0) {
+                        self.body = self.image(ctx, i);
+                    }
+                }
+                Ok(Found::VideoInfo(duration)) => {
+                    self.video.get_or_insert_with(Video::default).duration = duration.max(0.0);
+                }
                 Ok(Found::Page(i, pdf, n, all)) => {
                     self.body = self.image(ctx, i);
                     self.pdf = Some((pdf, n, all));
@@ -234,6 +367,24 @@ impl Preview {
                 Ok(Found::Facts(f)) => self.facts = f,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => self.reading = None,
+            }
+        }
+        let Some(video) = &mut self.video else { return };
+        let Some(work) = &mut video.work else { return };
+        let result = work.done.get().copied();
+        let next = work.next.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((frame, at)) = next {
+            video.at = at;
+            if let Body::Image(texture) = &mut self.body {
+                texture.set(frame, TextureOptions::LINEAR);
+            } else {
+                self.body = Body::Image(ctx.load_texture("vista-previa", frame, TextureOptions::LINEAR));
+            }
+        }
+        if let Some(ok) = result {
+            video.work = None;
+            if !ok {
+                self.facts.push((String::new(), tr("No se puede reproducir la vista previa. Comprueba que FFmpeg esté disponible.")));
             }
         }
     }
@@ -343,6 +494,7 @@ impl LunaApp {
             hurried,
             pdf: None,
             clip: None,
+            video: None,
             member: None,
             fit,
             found: false,
@@ -423,7 +575,11 @@ impl LunaApp {
             }
         }
         if key(Key::P) {
-            self.play_pause(w);
+            if w.video.is_some() {
+                self.video_toggle(w);
+            } else {
+                self.play_pause(w);
+            }
         }
         let mut close = space;
         if key(Key::Enter) {
@@ -439,6 +595,18 @@ impl LunaApp {
             self.preview_inside(ui, &lk, w, r, if paged { Keys::None } else { Keys::Pages });
         });
         !close && !shown.esc
+    }
+
+    fn video_toggle(&self, w: &mut Preview) {
+        let Some(video) = &mut w.video else { return };
+        if video.work.as_ref().is_some_and(|job| job.playing) {
+            video.work = None;
+        } else {
+            if video.duration > 0.0 && video.at >= video.duration - 0.1 {
+                video.at = 0.0;
+            }
+            video.request(&self.waker, w.entry.path.clone(), w.fit, true);
+        }
     }
 
     fn play_pause(&mut self, w: &mut Preview) {
@@ -514,6 +682,29 @@ impl LunaApp {
             }
             bottom -= h + 10.0;
         }
+        if let Some(video) = &mut w.video {
+            let h = (34.0 * lk.k()).round();
+            let rect = Rect::from_min_max(pos2(r.left(), bottom - h), pos2(r.right(), bottom));
+            let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(Align::Center)));
+            let playing = video.work.as_ref().is_some_and(|job| job.playing);
+            let toggle = controls.button(if playing { tr("Pausar") } else { tr("Reproducir sin sonido") }).clicked();
+            if video.duration > 0.0 {
+                let mut at = video.seeking.unwrap_or(video.at);
+                let response = controls.add(egui::Slider::new(&mut at, 0.0..=(video.duration - 0.04).max(0.0)).show_value(false).trailing_fill(true));
+                if response.dragged() {
+                    video.seeking = Some(at);
+                } else if response.drag_stopped() || response.changed() {
+                    video.seeking = None;
+                    video.at = at;
+                    video.request(&self.waker, w.entry.path.clone(), w.fit, playing);
+                }
+                controls.label(format!("{} / {}", clock(video.at), clock(video.duration)));
+            }
+            if toggle {
+                self.video_toggle(w);
+            }
+            bottom -= h + 8.0;
+        }
         let area = Rect::from_min_max(pos2(r.left(), r.top() + about_h), pos2(r.right(), bottom));
         crate::spots::mark("contenido", area);
         if area.height() < lk.size * 2.0 {
@@ -567,11 +758,11 @@ impl Preview {
         *n = to;
         // Con la tecla pulsada solo se lee la página en la que se para.
         let wait = if std::mem::replace(&mut self.since, Instant::now()).elapsed() < HURRY { SETTLE } else { Duration::ZERO };
-        let (pdf, fit) = (pdf.clone(), self.fit);
+        let (pdf, fit, pages) = (pdf.clone(), self.fit, *all);
         self.reading = Some(Feed::new(waker, move |t, say| {
             std::thread::sleep(wait);
             if !t.is_cancelled() {
-                page(&pdf, to, fit, say);
+                page(&pdf, to, fit, Some(pages), say);
             }
         }));
         self.page_note();

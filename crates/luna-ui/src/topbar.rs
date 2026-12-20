@@ -80,7 +80,17 @@ impl LunaApp {
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         ask_menu(&self.title_area(ui, bar, "barra-titulo", maximized), acts);
         let style = winbtn::Style::from_key(&self.s.window_buttons);
-        match winbtn::window_buttons(ui, bar, style, &lk, maximized) {
+        let desktop = self.desktop_appearance();
+        use luna_core::settings::WindowButtonPosition::{Hidden, Left, Right, Theme};
+        let position = match self.s.window_button_position {
+            Theme if desktop => Hidden,
+            Theme => Right,
+            position => position,
+        };
+        let buttons_width = if position == Hidden { 0.0 } else { style.width() };
+        let button_rect = if position == Left { bar.with_max_x(bar.left() + buttons_width) } else { bar };
+        let button = (position != Hidden).then(|| winbtn::window_buttons(ui, button_rect, style, &lk, maximized)).flatten();
+        match button {
             Some(Btn::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
             Some(Btn::Maximize) => ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized)),
             Some(Btn::Minimize) => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
@@ -90,9 +100,15 @@ impl LunaApp {
         let h = (bar.height() - 10.0).round();
         let size = self.s.toolbar_icon_size.clamp(0, 2) as usize;
         let (icon_w, tool_w) = (lk.size * [1.0, 1.2, 1.5][size], (h * [1.05, 1.2, 1.3][size]).round());
-        // El icono de Luna y «Luna ▾»; en una ventana estrecha, sin el nombre.
-        let named = bar.width() >= 560.0 * lk.k();
-        let logo_w = h + 6.0 + if named { text_w(ui, "Luna", lk.bold(1.08)) + 8.0 } else { 0.0 } + 22.0;
+        use luna_core::settings::LunaLabel::{Automatic, Both, Icon as IconOnly, Text as TextOnly};
+        let (logo_icon, logo_text) = match self.s.toolbar_luna_label {
+            Automatic => (true, bar.width() >= 560.0 * lk.k()),
+            IconOnly => (true, false),
+            TextOnly => (false, true),
+            Both => (true, true),
+        };
+        let logo_w = 28.0 + if logo_icon { h } else { 0.0 }
+            + if logo_text { text_w(ui, "Luna", lk.bold(1.08)) + 8.0 } else { 0.0 };
         let names = [("back", tr("Atrás")), ("forward", tr("Adelante")), ("up", tr("Subir")), ("search", tr("Buscar"))];
         let name = |it: &str| names.iter().find(|n| n.0 == it).map(|n| n.1.as_str()).unwrap_or_default();
         let texts_w = names.each_ref().map(|n| text_w(ui, &n.1, lk.font(1.0)));
@@ -107,10 +123,16 @@ impl LunaApp {
         let together = |a: &String, b: &String| !name(a).is_empty() && !name(b).is_empty();
         let gap = |a: &String, b: &String| if joined && together(a, b) { 0.0 } else { 3.0 };
         let known = ["menu", "|", "back", "forward", "up", "path", "search"];
-        let mut items: Vec<String> = self.s.toolbar_layout.iter().filter(|x| known.contains(&x.as_str())).cloned().collect();
+        let mut items: Vec<String> = if desktop && self.s.toolbar_layout.iter().map(String::as_str).eq(luna_core::settings::DEFAULT_LAYOUT) {
+            known.iter().copied().filter(|&item| item != "menu" && item != "|")
+                .chain(["menu"]).map(str::to_owned).collect()
+        } else {
+            self.s.toolbar_layout.iter().filter(|x| known.contains(&x.as_str())).cloned().collect()
+        };
         // La ruta se queda con lo que dejan los demás; si es poco, se van primero los textos y
         // luego los botones que están también en otro sitio.
-        let (left, right) = (bar.left() + 6.0, bar.right() - style.width() - 8.0);
+        let left = bar.left() + 6.0 + if position == Left { buttons_width } else { 0.0 };
+        let right = bar.right() - 8.0 - if position == Right { buttons_width } else { 0.0 };
         let path_room = |items: &[String], texts: bool| {
             let others: f32 = items.iter().filter(|x| *x != "path").map(|x| width(x, texts)).sum();
             right - left - others - items.windows(2).map(|w| gap(&w[0], &w[1])).sum::<f32>()
@@ -166,7 +188,7 @@ impl LunaApp {
                 resp.on_hover_text(tip);
             };
             match it.as_str() {
-                "menu" => self.logo_button(ui, r, named, acts),
+                "menu" => self.logo_button(ui, r, logo_icon, logo_text, acts),
                 "back" => tool(ui, "botón-atrás", Icon::Left, tr("Atrás (Alt+←)"), can_back, Action::Back),
                 "forward" => tool(ui, "botón-adelante", Icon::Right, tr("Adelante (Alt+→)"), can_forward, Action::Forward),
                 "up" => tool(ui, "botón-subir", Icon::Up, tr("Carpeta superior (Alt+↑)"), can_up, Action::Up),
@@ -181,7 +203,7 @@ impl LunaApp {
     }
 
     /// El logo, que abre el menú de Luna.
-    fn logo_button(&mut self, ui: &mut Ui, r: Rect, named: bool, acts: &mut Vec<Action>) {
+    fn logo_button(&mut self, ui: &mut Ui, r: Rect, show_icon: bool, show_text: bool, acts: &mut Vec<Action>) {
         let lk = self.look();
         let h = r.height();
         crate::spots::mark("logo", r);
@@ -190,12 +212,16 @@ impl LunaApp {
         if resp.hovered() || open {
             ui.painter().rect_filled(r, lk.rad(h), lk.raised);
         }
-        let side = h * 0.82;
-        let tex = self.logo_texture(ui.ctx(), side);
-        let icon = Rect::from_center_size(pos2(r.left() + 6.0 + h * 0.5, r.center().y), Vec2::splat(side));
-        ui.painter().image(tex, icon, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        if named {
-            ui.painter().text(pos2(r.left() + h + 8.0, r.center().y), Align2::LEFT_CENTER, "Luna", lk.bold(1.08), lk.fg);
+        if show_icon {
+            let side = h * 0.82;
+            let tex = self.logo_texture(ui.ctx(), side);
+            let icon = Rect::from_center_size(pos2(r.left() + 6.0 + h * 0.5, r.center().y), Vec2::splat(side));
+            crate::spots::mark("logo-icono", icon);
+            ui.painter().image(tex, icon, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        if show_text {
+            let inset = if show_icon { h + 8.0 } else { 8.0 };
+            ui.painter().text(pos2(r.left() + inset, r.center().y), Align2::LEFT_CENTER, "Luna", lk.bold(1.08), lk.fg);
         }
         lineicons::draw(ui.painter(), pos2(r.right() - 13.0, r.center().y + 1.0), 11.0, Icon::ChevronDown, lk.muted);
         ask_menu(&resp, acts);
@@ -258,6 +284,12 @@ impl LunaApp {
         m.sep();
         if m.item(tr("Barra superior…"), "") {
             acts.push(Action::HeaderMenu(m.at()));
+        }
+        if m.item(tr("Historial de operaciones"), "") {
+            acts.push(Action::OperationHistory);
+        }
+        if m.item(tr("Ramas y commits de Git"), "") {
+            acts.push(Action::BrowseGit);
         }
         if m.item(tr("Ajustes"), "Ctrl+,") {
             acts.push(Action::Settings);

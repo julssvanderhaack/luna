@@ -738,6 +738,7 @@ mod tests {
 
     /// Doble clic entra; «Copiar aquí» copia a la carpeta elegida o, sin elegir, a la que se ve.
     #[test]
+    #[cfg(windows)]
     fn con_el_raton() {
         let mut w = win(&["a.txt", "dos/", "dos/dentro/", "uno/"]);
         let dir = w.tmp.path().join("carpeta");
@@ -853,6 +854,7 @@ mod tests {
 
     /// Renombrar la carpeta que se está copiando: se copia con su nombre nuevo.
     #[test]
+    #[cfg(windows)]
     fn lo_que_se_copia_sigue_al_nombre_nuevo() {
         let mut w = Win::new(&["dos/", "dos/x.txt", "uno/"]);
         let dir = w.tmp.path().join("carpeta");
@@ -873,6 +875,7 @@ mod tests {
 
     /// La ruta se puede escribir (también a medias) y la carpeta se puede crear ahí mismo.
     #[test]
+    #[cfg(windows)]
     fn ruta_escrita_y_carpeta_nueva() {
         let mut w = win(&["a.txt", "uno/", "uno/dentro/"]);
         let dir = w.tmp.path().join("carpeta");

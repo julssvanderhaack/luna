@@ -186,7 +186,7 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod other {
     use super::ElevateError;
     use std::path::Path;
@@ -208,8 +208,233 @@ mod other {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub use other::*;
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::ElevateError;
+    use std::fs::{File, DirBuilder};
+    use std::io::{self, BufRead, BufReader, Write};
+    use std::os::fd::{AsFd, OwnedFd};
+    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct PrivateDir(PathBuf);
+
+    impl Drop for PrivateDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn private_dir() -> io::Result<PrivateDir> {
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute() && std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+            .unwrap_or_else(std::env::temp_dir);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        for _ in 0..32 {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("luna-admin-{}-{now:x}-{n}", std::process::id()));
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => return Ok(PrivateDir(path)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::AlreadyExists, "no se pudo crear un directorio privado"))
+    }
+
+    fn peer(stream: &UnixStream) -> io::Result<(i32, u32)> {
+        let cred = rustix::net::sockopt::socket_peercred(stream.as_fd()).map_err(io::Error::from)?;
+        Ok((cred.pid.as_raw_pid(), cred.uid.as_raw()))
+    }
+
+    /// Lanza `exe` con `args` seguidos de la tubería, el número de este proceso y el aviso de
+    /// parar; le manda `request` y va dando cada línea que contesta, hasta que se va. `verb`:
+    /// «runas» para pedir permiso de administrador; en las pruebas, «open».
+    pub fn talk_helper(exe: &Path, args: &[String], verb: &str, request: &str, cancelled: &(dyn Fn() -> bool + Sync), on_line: &mut dyn FnMut(&str)) -> Result<(), ElevateError> {
+        let dir = private_dir().map_err(|e| ElevateError::Other(format!("No se pudo preparar el canal del auxiliar: {e}")))?;
+        let pipe_path = dir.0.join("pipe");
+        let stop_path = dir.0.join("stop");
+        let listener = UnixListener::bind(&pipe_path).map_err(|e| ElevateError::Other(format!("No se pudo abrir la tubería del auxiliar: {e}")))?;
+        listener.set_nonblocking(true).map_err(|e| ElevateError::Other(e.to_string()))?;
+
+        let mut all = args.to_vec();
+        all.extend([
+            pipe_path.to_string_lossy().into_owned(),
+            std::process::id().to_string(),
+            stop_path.to_string_lossy().into_owned(),
+        ]);
+        let mut process = launch(exe, &all, verb)?;
+
+        let started = Instant::now();
+        let mut cancel_since: Option<Instant> = None;
+        let mut stop_sent = false;
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(ElevateError::Other(format!("No se pudo aceptar la conexión del auxiliar: {e}"))),
+            }
+            if cancelled() {
+                if cancel_since.is_none() { cancel_since = Some(Instant::now()); }
+                if !stop_sent {
+                    stop_sent = true;
+                    let _ = UnixDatagram::unbound().and_then(|s| s.send_to(&[1], &stop_path));
+                }
+                if cancel_since.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
+                    let _ = process.kill();
+                    let _ = process.wait();
+                    return Err(ElevateError::Other("Cancelado.".into()));
+                }
+            }
+            if let Ok(Some(status)) = process.try_wait() {
+                let code = status.code();
+                return Err(match code {
+                    Some(126 | 127) if verb == "runas" => ElevateError::Refused,
+                    _ => ElevateError::Other("el auxiliar se ha cerrado sin contestar".into()),
+                });
+            }
+            if started.elapsed() > Duration::from_secs(300) {
+                let _ = process.kill();
+                let _ = process.wait();
+                return Err(ElevateError::Other("El auxiliar de administrador no contesta.".into()));
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        };
+
+        let (pid, uid) = peer(&stream).map_err(|e| ElevateError::Other(format!("No se pudo comprobar el auxiliar: {e}")))?;
+        let ok = pid == process.id() as i32 || (verb == "runas" && uid == 0);
+        if !ok {
+            let _ = process.kill();
+            let _ = process.wait();
+            return Err(ElevateError::Other("el auxiliar no es el proceso lanzado".into()));
+        }
+
+        let result = std::thread::scope(|scope| {
+            let over = Arc::new(AtomicBool::new(false));
+            {
+                let over = over.clone();
+                let stop_path = stop_path.clone();
+                scope.spawn(move || {
+                    let socket = UnixDatagram::unbound().ok();
+                    while !over.load(Ordering::Relaxed) {
+                        if cancelled() {
+                            if let Some(s) = &socket {
+                                let _ = s.send_to(&[1], &stop_path);
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                });
+            }
+            let mut stream = stream;
+            let result = converse(&mut stream, request, on_line);
+            over.store(true, Ordering::Relaxed);
+            result
+        });
+        let status = process.wait().map_err(|e| ElevateError::Other(e.to_string()))?;
+        if let Err(why) = result {
+            return Err(why);
+        }
+        if !status.success() && status.code().is_some_and(|c| matches!(c, 126 | 127)) && verb == "runas" {
+            return Err(ElevateError::Refused);
+        }
+        Ok(())
+    }
+
+    /// El bucle de aviso para si se cancela; se para al cerrar el socket de la petición.
+    /// Se implementa con un hilo que escucha `cancelled` mientras la conversación sigue.
+    fn converse(stream: &mut UnixStream, request: &str, on_line: &mut dyn FnMut(&str)) -> Result<(), ElevateError> {
+        let gone = || ElevateError::Other("el auxiliar se ha cerrado sin contestar".into());
+        stream.write_all(request.as_bytes()).map_err(|_| gone())?;
+        stream.flush().ok();
+        let reader = BufReader::new(&*stream);
+        for line in reader.lines() {
+            match line {
+                Ok(l) => on_line(&l),
+                Err(_) => break,
+            }
+        }
+        Ok(())
+    }
+
+    fn launch(exe: &Path, args: &[String], verb: &str) -> Result<Child, ElevateError> {
+        let mut cmd = if verb == "runas" {
+            let mut c = Command::new("pkexec");
+            c.arg(exe);
+            c
+        } else {
+            Command::new(exe)
+        };
+        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd.spawn().map_err(|e| ElevateError::Other(if verb == "runas" { format!("No se pudo iniciar pkexec: {e}") } else { e.to_string() }))
+    }
+
+    /// El auxiliar: abre la tubería de quien lo ha lanzado y comprueba que es suya.
+    pub fn open_parent_pipe(name: &str, parent: u32) -> io::Result<File> {
+        let stream = UnixStream::connect(name)?;
+        let (pid, _uid) = peer(&stream)?;
+        if pid != parent as i32 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let fd: OwnedFd = stream.into();
+        Ok(File::from(fd))
+    }
+
+    /// El auxiliar: ¿han avisado de que hay que parar? Con el nombre del aviso.
+    pub fn stop_signal(name: &str) -> impl Fn() -> bool {
+        let socket = UnixDatagram::bind(name).ok();
+        if let Some(s) = &socket { let _ = s.set_nonblocking(true); }
+        let stopped = AtomicBool::new(false);
+        move || {
+            if stopped.load(Ordering::Relaxed) { return true; }
+            let Some(s) = &socket else { return false; };
+            let mut buf = [0u8; 16];
+            match s.recv(&mut buf) {
+                Ok(_) => {
+                    stopped.store(true, Ordering::Relaxed);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+    }
+
+    /// ¿Impide el sistema quitar o cambiar de nombre `path` por falta de permisos? No toca nada.
+    pub fn delete_denied(path: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let Some(parent) = path.parent() else { return false };
+        let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+        if rustix::fs::access(parent, rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK).is_err() {
+            return true;
+        }
+        // Un directorio con sticky bit (como /tmp) solo deja quitar lo propio.
+        let Ok(meta) = std::fs::metadata(parent) else { return false };
+        if meta.mode() & 0o1000 != 0 {
+            let uid = rustix::process::geteuid().as_raw();
+            if let Ok(target) = std::fs::symlink_metadata(path) {
+                if target.uid() != uid && uid != 0 && meta.uid() != uid {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::*;
 
 /// ¿Impide Windows crear en `dir` una carpeta (o un archivo) por falta de permisos? Lo prueba con
 /// uno que quita enseguida.

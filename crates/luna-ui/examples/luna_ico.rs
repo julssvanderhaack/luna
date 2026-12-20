@@ -1,4 +1,4 @@
-//! Genera el icono del ejecutable a partir de `luna.svg`:
+//! Genera el icono del ejecutable a partir de `luna.png`:
 //! `cargo run -p luna-ui --example luna_ico -- <salida.ico> [vista.png]`.
 
 fn main() {

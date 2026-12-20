@@ -80,7 +80,10 @@ pub fn path_key(p: &Path) -> String {
     if is_remote_path(p) {
         return p.to_string_lossy().trim_end_matches('/').to_string();
     }
-    p.to_string_lossy().to_lowercase().trim_end_matches('\\').to_string()
+    #[cfg(windows)]
+    { p.to_string_lossy().to_lowercase().trim_end_matches('\\').to_string() }
+    #[cfg(not(windows))]
+    { p.to_string_lossy().into_owned() }
 }
 
 pub fn same_path(a: &Path, b: &Path) -> bool {
@@ -89,6 +92,8 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 
 /// ¿`p` está dentro de `dir` (o es `dir`)?
 pub fn is_inside(p: &Path, dir: &Path) -> bool {
+    #[cfg(not(windows))]
+    if !is_remote_path(dir) { return p.starts_with(dir); }
     let (pk, dk) = (path_key(p), path_key(dir));
     let sep = if is_remote_path(dir) { '/' } else { '\\' };
     pk == dk || pk.starts_with(&format!("{dk}{sep}"))
@@ -97,6 +102,8 @@ pub fn is_inside(p: &Path, dir: &Path) -> bool {
 /// Si `p` es `old` o está dentro, la ruta equivalente bajo `new` (VIRT-15).
 pub fn rebase(p: &str, old: &Path, new: &Path) -> Option<String> {
     let remote = is_remote_path(old);
+    #[cfg(not(windows))]
+    if !remote { return Path::new(p).strip_prefix(old).ok().map(|rest| new.join(rest).to_string_lossy().into_owned()); }
     let pk = if remote { p.to_string() } else { p.to_lowercase() };
     let sep = if remote { '/' } else { '\\' };
     let ok = path_key(old);
@@ -108,6 +115,21 @@ pub fn rebase(p: &str, old: &Path, new: &Path) -> Option<String> {
         return Some(format!("{}{}", new.to_string_lossy().trim_end_matches(sep), rest));
     }
     None
+}
+
+#[cfg(all(test, unix))]
+mod unix_path_tests {
+    use super::*;
+
+    #[test]
+    fn case_sensitive_paths_and_root() {
+        assert!(!same_path(Path::new("/tmp/Archivo"), Path::new("/tmp/archivo")));
+        assert!(is_inside(Path::new("/tmp/Archivo"), Path::new("/")));
+        assert!(!is_inside(Path::new("/tmp/Archivo"), Path::new("/tmp/archivo")));
+        assert_eq!(rebase("/tmp/a/b", Path::new("/tmp/a"), Path::new("/tmp/c")).as_deref(), Some("/tmp/c/b"));
+        let path = Path::new("/tmp/una carpeta/ñ");
+        assert_eq!(file_uri_to_path(&path_to_file_uri(path)).as_deref(), Some(path));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -146,7 +168,7 @@ pub fn tag_entries(s: &Settings) -> Vec<(u8, PathBuf)> {
     s.tags
         .iter()
         .filter_map(|t| parse_tag(t))
-        .filter(|(_, p)| seen.insert(p.to_lowercase()))
+        .filter(|(_, p)| seen.insert(if cfg!(windows) { p.to_lowercase() } else { path_key(Path::new(p)) }))
         .map(|(n, p)| (n, PathBuf::from(p)))
         .collect()
 }
@@ -194,7 +216,7 @@ pub fn follow_moves(s: &mut Settings, moves: &[(PathBuf, PathBuf)]) {
     };
     let starred: Vec<String> = s.starred.iter().map(|x| map(x)).collect();
     let mut seen = std::collections::HashSet::new();
-    s.starred = starred.into_iter().filter(|x| seen.insert(x.to_lowercase())).collect();
+    s.starred = starred.into_iter().filter(|x| seen.insert(if cfg!(windows) { x.to_lowercase() } else { path_key(Path::new(x)) })).collect();
     s.tags = s
         .tags
         .iter()
@@ -253,7 +275,12 @@ pub struct Bookmarks {
 /// `file:///C:/a%20b` → `C:\a b`
 pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
+    #[cfg(windows)]
     let rest = rest.strip_prefix('/').unwrap_or(rest);
+    #[cfg(unix)]
+    let rest = if rest.starts_with('/') { rest } else { rest.strip_prefix("localhost")? };
+    #[cfg(unix)]
+    if !rest.starts_with('/') { return None; }
     let bytes = rest.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -269,9 +296,18 @@ pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
         out.push(bytes[i]);
         i += 1;
     }
-    let s = String::from_utf8(out).ok()?;
-    let s = if s.len() >= 2 && s.as_bytes()[1] == b':' { s } else { format!("\\\\{s}") };
-    Some(PathBuf::from(s.replace('/', "\\")))
+    #[cfg(windows)]
+    {
+        let s = String::from_utf8(out).ok()?;
+        let s = if s.len() >= 2 && s.as_bytes()[1] == b':' { s } else { format!("\\\\{s}") };
+        Some(PathBuf::from(s.replace('/', "\\")))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        if out.contains(&0) { return None; }
+        Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
+    }
 }
 
 /// `C:\a b` → `file:///C:/a%20b` (codificación de THB-10).
@@ -280,6 +316,19 @@ pub fn path_to_file_uri(p: &Path) -> String {
     if is_remote_path(p) {
         return p.to_string_lossy().replace(' ', "%20");
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut out = String::from("file://");
+        for &b in p.as_os_str().as_bytes() {
+            let c = char::from(b);
+            if c.is_ascii_alphanumeric() || "!$&'()*+,-./:=@_~".contains(c) { out.push(c); }
+            else { out.push_str(&format!("%{b:02X}")); }
+        }
+        return out;
+    }
+    #[cfg(windows)]
+    {
     let s = p.to_string_lossy().replace('\\', "/");
     let mut out = String::from("file://");
     if !s.starts_with("//") {
@@ -296,6 +345,7 @@ pub fn path_to_file_uri(p: &Path) -> String {
         }
     }
     out
+    }
 }
 
 impl Bookmarks {
@@ -425,6 +475,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn fallo_10_intercambio_conserva_etiquetas() {
         let mut s = Settings::default();
         set_tag(&mut s, &[PathBuf::from(r"C:\d\a")], Some(0));
@@ -435,6 +486,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn virt_15_prefijo_y_mayusculas() {
         let mut s = Settings::default();
         star(&mut s, &[PathBuf::from(r"C:\Fotos\2024\x.jpg")]);
@@ -455,6 +507,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn fallo_09_marcadores_conservan_lineas() {
         let mut b = Bookmarks::parse("file:///C:/Users/x%20y Mi%20carpeta\nsmb://servidor/raro\nfile:///D:/z\n");
         assert_eq!(b.items()[0].path, PathBuf::from(r"C:\Users\x y"));
@@ -470,14 +523,16 @@ mod tests {
     #[test]
     fn marcadores_de_varias_ventanas() {
         let dir = tempfile::tempdir().unwrap();
-        let (_, nuevo) = Bookmarks::change_on_disk(dir.path(), |b| b.add(Path::new(r"C:\uno"))).unwrap();
+        let uno = if cfg!(windows) { Path::new(r"C:\uno") } else { Path::new("/tmp/uno") };
+        let dos = if cfg!(windows) { Path::new(r"C:\dos") } else { Path::new("/tmp/dos") };
+        let (_, nuevo) = Bookmarks::change_on_disk(dir.path(), |b| b.add(uno)).unwrap();
         assert!(nuevo);
-        Bookmarks::change_on_disk(dir.path(), |b| b.add(Path::new(r"C:\dos"))).unwrap();
-        Bookmarks::change_on_disk(dir.path(), |b| b.rename(Path::new(r"C:\uno"), "Primera")).unwrap();
+        Bookmarks::change_on_disk(dir.path(), |b| b.add(dos)).unwrap();
+        Bookmarks::change_on_disk(dir.path(), |b| b.rename(uno, "Primera")).unwrap();
         let disco = Bookmarks::load(dir.path());
         assert_eq!(disco.items().len(), 2);
         assert_eq!(disco.items()[0].label.as_deref(), Some("Primera"));
-        assert_eq!(disco.items()[1].path, PathBuf::from(r"C:\dos"));
+        assert_eq!(disco.items()[1].path, dos);
     }
 
     #[test]

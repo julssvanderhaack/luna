@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 pub enum GitWindow {
     Changes { root: PathBuf, rels: Vec<String> },
     Blame { root: PathBuf, rel: String },
+    Browse(PathBuf),
     /// `file`: es un solo archivo, y entonces se puede volver a una versión.
     History { root: PathBuf, rels: Vec<String>, file: bool },
     /// Con lo que ya se había escrito y marcado, si vuelve porque no ha podido ser.
@@ -80,6 +81,8 @@ pub struct LogWin {
     rels: Vec<String>,
     file: bool,
     list: Reading<Vec<Version>>,
+    branches: Option<Reading<Vec<String>>>,
+    branch: Option<String>,
     sel: Option<usize>,
     reveal: bool,
     /// Lo que cambió en la elegida (y cuál es).
@@ -102,6 +105,33 @@ impl LogWin {
             self.shown = Some((i, Load::new(&self.waker, move |t| git::show(&repo, &hash, &rels, &t.cancel).map(Text::diff))));
         }
         Some(chosen)
+    }
+
+    fn branch_picker(&mut self, ui: &mut Ui, lk: &Look, r: Rect) -> Rect {
+        let Some(branches) = &mut self.branches else { return r };
+        let (header, body) = r.split_top_bottom_at_y(r.top() + lk.bh() + 8.0);
+        let Some(branches) = loaded(ui, lk, header, branches) else { return body };
+        let label = |branch: &str| branch.strip_prefix("refs/heads/").or_else(|| branch.strip_prefix("refs/remotes/")).unwrap_or(branch).to_owned();
+        let mut selected = self.branch.clone();
+        let mut picker = ui.new_child(egui::UiBuilder::new().max_rect(header));
+        egui::ComboBox::from_id_salt("git-ramas")
+            .selected_text(selected.as_deref().map(label).unwrap_or_else(|| tr("Rama actual")))
+            .width((230.0 * lk.k()).min(header.width()))
+            .show_ui(&mut picker, |ui| {
+                ui.selectable_value(&mut selected, None, tr("Rama actual"));
+                for branch in branches {
+                    ui.selectable_value(&mut selected, Some(branch.clone()), label(branch));
+                }
+            });
+        if selected != self.branch {
+            self.branch = selected;
+            self.sel = None;
+            self.reveal = true;
+            self.shown = None;
+            let (repo, branch) = (self.repo.clone(), self.branch.clone());
+            self.list = Load::new(&self.waker, move |t| git::branch_log(&repo, branch.as_deref(), &t.cancel));
+        }
+        body
     }
 
     fn versions(&mut self, ui: &mut Ui, lk: &Look, r: Rect) {
@@ -245,12 +275,21 @@ impl LunaApp {
                 let repo = self.trust.repo(&root);
                 Dialog::GitText(Box::new(TextWin { title, load: Load::new(&waker, move |t| git::blame(&repo, &rel, &t.cancel).map(Text::diff)) }))
             }
+            GitWindow::Browse(root) => {
+                let repo = self.trust.repo(&root);
+                let r = repo.clone();
+                let branches = Some(Load::new(&waker, move |t| git::branches(&r, &t.cancel)));
+                let r = repo.clone();
+                let list = Load::new(&waker, move |t| git::branch_log(&r, None, &t.cancel));
+                let title = format!("Git · {}", root.file_name().unwrap_or(root.as_os_str()).to_string_lossy());
+                Dialog::GitLog(Box::new(LogWin { title, repo, rels: Vec::new(), file: false, list, branches, branch: None, sel: None, reveal: false, shown: None, waker }))
+            }
             GitWindow::History { root, rels, file } => {
                 let title = if rels.is_empty() { tr("Historial del repositorio") } else { trf("Historial de %1", &[&rels.join(", ")]) };
                 let (repo, of) = (self.trust.repo(&root), rels.clone());
                 let r = repo.clone();
                 let list = Load::new(&waker, move |t| git::log(&r, &of, file, &t.cancel));
-                Dialog::GitLog(Box::new(LogWin { title, repo, rels, file, list, sel: None, reveal: false, shown: None, waker }))
+                Dialog::GitLog(Box::new(LogWin { title, repo, rels, file, list, branches: None, branch: None, sel: None, reveal: false, shown: None, waker }))
             }
             GitWindow::Commit { root, message, amend, files } => {
                 let repo = self.trust.repo(&root);
@@ -296,7 +335,7 @@ impl LunaApp {
     pub fn git_log_dialog(&mut self, ctx: &egui::Context, w: &mut LogWin, acts: &mut Vec<Action>) -> bool {
         let lk = self.look();
         let (mut close, mut park) = (false, false);
-        let (chosen, title) = (w.chosen(), w.title.clone());
+        let (chosen, title) = (if w.file { w.chosen() } else { None }, w.title.clone());
         let shown = widgets::modal_fixed(ctx, "git-historial", &lk, vec2(980.0, 700.0) * lk.k(), &title, |ui, r| {
             park = widgets::park_button(ui, &lk, r);
             let (back, shut) = (tr("Restaurar esta versión…"), tr("Cerrar"));
@@ -316,13 +355,19 @@ impl LunaApp {
                 });
             }
             widgets::at_least(ui, foot.above, Id::unique("git-historial-cuerpo"), 260.0 * lk.k(), |ui, r| {
+                let r = w.branch_picker(ui, &lk, r);
                 let (top, rest) = r.split_top_bottom_at_y(r.top() + (r.height() * 0.36).round());
                 w.versions(ui, &lk, top);
+                w.chosen();
                 let rest = rest.with_min_y(rest.top() + 12.0);
                 widgets::list_frame(ui, &lk, rest);
                 if let Some((i, load)) = &mut w.shown {
                     if let Some(text) = loaded(ui, &lk, rest, load) {
-                        text.show(ui, &lk, rest, Id::unique(("git-cambio", *i)), Keys::None);
+                        if text.lines().is_empty() {
+                            nothing(ui, &lk, rest, &tr("No hay cambios."));
+                        } else {
+                            text.show(ui, &lk, rest, Id::unique(("git-cambio", &w.branch, *i)), Keys::None);
+                        }
                     }
                 }
             });

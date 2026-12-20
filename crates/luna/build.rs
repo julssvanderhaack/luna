@@ -1,4 +1,4 @@
-//! Incrusta en `luna.exe` el icono de Luna (`assets/luna.ico`, generado desde `luna.svg` con
+//! Incrusta en `luna.exe` el icono de Luna (`assets/luna.ico`, generado desde `luna.png` con
 //! `cargo run -p luna-ui --example luna_ico -- crates/luna/assets/luna.ico`) y la información
 //! de versión que enseñan el Explorador y el Administrador de tareas.
 

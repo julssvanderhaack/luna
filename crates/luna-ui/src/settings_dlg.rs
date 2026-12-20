@@ -37,10 +37,12 @@ pub const INDEX: &[(u8, u8, &str)] = &[
     (1, 1, "Letra de las vistas"),
     (1, 1, "Idioma"),
     (1, 2, "Redondez de las esquinas"),
+    (1, 2, "Posición de los botones"),
     (1, 2, "Botones de la ventana"),
     (1, 2, "Iconos de los archivos"),
     (1, 3, "Estilo de la barra"),
     (1, 3, "Tamaño de los iconos"),
+    (1, 3, "Botón de Luna"),
     (1, 3, "Orden de los botones"),
     (2, 0, "Mostrar la barra lateral"),
     (2, 0, "A la derecha"),
@@ -553,6 +555,7 @@ impl LunaApp {
         let s = &mut self.s;
         // Las de siempre; otra orden se escribe en la fila de abajo.
         rows.row(ui, "Intérprete", |ui, lk| {
+            #[cfg(windows)]
             let opts = [
                 (String::new(), tr("Automático")),
                 ("pwsh.exe".to_string(), "PowerShell 7".to_string()),
@@ -560,10 +563,19 @@ impl LunaApp {
                 ("cmd.exe".to_string(), tr("Símbolo del sistema")),
                 ("wsl.exe".to_string(), "WSL".to_string()),
             ];
+            #[cfg(not(windows))]
+            let opts = [
+                (String::new(), tr("Automático")),
+                ("bash".to_string(), "Bash".to_string()),
+                ("zsh".to_string(), "Zsh".to_string()),
+                ("fish".to_string(), "Fish".to_string()),
+                ("sh".to_string(), "sh".to_string()),
+            ];
             widgets::choice(ui, lk, &mut s.terminal_shell, &opts);
         });
         rows.row(ui, "Orden del intérprete", |ui, lk| {
-            widgets::field(ui, lk, egui::Id::unique("luna-ajustes-shell"), &mut s.terminal_shell, &tr("Vacío: PowerShell 7 si está; si no, Windows PowerShell"), 420.0);
+            let hint = if cfg!(windows) { "Vacío: PowerShell 7 si está; si no, Windows PowerShell" } else { "Vacío: intérprete predeterminado del usuario" };
+            widgets::field(ui, lk, egui::Id::unique("luna-ajustes-shell"), &mut s.terminal_shell, &tr(hint), 420.0);
         });
         rows.note(ui, "El intérprete nuevo se usa al abrir otro terminal.");
         rows.check(ui, "Clic", "Al hacer clic en un archivo, escribir su nombre en el terminal", &mut s.terminal_click_inserts);

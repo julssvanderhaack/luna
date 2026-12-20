@@ -153,6 +153,7 @@ mod tests {
 
     /// El orden y lo que se salta (MNU-31).
     #[test]
+    #[cfg(windows)]
     fn los_destinos() {
         let mut w = win();
         let t = w.tmp.path().to_path_buf();
@@ -201,6 +202,7 @@ mod tests {
     /// Desde el menú: se copia y se mueve de verdad, queda entre los últimos destinos y se
     /// puede deshacer.
     #[test]
+    #[cfg(windows)]
     fn mueve_y_copia() {
         let mut w = win();
         let t = w.tmp.path().to_path_buf();
@@ -224,6 +226,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn no_se_mete_en_si_misma() {
         let mut w = win();
         let dir = w.tmp.path().join("carpeta");

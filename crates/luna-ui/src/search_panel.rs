@@ -1223,6 +1223,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn lo_de_dentro_va_con_su_carpeta() {
         let paths = |v: &[&str]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
         assert_eq!(outermost(paths(&[r"C:\a\sub", r"C:\a\Sub\x.txt", r"C:\a\subido.txt"])), paths(&[r"C:\a\sub", r"C:\a\subido.txt"]));

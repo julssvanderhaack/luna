@@ -85,6 +85,11 @@ impl LunaApp {
     }
 
     pub fn chore_finished(&mut self, ctx: &egui::Context, id: u64, done: Done) {
+        if let Some(chore) = self.chores.iter().find(|c| c.id == id) {
+            let paths = done.created.iter().cloned().map(|path| (PathBuf::new(), path)).collect();
+            let errors = done.notice.as_ref().map(|(_, errors)| errors.clone()).unwrap_or_default();
+            self.record_operation(chore.title.clone(), done.status.clone(), paths, errors);
+        }
         self.chores.retain(|c| c.id != id);
         // Puede haber cambiado el sitio que queda en algún disco.
         self.system_changed(luna_platform::SystemChange::Drives, false);

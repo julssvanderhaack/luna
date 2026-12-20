@@ -171,6 +171,7 @@ fn de_cada_cosa() {
     let put = |w: &Win, name: &str, bytes: &[u8]| std::fs::write(w.path(name), bytes).unwrap();
     let picture = image::RgbImage::from_fn(3000, 1000, |x, y| image::Rgb([(x / 12) as u8, (y / 4) as u8, 90]));
     picture.save(w.path("foto.png")).unwrap();
+    picture.save(w.path("foto.jpg")).unwrap();
     image::RgbImage::from_pixel(20, 10, image::Rgb([1, 2, 3])).save(w.path("icono.png")).unwrap();
     std::fs::copy(w.path("icono.png"), w.path("sin nombre de imagen")).unwrap();
     pdf(&w.path("libro.pdf"), 3);
@@ -189,6 +190,8 @@ fn de_cada_cosa() {
     let big = of(&mut w, "foto.png");
     let side: f32 = big.split("imagen ").nth(1).unwrap().split('×').next().unwrap().parse().unwrap();
     assert!(side < 1000.0 && side > 600.0 && big.ends_with(" | 3000 × 1000"), "{big}");
+    let jpeg = of(&mut w, "foto.jpg");
+    assert!(jpeg.starts_with("foto.jpg: imagen ") && jpeg.ends_with(" | 3000 × 1000"), "{jpeg}");
     assert_eq!(of(&mut w, "icono.png"), "icono.png: imagen 20×10 | 20 × 10");
     assert_eq!(of(&mut w, "sin nombre de imagen"), "sin nombre de imagen: imagen 20×10 | 20 × 10");
     assert_eq!(of(&mut w, "rota.png"), "rota.png: icono | ");
@@ -227,6 +230,97 @@ fn de_cada_cosa() {
     let p = w.app.pane_mut();
     p.entries.iter_mut().find(|e| e.display == "icono.png").unwrap().online_only = true;
     assert_eq!(of(&mut w, "icono.png"), "icono.png: icono | Solo está en la nube: al abrirlo se descarga.");
+}
+
+#[test]
+fn fotograma_y_reproduccion_de_video() {
+    if !std::process::Command::new("ffmpeg").arg("-version").output().is_ok_and(|out| out.status.success()) {
+        return;
+    }
+    let mut w = Win::new(&[]);
+    let movie = w.path("muestra.mp4");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x48:r=12", "-t", "2", "-c:v", "mpeg4"])
+        .arg(&movie).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    refresh(&mut w);
+    let shown = of(&mut w, "muestra.mp4");
+    assert!(shown.contains("imagen 64×48"), "{shown}");
+    w.press(Key::P, NONE);
+    w.until("la reproducción del vídeo", |a| {
+        matches!(&a.dialog, Some(Dialog::Preview(p)) if p.shows().contains("imagen 640×360"))
+    });
+    w.press(Key::Escape, NONE);
+    assert!(!is_open(&w));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn portada_de_word_moderno_y_antiguo() {
+    if !office::available() || std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+        return;
+    }
+    let mut w = Win::new(&[]);
+    let input = w.tmp.path().join("portada.rtf");
+    std::fs::write(&input, br"{\rtf1\ansi\fs48 Portada de prueba\par}").unwrap();
+    let profile = w.tmp.path().join("writer");
+    for format in ["docx", "doc:MS Word 97"] {
+        let out = std::process::Command::new("soffice")
+            .arg(format!("-env:UserInstallation=file://{}", profile.display()))
+            .args(["--headless", "--convert-to", format, "--outdir"])
+            .arg(w.path("")).arg(&input).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    std::fs::copy(input, w.path("portada.rtf")).unwrap();
+    refresh(&mut w);
+    for name in ["portada.docx", "portada.doc", "portada.rtf"] {
+        let result = of(&mut w, name);
+        assert!(result.contains(": imagen "), "{result}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn vista_previa_de_opendocument() {
+    if !office::available() || std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+        return;
+    }
+    let mut w = Win::new(&[]);
+    w.app.s.thumbs_enabled = false;
+    let samples = [
+        ("fodt", "text", "text", r#"<text:p>Luna</text:p>"#),
+        ("fods", "spreadsheet", "spreadsheet", r#"<table:table table:name="Luna"><table:table-row><table:table-cell office:value-type="string"><text:p>Luna</text:p></table:table-cell></table:table-row></table:table>"#),
+        ("fodg", "graphics", "drawing", r#"<draw:page draw:name="Luna"/>"#),
+        ("fodp", "presentation", "presentation", r#"<draw:page draw:name="Primera"/><draw:page draw:name="Segunda"/>"#),
+    ];
+    for (ext, mime, tag, body) in samples {
+        let xml = format!(r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+ xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+ office:mimetype="application/vnd.oasis.opendocument.{mime}" office:version="1.2">
+ <office:body><office:{tag}>{body}</office:{tag}></office:body>
+</office:document>"#);
+        std::fs::write(w.path(&format!("muestra.{ext}")), xml).unwrap();
+    }
+    refresh(&mut w);
+    for (ext, ..) in samples {
+        let result = of(&mut w, &format!("muestra.{ext}"));
+        assert!(result.contains(": imagen "), "{result}");
+    }
+    w.press(Key::PageDown, NONE);
+    assert!(shows(&mut w).contains("Página 2 de 2"));
+}
+
+#[test]
+fn codigo_y_configuracion_tienen_sintaxis() {
+    let source = |name, line: &str| crate::preview_syntax::highlight(std::path::Path::new(name), &[line.into()], || false)
+        .unwrap_or_default().into_iter().flatten().map(|(_, ink)| ink).collect::<Vec<_>>();
+    let rust = source("main.rs", "let texto = \"Luna\"; // nota");
+    assert!(rust.contains(&1) && rust.contains(&2) && rust.contains(&4), "{rust:?}");
+    let toml = source("luna.toml", "enabled = true");
+    assert!(toml.contains(&3), "{toml:?}");
 }
 
 #[test]

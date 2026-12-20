@@ -45,15 +45,32 @@ const TABLE: &[(&str, &str)] = &[
     ("pdf", "application/pdf"), ("txt", "text/plain"), ("md", "text/markdown"), ("markdown", "text/markdown"),
     ("rtf", "application/rtf"), ("doc", "application/msword"),
     ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-    ("odt", "application/vnd.oasis.opendocument.text"), ("epub", "application/epub+zip"),
+    ("docm", "application/vnd.ms-word.document.macroEnabled.12"),
+    ("dot", "application/msword"), ("dotm", "application/vnd.ms-word.template.macroEnabled.12"),
+    ("dotx", "application/vnd.openxmlformats-officedocument.wordprocessingml.template"),
+    ("odt", "application/vnd.oasis.opendocument.text"), ("ott", "application/vnd.oasis.opendocument.text-template"),
+    ("fodt", "application/vnd.oasis.opendocument.text-flat-xml"),
+    ("odm", "application/vnd.oasis.opendocument.text-master"),
+    ("otm", "application/vnd.oasis.opendocument.text-master-template"),
+    ("oth", "application/vnd.oasis.opendocument.text-web"),
+    ("odg", "application/vnd.oasis.opendocument.graphics"),
+    ("otg", "application/vnd.oasis.opendocument.graphics-template"),
+    ("fodg", "application/vnd.oasis.opendocument.graphics-flat-xml"),
+    ("odf", "application/vnd.oasis.opendocument.formula"),
+    ("odb", "application/vnd.oasis.opendocument.base"),
+    ("epub", "application/epub+zip"),
     ("log", "text/x-log"), ("rst", "text/x-rst"), ("tex", "text/x-tex"),
     ("xls", "application/vnd.ms-excel"),
     ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-    ("ods", "application/vnd.oasis.opendocument.spreadsheet"), ("csv", "text/csv"),
+    ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
+    ("ots", "application/vnd.oasis.opendocument.spreadsheet-template"),
+    ("fods", "application/vnd.oasis.opendocument.spreadsheet-flat-xml"), ("csv", "text/csv"),
     ("tsv", "text/tab-separated-values"),
     ("ppt", "application/vnd.ms-powerpoint"),
     ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
     ("odp", "application/vnd.oasis.opendocument.presentation"),
+    ("otp", "application/vnd.oasis.opendocument.presentation-template"),
+    ("fodp", "application/vnd.oasis.opendocument.presentation-flat-xml"),
     ("cbz", "application/vnd.comicbook+zip"), ("cbr", "application/vnd.comicbook-rar"),
     ("cb7", "application/x-cb7"), ("cbt", "application/x-cbt"),
     // Código y datos
@@ -273,20 +290,28 @@ pub fn class_of(mime: &str) -> FileClass {
     if mime.starts_with("font/") || mime.contains("font") {
         return FileClass::Font;
     }
+    if let Some(odf) = mime.strip_prefix("application/vnd.oasis.opendocument.") {
+        return match odf.split('-').next() {
+            Some("spreadsheet") => FileClass::Spreadsheet,
+            Some("presentation") => FileClass::Presentation,
+            Some("base" | "database") => FileClass::Database,
+            _ => FileClass::Document,
+        };
+    }
     if app(&[
         "pdf", "msword", "rtf", "epub+zip", "vnd.apple.pages", "x-abiword", "x-fictionbook+xml",
-        "vnd.oasis.opendocument.text", "vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "vnd.openxmlformats-officedocument.wordprocessingml.document", "vnd.openxmlformats-officedocument.wordprocessingml.template",
     ]) || mime.starts_with("application/vnd.ms-word")
         || ["text/rtf", "text/markdown", "text/x-log", "text/x-readme", "text/x-rst", "text/x-authors", "text/x-changelog", "text/x-copying"].contains(&mime)
     {
         return FileClass::Document;
     }
     if ["text/csv", "text/tab-separated-values"].contains(&mime)
-        || app(&["vnd.ms-excel", "vnd.apple.numbers", "x-gnumeric", "vnd.oasis.opendocument.spreadsheet", "vnd.openxmlformats-officedocument.spreadsheetml.sheet"])
+        || app(&["vnd.ms-excel", "vnd.apple.numbers", "x-gnumeric", "vnd.openxmlformats-officedocument.spreadsheetml.sheet"])
     {
         return FileClass::Spreadsheet;
     }
-    if app(&["vnd.ms-powerpoint", "vnd.apple.keynote", "vnd.oasis.opendocument.presentation", "vnd.openxmlformats-officedocument.presentationml.presentation"]) {
+    if app(&["vnd.ms-powerpoint", "vnd.apple.keynote", "vnd.openxmlformats-officedocument.presentationml.presentation"]) {
         return FileClass::Presentation;
     }
     if app(&["vnd.sqlite3", "x-sqlite3", "x-sqlite2", "vnd.ms-access", "x-msaccess", "x-dbf", "x-lmdb"]) {

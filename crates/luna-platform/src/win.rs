@@ -253,6 +253,11 @@ pub fn drives() -> Vec<Drive> {
     out
 }
 
+/// En Windows «Este equipo» es la lista de unidades: no hay una raíz a la que ir.
+pub fn computer_root() -> Option<PathBuf> {
+    None
+}
+
 /// (libre, total) del volumen que contiene `path`.
 pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
     let w = wide(long_path(path));

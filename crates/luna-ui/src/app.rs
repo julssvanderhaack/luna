@@ -102,6 +102,8 @@ pub enum Action {
     NewFile,
     Undo,
     Redo,
+    OperationHistory,
+    BrowseGit,
     SetView(i64),
     Zoom(i32),
     /// Con la rueda: en ese panel, y lo que hay en ese punto sigue ahí.
@@ -157,6 +159,7 @@ pub enum Action {
     InvertSelection,
     /// Lo soltado en una carpeta, o en la Papelera, Destacados o una etiqueta (L07).
     Drop { paths: Vec<PathBuf>, to: Location },
+    DropCopy { paths: Vec<PathBuf>, to: Location },
     /// Lo soltado en el título o el hueco de Marcadores: sus carpetas se marcan (L06).
     DropOnBookmarks(Vec<PathBuf>),
     /// «Mover a» y «Copiar a»: lleva lo seleccionado a esa carpeta.
@@ -347,6 +350,7 @@ pub struct LunaApp {
     pub conflicts: VecDeque<ConflictQuestion>,
     pub conflict_all: bool,
     pub undo: UndoStack,
+    pub(crate) operation_history: VecDeque<crate::operation_history::Operation>,
     pub watcher: DirWatcher,
     pub bookmarks: Bookmarks,
     pub network: crate::network::Network,
@@ -395,18 +399,28 @@ pub struct LunaApp {
     pub facts: crate::statusbar::Facts,
     type_cache: RefCell<HashMap<String, String>>,
     /// «Abrir con»: aplicaciones por extensión (WIN32-23).
-    pub ow_cache: RefCell<HashMap<String, Vec<luna_platform::OpenWithApp>>>,
+    #[cfg(target_os = "linux")]
+    ow_cache: RefCell<HashMap<(String, bool), crate::chores::Load<Vec<luna_platform::OpenWithApp>>>>,
+    #[cfg(not(target_os = "linux"))]
+    ow_cache: RefCell<HashMap<(String, bool), Vec<luna_platform::OpenWithApp>>>,
     /// Distribuciones de WSL (WIN32-29).
     pub wsl: Vec<PathBuf>,
     pub waker: Waker,
     win_id: u64,
     pub drop_zones: Vec<DropZone>,
     /// Lo de un servidor que se está arrastrando: Windows no sabe llevarlo (no está en el disco).
-    pub remote_drag: Option<Vec<PathBuf>>,
+    pub file_drag: Option<Vec<PathBuf>>,
+    #[cfg(all(target_os = "linux", not(test)))]
+    pub(crate) wayland_drag: Option<luna_platform::wayland_drag::DragWindow>,
+    #[cfg(all(target_os = "linux", not(test)))]
+    pub(crate) wayland_drag_checked: bool,
+    #[cfg(all(target_os = "linux", not(test)))]
+    pub(crate) wayland_release: bool,
     /// Lo de un servidor copiado, si se cortó y en qué momento del portapapeles.
     remote_clip: Option<(Vec<PathBuf>, bool, u32)>,
     /// Dónde soltar carpetas las añade a marcadores (L06).
     pub bookmark_zones: Vec<Rect>,
+    pub bookmark_section: Option<Rect>,
     /// El marcador que se está arrastrando en la barra lateral para cambiarlo de sitio.
     pub bookmark_drag: Option<PathBuf>,
     /// Los gestos del ratón que están a medias, y el menú pedido con el teclado.
@@ -430,7 +444,7 @@ pub struct LunaApp {
     /// El ancho del panel lateral con la letra de serie (crece con ella).
     pub side_w: f32,
     pub tab_scroll: crate::topbar::TabScroll,
-    /// Barra lateral: 0 = Lugares, 1 = Buscar.
+    /// Barra lateral: 0 = Lugares, 1 = Buscar, 2 = Historial de operaciones.
     pub side_tab: u8,
     pub search: crate::search_panel::SearchPanel,
     /// Terminales integrados (TER, WIN-70…74).
@@ -439,6 +453,7 @@ pub struct LunaApp {
     pub logo_tex: HashMap<u32, egui::TextureHandle>,
     /// Los temas (de serie y de las carpetas de temas) y el elegido.
     pub themes: Vec<crate::themes::Theme>,
+    pub(crate) desktop_theme: Option<crate::themes::Theme>,
     /// Las tipografías instaladas ahora en egui (interfaz, monoespaciada).
     pub fonts_for: (String, String),
     /// Ajustes → Apariencia: desplegable de temas abierto y selector de tipografía abierto
@@ -654,6 +669,27 @@ fn sync_extra_watches(watcher: &mut DirWatcher, p: &mut Pane) {
     }
 }
 
+fn selected_theme<'a>(
+    settings: &Settings,
+    themes: &'a [crate::themes::Theme],
+    desktop: Option<&'a crate::themes::Theme>,
+) -> Option<&'a crate::themes::Theme> {
+    if settings.theme == crate::themes::SYSTEM {
+        desktop
+    } else {
+        crate::themes::find(themes, &settings.theme)
+    }
+}
+
+fn appearance_fonts(settings: &Settings, desktop: bool) -> (String, String) {
+    let ui = if desktop && settings.ui_font.trim().is_empty() {
+        crate::fonts::OWN_MONO.to_owned()
+    } else {
+        settings.ui_font.clone()
+    };
+    (ui, settings.mono_font.clone())
+}
+
 impl LunaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, start: Vec<(Location, Option<PathBuf>)>) -> LunaApp {
         let ctx = cc.egui_ctx.clone();
@@ -665,8 +701,10 @@ impl LunaApp {
         let look = luna_platform::system_look();
         // Tema (THM-16: después del idioma) y tipografías, como en Cid.
         let themes = crate::themes::all(&cfg_dir);
-        let pal = Palette::new(look, &s, crate::themes::find(&themes, &s.theme));
-        crate::fonts::install(&ctx, &s.ui_font, &s.mono_font);
+        let desktop_theme = crate::themes::desktop_theme();
+        let pal = Palette::new(look, &s, selected_theme(&s, &themes, desktop_theme.as_ref()));
+        let fonts_for = appearance_fonts(&s, s.theme == crate::themes::SYSTEM && desktop_theme.is_some());
+        crate::fonts::install(&ctx, &fonts_for.0, &fonts_for.1);
         pal.apply(&ctx, &s);
         let c2 = ctx.clone();
         let waker: Waker = Arc::new(move || c2.request_repaint());
@@ -743,6 +781,7 @@ impl LunaApp {
             conflicts: VecDeque::new(),
             conflict_all: false,
             undo: UndoStack::default(),
+            operation_history: VecDeque::new(),
             watcher: DirWatcher::new(waker.clone()),
             bookmarks: Bookmarks::load(&cfg_dir),
             network: crate::network::Network::default(),
@@ -778,9 +817,16 @@ impl LunaApp {
             waker,
             win_id: std::process::id() as u64,
             drop_zones: Vec::new(),
-            remote_drag: None,
+            file_drag: None,
+            #[cfg(all(target_os = "linux", not(test)))]
+            wayland_drag: None,
+            #[cfg(all(target_os = "linux", not(test)))]
+            wayland_drag_checked: false,
+            #[cfg(all(target_os = "linux", not(test)))]
+            wayland_release: false,
             remote_clip: None,
             bookmark_zones: Vec::new(),
+            bookmark_section: None,
             bookmark_drag: None,
             gesture: Default::default(),
             cols: Default::default(),
@@ -802,7 +848,8 @@ impl LunaApp {
             terms: crate::term::Terminals::default(),
             logo_tex: HashMap::new(),
             themes,
-            fonts_for: (String::new(), String::new()),
+            desktop_theme,
+            fonts_for,
             theme_drop: false,
             winbtn_drop: false,
             font_pick: None,
@@ -819,7 +866,6 @@ impl LunaApp {
             visit: (None, Instant::now(), true),
         };
         app.accent_edit = app.s.accent.clone();
-        app.fonts_for = (app.s.ui_font.clone(), app.s.mono_font.clone());
         let mut start = start;
         if start.is_empty() && app.s.restore_session {
             start = app.s.session_tabs.iter().filter_map(|u| Location::parse(u)).filter(|l| !matches!(l, Location::Remote(_))).filter(|l| l.dir().map(|d| d.is_dir()).unwrap_or(true)).map(|l| (l, None)).collect();
@@ -1122,6 +1168,8 @@ impl LunaApp {
     pub fn navigate(&mut self, tab: usize, pane: usize, loc: Location) {
         let loc = crate::servers::located(loc);
         let loc = match loc {
+            // En Linux «Este equipo» es la raíz del disco, no una lista de unidades.
+            Location::Computer => luna_platform::computer_root().map_or(Location::Computer, Location::Dir),
             Location::Dir(p) => Location::Dir(luna_core::entry::normalize(&p)),
             l => l,
         };
@@ -1191,7 +1239,7 @@ impl LunaApp {
     }
 
     #[cfg_attr(test, allow(dead_code))]
-    fn refresh_all(&mut self) {
+    pub(crate) fn refresh_all(&mut self) {
         for t in 0..self.tabs.len() {
             for i in 0..self.tabs[t].panes.len() {
                 self.refresh_pane(t, i);
@@ -1259,7 +1307,7 @@ impl LunaApp {
                 Msg::Drives(d) => self.drives = d,
                 Msg::Network(reply) => self.network_reply(reply),
                 Msg::Server(m) => self.server_msg(m),
-                Msg::Nearby(news) => self.nearby.news(news, &std::env::var("COMPUTERNAME").unwrap_or_default()),
+                Msg::Nearby(news) => self.nearby.news(news, &luna_platform::host_name()),
                 Msg::Children { pane, key, entries } => {
                     let Some(p) = self.find_pane(pane) else { continue };
                     if p.expanded.contains(&key) || p.tree_children.contains_key(&key) {
@@ -1281,7 +1329,7 @@ impl LunaApp {
                     }
                 }
                 Msg::Chore { id, done } => self.chore_finished(ctx, id, done),
-                Msg::Apps(ext) => drop(self.ow_cache.borrow_mut().remove(&ext)),
+                Msg::Apps(ext) => self.ow_cache.borrow_mut().retain(|(kind, _), _| *kind != ext),
                 Msg::Status(s) => self.set_status(s),
                 Msg::System(change) => self.system_changed(change, true),
                 Msg::Expired => {
@@ -1354,8 +1402,10 @@ impl LunaApp {
             if at <= now {
                 self.look_due = None;
                 let look = luna_platform::system_look();
-                if look != self.look {
+                let desktop_theme = crate::themes::desktop_theme();
+                if look != self.look || desktop_theme != self.desktop_theme {
                     self.look = look;
+                    self.desktop_theme = desktop_theme;
                     self.restyle(ctx);
                 }
             } else {
@@ -1397,10 +1447,14 @@ impl LunaApp {
         *due = Some(Instant::now() + if settle { wait } else { Duration::ZERO });
     }
 
+    pub(crate) fn desktop_appearance(&self) -> bool {
+        self.s.theme == crate::themes::SYSTEM && self.desktop_theme.is_some()
+    }
+
     pub fn restyle(&mut self, ctx: &egui::Context) {
-        self.pal = Palette::new(self.look, &self.s, crate::themes::find(&self.themes, &self.s.theme));
+        self.pal = Palette::new(self.look, &self.s, selected_theme(&self.s, &self.themes, self.desktop_theme.as_ref()));
         self.pal.apply(ctx, &self.s);
-        let want = (self.s.ui_font.clone(), self.s.mono_font.clone());
+        let want = appearance_fonts(&self.s, self.desktop_appearance());
         if want != self.fonts_for {
             crate::fonts::install(ctx, &want.0, &want.1);
             self.fonts_for = want;
@@ -1629,11 +1683,15 @@ impl LunaApp {
         }
     }
 
+    pub(crate) fn dragged_folder(&self, path: &Path) -> bool {
+        if is_remote_path(path) { self.listed_dir(path) == Some(true) } else { path.is_dir() }
+    }
+
     /// Cada carpeta soltada en Marcadores pasa a ser un marcador, sin moverse de su sitio; los
     /// archivos se ignoran y lo que ya estaba no se repite (L06).
     fn bookmark_dropped(&mut self, paths: Vec<PathBuf>) {
         // Las de un servidor no se pueden preguntar al disco: se mira lo listado.
-        let dirs: Vec<PathBuf> = paths.into_iter().filter(|p| if is_remote_path(p) { self.listed_dir(p) == Some(true) } else { p.is_dir() }).collect();
+        let dirs: Vec<PathBuf> = paths.into_iter().filter(|p| self.dragged_folder(p)).collect();
         if dirs.is_empty() {
             self.set_status(tr("Solo se pueden marcar carpetas"));
             return;
@@ -1790,6 +1848,7 @@ impl LunaApp {
                 _ => {}
             }
         }
+        self.record_job(&r);
         self.jobs.retain(|j| j.id != r.id);
         // Puede haber cambiado el sitio que queda en algún disco.
         self.system_changed(SystemChange::Drives, false);
@@ -1966,12 +2025,35 @@ impl LunaApp {
 
     /// ¿Es algo cifrado que no abre ninguna aplicación? Entonces abrirlo es descifrarlo (GPG-26).
     fn opens_by_decrypting(&self, e: &Entry) -> bool {
-        self.has_gpg && luna_integrations::gpg::is_encrypted(&e.path) && !self.apps_for(e).iter().any(|a| a.default)
+        if !self.has_gpg || !luna_integrations::gpg::is_encrypted(&e.path) {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        let apps = self.ow_cache.borrow_mut().get_mut(&(extension(&e.path), false))
+            .and_then(|load| load.get().cloned())
+            .unwrap_or_else(|| luna_platform::open_with_choices(&e.path));
+        #[cfg(not(target_os = "linux"))]
+        let apps = self.apps_for(e, false).unwrap_or_default();
+        !apps.iter().any(|a| a.default)
     }
 
-    /// Las aplicaciones que abren archivos como ese; se preguntan a Windows una vez por extensión.
-    pub fn apps_for(&self, e: &Entry) -> Vec<luna_platform::OpenWithApp> {
-        self.ow_cache.borrow_mut().entry(extension(&e.path)).or_insert_with(|| luna_platform::open_with_apps(&e.path)).clone()
+    /// Una consulta por extensión. En Linux puede ejecutar xdg-mime y recorrer los iconos;
+    /// el menú se dibuja mientras se hace la consulta.
+    pub fn apps_for(&self, e: &Entry, icons: bool) -> Option<Vec<luna_platform::OpenWithApp>> {
+        let read = if icons { luna_platform::open_with_apps } else { luna_platform::open_with_choices };
+        let mut cache = self.ow_cache.borrow_mut();
+        let entry = cache.entry((extension(&e.path), icons));
+        #[cfg(target_os = "linux")]
+        {
+            entry.or_insert_with(|| {
+                let path = e.path.clone();
+                crate::chores::Load::new(&self.waker, move |_| read(&path))
+            }).get().cloned()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Some(entry.or_insert_with(|| read(&e.path)).clone())
+        }
     }
 
     /// El diálogo de Windows para elegir con qué se abre (con `change`, siempre). Al cerrarlo se
@@ -2120,7 +2202,9 @@ impl LunaApp {
         self.change_shared_lists(|s| places::follow_moves(s, &pairs));
         self.follow_props(&pairs);
         self.search.follow(&pairs);
-        self.undo.push(UndoStep { kind: UndoKind::Rename, pairs, dirs });
+        let step = UndoStep { kind: UndoKind::Rename, pairs, dirs };
+        self.record_operation(step.describe(), tr("Terminado"), step.pairs.clone(), Vec::new());
+        self.undo.push(step);
     }
 
     fn create(&mut self, folder: bool) {
@@ -2134,7 +2218,9 @@ impl LunaApp {
         let Some(dir) = self.paste_dir() else { return };
         match ops::create_new(&dir, folder) {
             Ok(path) => {
-                self.undo.push(UndoStep { kind: UndoKind::Create, pairs: vec![(path.clone(), path.clone())], dirs: vec![folder] });
+                let step = UndoStep { kind: UndoKind::Create, pairs: vec![(path.clone(), path.clone())], dirs: vec![folder] };
+                self.record_operation(step.describe(), tr("Terminado"), step.pairs.clone(), Vec::new());
+                self.undo.push(step);
                 self.pane_mut().pending_rename = Some(path);
                 let (t, a) = (self.cur_tab, self.tab().active);
                 self.refresh_pane(t, a);
@@ -2150,10 +2236,10 @@ impl LunaApp {
 
     /// Lo soltado en un lugar (L07): en una carpeta se mueve o se copia; en la Papelera va a la
     /// papelera; en Destacados se destaca y en una etiqueta toma su color.
-    fn drop_on(&mut self, paths: Vec<PathBuf>, to: Location) {
+    fn drop_on(&mut self, paths: Vec<PathBuf>, to: Location, copy: bool) {
         match to {
-            Location::Dir(dest) => self.drop_into(paths, dest),
-            Location::Remote(to) => self.drop_into(paths, to.to_path()),
+            Location::Dir(dest) => self.drop_into(paths, dest, copy),
+            Location::Remote(to) => self.drop_into(paths, to.to_path(), copy),
             Location::Trash => self.trash_dropped(paths),
             Location::Starred | Location::Tag(_) if paths.iter().any(|p| is_remote_path(p)) => {
                 self.set_status(tr("Lo de un servidor no se puede destacar ni etiquetar."));
@@ -2199,7 +2285,7 @@ impl LunaApp {
     }
 
     /// Mover o copiar lo soltado según las teclas y la unidad (como el Explorador).
-    fn drop_into(&mut self, paths: Vec<PathBuf>, dest: PathBuf) {
+    fn drop_into(&mut self, paths: Vec<PathBuf>, dest: PathBuf, copy: bool) {
         let paths: Vec<PathBuf> = paths
             .into_iter()
             .filter(|p| !same_path(p, &dest) && !p.parent().map(|pp| same_path(pp, &dest)).unwrap_or(false))
@@ -2212,9 +2298,11 @@ impl LunaApp {
         if is_remote_path(&dest) || paths.iter().any(|p| is_remote_path(p)) {
             let server = |p: &Path| RemoteLocation::from_path(p).map(|r| r.server);
             let inside = server(&dest).is_some() && server(&dest) == server(&paths[0]);
-            return self.transfer_remote(paths, dest, m.shift || (inside && !m.ctrl));
+            return self.transfer_remote(paths, dest, !copy && (m.shift || (inside && !m.ctrl)));
         }
-        let kind = if m.alt || (m.ctrl && m.shift) {
+        let kind = if copy {
+            JobKind::Copy(dest)
+        } else if m.alt || (m.ctrl && m.shift) {
             JobKind::Link(dest)
         } else if m.ctrl {
             JobKind::Copy(dest)
@@ -2301,7 +2389,7 @@ impl LunaApp {
     }
 
     /// Se lleva esos archivos con el ratón, también fuera de Luna, hasta que se sueltan.
-    #[cfg(not(test))]
+    #[cfg(all(windows, not(test)))]
     fn drag_out(&mut self, paths: Vec<PathBuf>) {
         if luna_platform::start_drag(&paths) == luna_platform::DragResult::Move {
             self.refresh_all();
@@ -2309,6 +2397,11 @@ impl LunaApp {
             let gone: Vec<(PathBuf, PathBuf)> = paths.into_iter().filter(|p| !p.exists()).map(|p| (p, PathBuf::new())).collect();
             self.search.follow(&gone);
         }
+    }
+
+    #[cfg(all(not(windows), not(test)))]
+    fn drag_out(&mut self, paths: Vec<PathBuf>) {
+        self.file_drag = Some(paths);
     }
 
     /// En las pruebas, nada sale de la ventana: soltaría donde estuviera el ratón de verdad.
@@ -2706,7 +2799,8 @@ impl LunaApp {
             Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::SelectAll => self.pane_mut().select_all(),
             Action::InvertSelection => self.pane_mut().invert_selection(),
-            Action::Drop { paths, to } => self.drop_on(paths, to),
+            Action::Drop { paths, to } => self.drop_on(paths, to, false),
+            Action::DropCopy { paths, to } => self.drop_on(paths, to, true),
             Action::DropOnBookmarks(paths) => self.bookmark_dropped(paths),
             Action::Transfer { moving, dest } => self.transfer(moving, dest),
             Action::TransferPaths { moving, paths, dest } => self.transfer_paths(moving, paths, dest),
@@ -2722,12 +2816,18 @@ impl LunaApp {
                 if !paths.is_empty() && self.pane().loc != Location::Trash {
                     // Lo de un servidor no está en el disco: se arrastra solo dentro de Luna.
                     if paths.iter().any(|p| is_remote_path(p)) {
-                        self.remote_drag = Some(paths);
+                        self.file_drag = Some(paths);
                         return;
                     }
                     self.drag_out(paths);
                 }
             }
+            Action::OperationHistory => {
+                self.s.sidebar_visible = true;
+                self.side_tab = 2;
+                self.touch_settings();
+            }
+            Action::BrowseGit => self.browse_git(ctx),
             Action::SidebarSearch => {
                 self.s.sidebar_visible = true;
                 self.side_tab = 1;
@@ -2850,14 +2950,23 @@ impl LunaApp {
         #[cfg(test)]
         let cursor: Option<Pos2> = None;
         let pos = cursor.or_else(|| ctx.input(|i| i.pointer.latest_pos()));
-        // Sobre una ventana suelta, no se deja en la carpeta de detrás.
-        let Some(pos) = pos.filter(|at| !crate::widgets::covered(ctx, *at)) else { return };
+        if let Some(pos) = pos {
+            self.drop_at(ctx, acts, files, pos, false);
+        }
+    }
+
+    pub(crate) fn drop_at(&mut self, ctx: &egui::Context, acts: &mut Vec<Action>, files: Vec<PathBuf>, pos: Pos2, copy: bool) {
+        if files.is_empty() || crate::widgets::covered(ctx, pos) || self.dialog.is_some() || !self.conflicts.is_empty() {
+            return;
+        }
         // Sobre el terminal: escribe las rutas completas entrecomilladas (TER-12); nunca mueve.
         if self.terms.open && self.terms.rect.contains(pos) {
             self.terms.drop_files(&files);
             return;
         }
-        if self.bookmark_zones.iter().any(|r| r.contains(pos)) {
+        let bookmark_folder = self.bookmark_section.is_some_and(|r| r.contains(pos))
+            && files.iter().any(|p| self.dragged_folder(p));
+        if bookmark_folder || self.bookmark_zones.iter().any(|r| r.contains(pos)) {
             acts.push(Action::DropOnBookmarks(files));
             return;
         }
@@ -2868,7 +2977,8 @@ impl LunaApp {
             .filter(|z| z.rect.contains(pos))
             .min_by(|a, b| a.rect.area().partial_cmp(&b.rect.area()).unwrap_or(std::cmp::Ordering::Equal));
         if let Some(z) = zone {
-            acts.push(Action::Drop { paths: files, to: z.to.clone() });
+            let to = z.to.clone();
+            acts.push(if copy { Action::DropCopy { paths: files, to } } else { Action::Drop { paths: files, to } });
         }
     }
 

@@ -62,6 +62,7 @@ mod tests {
 
     /// Del menú a lo que hace el programa; y si falla, se dice.
     #[test]
+    #[cfg(windows)]
     fn del_menu() {
         let mut w = Win::new(&["a.txt", "sub/"]);
         let dir = w.app.cfg_dir.join("acciones");

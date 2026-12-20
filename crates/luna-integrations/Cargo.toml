@@ -34,6 +34,10 @@ suppaftp = { version = "13", features = ["native-tls"] }
 native-tls = "0.2"
 sha2 = "0.10"
 
+[target.'cfg(not(windows))'.dependencies]
+zune-core = "0.5"
+zune-jpeg = "0.5.17"
+
 [dev-dependencies]
 tempfile.workspace = true
 

@@ -78,6 +78,46 @@ fn cada_parte_en_su_sitio() {
     }
 }
 
+#[test]
+fn aspecto_del_escritorio() {
+    let mut w = Win::new(&["carpeta/"]);
+    let dir = w.tmp.path().join("retro-82");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("colors.toml"),
+        "background = \"#05182e\"\nforeground = \"#f6dcac\"\nmuted = \"#2a6b78\"\n",
+    ).unwrap();
+    w.app.desktop_theme = crate::themes::folder_theme(&dir);
+    w.app.s.theme = crate::themes::SYSTEM.into();
+    w.app.restyle(&w.ctx.clone());
+    w.send(vec![]);
+    assert_eq!(w.app.pal.bg, crate::themes::rgb(0x05182e));
+    assert_eq!(w.app.pal.muted, crate::themes::rgb(0x2a6b78));
+    assert_eq!(w.app.fonts_for.0, crate::fonts::OWN_MONO);
+    assert_eq!(spots::one("raíl").width(), 0.0);
+    assert!(spots::all("ventana-cerrar").is_empty());
+
+    w.app.s.theme = "Retro 82".into();
+    w.app.restyle(&w.ctx.clone());
+    w.send(vec![]);
+    assert_eq!(w.app.fonts_for.0, w.app.s.ui_font);
+    assert!(spots::one("raíl").width() > 0.0);
+    assert!(!spots::all("ventana-cerrar").is_empty());
+}
+
+#[test]
+fn historial_de_operaciones_desde_el_rail() {
+    let mut w = Win::new(&["a.txt"]);
+    let old = w.path("a.txt");
+    let new = w.path("b.txt");
+    std::fs::rename(&old, &new).unwrap();
+    w.app.renamed(old, new);
+    w.send(vec![]);
+    w.click(spots::one("raíl-historial").center());
+    assert_eq!(w.app.side_tab, 2);
+    assert!(w.sees("renombrar «a.txt»"));
+}
+
 /// Con la ventana y la letra de serie, los rótulos de Luna se leen enteros.
 #[test]
 fn nada_recortado() {
@@ -273,8 +313,58 @@ fn elegir_los_botones_en_ajustes() {
     assert!(w.app.dialog.is_none());
 }
 
+#[test]
+fn colocar_y_ocultar_los_botones_desde_ajustes() {
+    use luna_core::settings::WindowButtonPosition::{Hidden, Left, Right};
+    let mut w = Win::new(&["informe.txt"]);
+    w.app.dialog = Some(Dialog::Settings);
+    (w.app.settings_tab, w.app.settings_sub) = (1, 2);
+    w.send(vec![]);
+    w.pick("Izquierda");
+    assert_eq!(w.app.s.window_button_position, Left);
+    assert!(BUTTONS.into_iter().all(|button| spots::one(button).right() <= spots::one("logo").left()));
+
+    w.pick("Ocultos");
+    assert_eq!(w.app.s.window_button_position, Hidden);
+    assert!(BUTTONS.into_iter().all(|button| spots::all(button).is_empty()));
+
+    w.pick("Derecha");
+    assert_eq!(w.app.s.window_button_position, Right);
+    assert!(BUTTONS.into_iter().all(|button| spots::one(button).left() >= spots::one("ruta").right()));
+    let cfg = w.tmp.path().join("cfg");
+    w.until("la posición guardada", |_| luna_core::Settings::load(&cfg).0.window_button_position == Right);
+}
+
+#[test]
+fn elegir_como_se_muestra_el_boton_de_luna() {
+    use luna_core::settings::LunaLabel::{Both, Icon, Text};
+    let mut w = Win::new(&["informe.txt"]);
+    w.app.dialog = Some(Dialog::Settings);
+    (w.app.settings_tab, w.app.settings_sub) = (1, 3);
+    w.send(vec![]);
+    for (option, mode, icon, text) in [
+        ("Solo icono", Icon, true, false),
+        ("Solo texto", Text, false, true),
+        ("Icono y texto", Both, true, true),
+    ] {
+        w.pick(option);
+        assert_eq!(w.app.s.toolbar_luna_label, mode);
+        let seen = w.send(vec![]);
+        let logo = spots::one("logo");
+        assert_eq!(!spots::all("logo-icono").is_empty(), icon);
+        assert_eq!(seen.iter().any(|(label, rect)| label == "Luna" && logo.contains_rect(*rect)), text);
+        assert!(logo.right() <= spots::one("ruta").left());
+    }
+    let cfg = w.tmp.path().join("cfg");
+    w.until("el aspecto del botón guardado", |_| luna_core::Settings::load(&cfg).0.toolbar_luna_label == Both);
+    w.press(Key::Escape, Modifiers::NONE);
+    w.click(spots::one("logo").center());
+    assert!(w.sees("Pestaña nueva"));
+}
+
 /// Windows marca como ocultas las raíces de los discos; aquí se ven todas.
 #[test]
+#[cfg(windows)]
 fn este_equipo_ensena_los_discos() {
     let mut w = Win::new(&[]);
     w.app.apply(&w.ctx.clone(), Action::Go(Location::Computer));

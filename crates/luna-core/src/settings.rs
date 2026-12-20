@@ -46,6 +46,7 @@ pub struct Settings {
     pub theme_mode: i64,
     /// Los botones de minimizar, maximizar y cerrar: la clave de un estilo de Cid («windows»…).
     pub window_buttons: String,
+    pub window_button_position: WindowButtonPosition,
     /// Los iconos de los archivos: 0, los de Cid (dibujados con los colores del tema); 1, los
     /// de Windows.
     pub file_icons: i64,
@@ -80,6 +81,7 @@ pub struct Settings {
     // Barra superior
     pub toolbar_style: i64,
     pub toolbar_icon_size: i64,
+    pub toolbar_luna_label: LunaLabel,
     pub toolbar_layout: Vec<String>,
     // Terminal
     pub terminal_command: String,
@@ -101,6 +103,62 @@ pub struct Settings {
 /// Tamaños de letra por defecto de la interfaz y de la monoespaciada (puntos de egui).
 pub const DEFAULT_UI_FONT: f64 = 14.0;
 pub const DEFAULT_MONO_FONT: f64 = 13.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowButtonPosition {
+    Theme,
+    Left,
+    Right,
+    Hidden,
+}
+
+impl WindowButtonPosition {
+    fn from_key(key: &str) -> Self {
+        match key {
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "hidden" => Self::Hidden,
+            _ => Self::Theme,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Theme => "theme",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Hidden => "hidden",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LunaLabel {
+    Automatic,
+    Icon,
+    Text,
+    Both,
+}
+
+impl LunaLabel {
+    fn from_key(key: &str) -> Self {
+        match key {
+            "icon" => Self::Icon,
+            "text" => Self::Text,
+            "both" => Self::Both,
+            _ => Self::Automatic,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::Icon => "icon",
+            Self::Text => "text",
+            Self::Both => "both",
+        }
+    }
+}
 
 pub const DEFAULT_LAYOUT: [&str; 9] = ["menu", "|", "back", "forward", "up", "|", "path", "|", "search"];
 const OLD_DEFAULT_LAYOUT: [&str; 8] = ["back", "forward", "up", "|", "path", "|", "search", "menu"];
@@ -282,6 +340,7 @@ impl Settings {
             language: s("look/language", ""),
             theme_mode: i.get_int("look/themeMode", 0, 0, 2),
             window_buttons: s("look/windowButtons", "windows"),
+            window_button_position: WindowButtonPosition::from_key(&s("look/windowButtonPosition", "")),
             file_icons: i.get_int("look/fileIcons", 0, 0, 1),
             theme: s("look/theme", ""),
             ui_font: s("look/uiFontFamily", ""),
@@ -316,6 +375,7 @@ impl Settings {
             thumbs_books: i.get_bool("thumbs/books", true),
             toolbar_style: i.get_int("toolbar/style", 0, 0, 2),
             toolbar_icon_size: i.get_int("toolbar/iconSize", 1, 0, 2),
+            toolbar_luna_label: LunaLabel::from_key(&s("toolbar/lunaLabel", "")),
             toolbar_layout: layout,
             terminal_command: s("terminal/command", "wt.exe"),
             terminal_shell: s("terminal/shell", ""),
@@ -353,6 +413,7 @@ impl Settings {
         i.set_str("look/language", &self.language);
         i.set_int("look/themeMode", self.theme_mode);
         i.set_str("look/windowButtons", &self.window_buttons);
+        i.set_str("look/windowButtonPosition", self.window_button_position.key());
         i.set_int("look/fileIcons", self.file_icons);
         i.set_str("look/theme", &self.theme);
         i.set_str("look/uiFontFamily", &self.ui_font);
@@ -386,6 +447,7 @@ impl Settings {
         i.set_bool("thumbs/books", self.thumbs_books);
         i.set_int("toolbar/style", self.toolbar_style);
         i.set_int("toolbar/iconSize", self.toolbar_icon_size);
+        i.set_str("toolbar/lunaLabel", self.toolbar_luna_label.key());
         i.set_list("toolbar/layout", &self.toolbar_layout);
         i.set_bool("toolbar/logoFirst", true);
         for k in ["forward", "up", "search"] {

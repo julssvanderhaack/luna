@@ -24,6 +24,11 @@ pub fn is_office(mime: &str) -> bool {
     starts.iter().any(|s| mime.starts_with(s)) || ["application/msword", "application/rtf", "text/rtf"].contains(&mime)
 }
 
+/// Las bases de datos pueden llevar una miniatura, pero no se exportan como páginas.
+pub fn has_pages(mime: &str) -> bool {
+    !matches!(mime, "application/vnd.oasis.opendocument.base" | "application/vnd.oasis.opendocument.database")
+}
+
 /// La miniatura que algunos llevan dentro.
 pub fn thumbnail(path: &Path) -> Option<RgbaImage> {
     let mut z = zip::ZipArchive::new(std::io::BufReader::new(fs::File::open(luna_platform::long_path(path)).ok()?)).ok()?;
@@ -146,7 +151,7 @@ mod tests {
     #[test]
     fn cuales_son() {
         let of = |n: &str| is_office(luna_core::mime::from_name(n));
-        assert!(["a.docx", "a.doc", "a.xlsx", "a.xls", "a.pptx", "a.ppt", "a.odt", "a.ods", "a.odp", "a.rtf"].iter().all(|n| of(n)));
+        assert!(["a.docx", "a.docm", "a.dotx", "a.dotm", "a.doc", "a.dot", "a.ott", "a.fodt", "a.xlsx", "a.xls", "a.pptx", "a.ppt", "a.odt", "a.ods", "a.odp", "a.rtf"].iter().all(|n| of(n)));
         assert!(!["a.pdf", "a.zip", "a.txt", "a.epub", "a"].iter().any(|n| of(n)));
         assert_eq!(file_url(Path::new(r"C:\Mis cosas\año")), "file:///C:/Mis%20cosas/a%C3%B1o");
     }

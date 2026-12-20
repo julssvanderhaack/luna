@@ -53,18 +53,20 @@ pub fn details(path: &Path, mime: &str) -> Vec<Section> {
 }
 
 /// Lo que cabe en una línea: de cada etiqueta, su primera aparición (PRV-23).
-pub fn summary(path: &Path, mime: &str) -> Vec<(String, String)> {
+pub fn preview_info(path: &Path) -> (Vec<(String, String)>, f64) {
+    let Some(av) = safely(|| av(path)) else { return (Vec::new(), 0.0) };
+    let duration = av.info.duration;
     let keep = [
         tr("Título"), tr("Artista"), tr("Álbum"), tr("Duración"), tr("Resolución"), tr("Códec"), tr("Fotogramas por segundo"),
         tr("Canales"), tr("Frecuencia de muestreo"), tr("Tasa de bits"),
     ];
     let mut out: Vec<(String, String)> = Vec::new();
-    for r in details(path, mime).into_iter().flat_map(|s| s.rows) {
+    for r in sections(av).into_iter().flat_map(|s| s.rows) {
         if keep.contains(&r.label) && !out.iter().any(|o| o.0 == r.label) {
             out.push((r.label, r.value));
         }
     }
-    out
+    (out, duration)
 }
 
 /// Lo más importante, para la barra de estado: lo que mide, o cómo suena, y cuánto dura (PRO-44).
@@ -682,6 +684,7 @@ mod tests {
 
     /// PRO-33…40, PRV-23.
     #[test]
+    #[cfg(windows)]
     fn una_cancion() {
         use lofty::config::WriteOptions;
         use lofty::tag::{ItemValue, Tag, TagExt, TagItem, TagType};

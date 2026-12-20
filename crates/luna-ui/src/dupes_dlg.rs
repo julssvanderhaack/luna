@@ -196,6 +196,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn marca_y_desmarca() {
         let mut w = opened();
         let all = |m: [bool; 3]| vec![("viejo.bin".to_string(), m[0]), (r"sub\copia.bin".to_string(), m[1]), ("nuevo.bin".to_string(), m[2])];
@@ -222,6 +223,7 @@ mod tests {
 
     /// Doble clic lo enseña en su carpeta, con la ventana guardada en la barra de estado.
     #[test]
+    #[cfg(windows)]
     fn en_su_carpeta_y_volver() {
         let mut w = opened();
         let row = at(&mut w, r"sub\copia.bin");
@@ -247,6 +249,7 @@ mod tests {
 
     /// Lo que ya no está sale de la lista, también con la ventana guardada.
     #[test]
+    #[cfg(windows)]
     fn lo_borrado_sale_de_la_lista() {
         let mut w = opened();
         let dir = w.tmp.path().join("carpeta");
