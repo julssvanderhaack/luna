@@ -1,5 +1,6 @@
 //! Los temas de Cid, los mismos en Luna: unos tokens de color de los que salen la
-//! interfaz y los colores ANSI del terminal. Hay 38 de serie y se añaden los de las
+//! interfaz y los colores ANSI del terminal. Hay 56 de serie (los mismos que la rama
+//! luna-rust: tokens, esquemas base16 y paletas de terminal) y se añaden los de las
 //! carpetas de temas (formato de Omarchy: `colors.toml` o `alacritty.toml`):
 //! `%APPDATA%\Luna\themes\<tema>` y `~\.config\omarchy\themes\<tema>`.
 
@@ -123,8 +124,53 @@ fn seed(name: &str, light: bool, background: u32, foreground: u32, accent: u32, 
     }
 }
 
-/// Los temas de serie, en el orden de Cid: los que tienen todos sus tokens y detrás
-/// los que salen de una paleta de terminal.
+/// Un tema de un esquema base16 (tinted-theming), como en luna-rust
+/// (`luna-core::theme::base16`): `accent` y `text` dicen qué ranuras de base00…base0F
+/// son el acento y el texto; el resto de tokens y los 16 ANSI salen del esquema.
+fn base16(name: &str, light: bool, accent: usize, text: usize, b: [u32; 16]) -> Theme {
+    let c = b.map(rgb);
+    // El fondo de la ventana, más hondo que el de las listas (como `deeper` allí).
+    let bg = mix(c[0], Color32::BLACK, if light { 0.06 } else { 0.30 });
+    // El texto atenuado se acerca al texto hasta leerse sobre el fondo (THM-06).
+    let mut muted = c[4];
+    for _ in 0..8 {
+        if crate::theme::contrast(muted, c[0]) >= 3.0 {
+            break;
+        }
+        muted = mix(muted, c[text], 0.2);
+    }
+    // Texto sobre el acento: el fondo o el texto, el de más contraste; si ninguno se
+    // lee, negro o blanco (FALLO-39, como `build` allí).
+    let mut on_accent = if crate::theme::contrast(c[0], c[accent]) >= crate::theme::contrast(c[text], c[accent]) { c[0] } else { c[text] };
+    if crate::theme::contrast(on_accent, c[accent]) < 3.0 {
+        on_accent = if crate::theme::contrast(Color32::BLACK, c[accent]) >= crate::theme::contrast(Color32::WHITE, c[accent]) { Color32::BLACK } else { Color32::WHITE };
+    }
+    let magenta = c[0x0E];
+    Theme {
+        name: name.to_string(),
+        light,
+        bg,
+        surface: c[0],
+        raised: c[1],
+        border: c[2],
+        fg: c[text],
+        muted,
+        accent: c[accent],
+        ssh: c[0x0C],
+        vnc: c[9],
+        green: c[0x0B],
+        warn: c[0x0A],
+        red: c[8],
+        blue: c[0x0D],
+        on_accent,
+        // Como `build` allí: los ocho normales y los mismos brillantes, salvo el
+        // negro brillante, que es el base02; el magenta del esquema va de verdad.
+        ansi: [bg, c[8], c[0x0B], c[0x0A], c[0x0D], magenta, c[0x0C], c[text], c[2], c[8], c[0x0B], c[0x0A], c[0x0D], magenta, c[0x0C], c[text]],
+    }
+}
+
+/// Los temas de serie, en el orden de luna-rust: los que tienen todos sus tokens,
+/// detrás los esquemas base16 y detrás los que salen de una paleta de terminal.
 pub fn builtin() -> Vec<Theme> {
     let mut v = vec![
         tokens(
@@ -191,6 +237,7 @@ pub fn builtin() -> Vec<Theme> {
             Some([0x2c3134, 0xdc2222, 0x1db31d, 0xe3ea2c, 0x3a7ee6, 0xc58af0, 0x3dc0ca, 0x8ab0b9, 0x5e7f87, 0xff4a4a, 0x3ee03e, 0xf2f81b, 0x6aa2ff, 0xdcaaff, 0x45e6f0, 0xf2f4f4]),
         ),
     ];
+    v.extend(BASE16.iter().map(|&(name, light, accent, text, b)| base16(name, light, accent, text, b)));
     v.extend(SEEDS.iter().map(|&(name, light, bg, fg, accent, ansi)| seed(name, light, bg, fg, accent, ansi)));
     v
 }
@@ -252,6 +299,32 @@ const SEEDS: &[(&str, bool, u32, u32, u32, [u32; 16])] = &[
      [0x404040, 0xd07a7a, 0x8cc08c, 0xd0bf7a, 0x7f9bd0, 0xc28ac2, 0x7fc0c0, 0xececec, 0x5c5c5c, 0xe09a9a, 0xaad4aa, 0xe0d49a, 0xa0b6e0, 0xd6a8d6, 0xa0d6d6, 0xffffff]),
     ("White", true, 0xffffff, 0x000000, 0x6e6e6e,
      [0xc0c0c0, 0xa03434, 0x2f7a34, 0x8a6512, 0x2f55a0, 0x86358a, 0x1f7878, 0x000000, 0xc0c0c0, 0xb84a4a, 0x418f46, 0xa07a20, 0x456bb5, 0x9c4aa0, 0x318d8d, 0x000000]),
+];
+
+/// Los esquemas base16 de tinted-theming (MIT), los mismos que luna-rust
+/// (`luna-core/src/themes_base16.rs`, generados por `tools/gen_base16_themes.py`):
+/// nombre, si es claro, ranura del acento, ranura del texto, base00…base0F.
+#[rustfmt::skip]
+const BASE16: &[(&str, bool, usize, usize, [u32; 16])] = &[
+    ("Catppuccin Frappé", false, 0x0E, 0x05, [0x303446, 0x414559, 0x51576d, 0x737994, 0xa5adce, 0xc6d0f5, 0xf2d5cf, 0xbabbf1, 0xe78284, 0xef9f76, 0xe5c890, 0xa6d189, 0x81c8be, 0x8caaee, 0xca9ee6, 0xeebebe]),
+    ("Catppuccin Macchiato", false, 0x0E, 0x05, [0x24273a, 0x363a4f, 0x494d64, 0x6e738d, 0xa5adcb, 0xcad3f5, 0xf4dbd6, 0xb7bdf8, 0xed8796, 0xf5a97f, 0xeed49f, 0xa6da95, 0x8bd5ca, 0x8aadf4, 0xc6a0f6, 0xf0c6c6]),
+    ("Tokyo Night Storm", false, 0x0D, 0x06, [0x24283b, 0x1a1b26, 0x343a52, 0x444b6a, 0x787c99, 0x787c99, 0xcbccd1, 0xd5d6db, 0xf7768e, 0xff9e64, 0xe0af68, 0x41a6b5, 0x7dcfff, 0x7aa2f7, 0xbb9af7, 0xd18616]),
+    ("Tokyo Night Moon", false, 0x0D, 0x05, [0x222436, 0x1e2030, 0x2d3f76, 0x3b4261, 0x636da6, 0x828bb8, 0xaeb4d1, 0xc8d3f5, 0xff757f, 0xffc777, 0xffdf77, 0xc3e88d, 0x86e1fc, 0x82aaff, 0xfca7ea, 0xc53b53]),
+    ("Tokyo Night Light", true, 0x0D, 0x05, [0xd5d6db, 0xcbccd1, 0xdfe0e5, 0x9699a3, 0x4c505e, 0x4c505e, 0x1a1b26, 0x1a1b26, 0x8c4351, 0x965027, 0x8f5e15, 0x33635c, 0x0f4b6e, 0x34548a, 0x5a4a78, 0x655259]),
+    ("Nord Claro", true, 0x0D, 0x05, [0xe5e9f0, 0xc2d0e7, 0xb8c5db, 0xaebacf, 0x60728c, 0x2e3440, 0x3b4252, 0x29838d, 0x99324b, 0xac4426, 0x9a7500, 0x4f894c, 0x398eac, 0x3b6ea8, 0x97365b, 0x5272af]),
+    ("Gruvbox Claro", true, 0x09, 0x05, [0xfbf1c7, 0xebdbb2, 0xd5c4a1, 0xbdae93, 0x665c54, 0x504945, 0x3c3836, 0x282828, 0x9d0006, 0xaf3a03, 0xb57614, 0x79740e, 0x427b58, 0x076678, 0x8f3f71, 0xd65d0e]),
+    ("Dracula", false, 0x0E, 0x05, [0x282a36, 0x363447, 0x44475a, 0x6272a4, 0x9ea8c7, 0xf8f8f2, 0xf0f1f4, 0xffffff, 0xff5555, 0xffb86c, 0xf1fa8c, 0x50fa7b, 0x8be9fd, 0x80bfff, 0xff79c6, 0xbd93f9]),
+    ("Solarized Oscuro", false, 0x0D, 0x05, [0x002b36, 0x073642, 0x586e75, 0x657b83, 0x839496, 0x93a1a1, 0xeee8d5, 0xfdf6e3, 0xdc322f, 0xcb4b16, 0xb58900, 0x859900, 0x2aa198, 0x268bd2, 0x6c71c4, 0xd33682]),
+    ("Solarized Claro", true, 0x0D, 0x05, [0xfdf6e3, 0xeee8d5, 0x93a1a1, 0x839496, 0x657b83, 0x586e75, 0x073642, 0x002b36, 0xdc322f, 0xcb4b16, 0xb58900, 0x859900, 0x2aa198, 0x268bd2, 0x6c71c4, 0xd33682]),
+    ("Rosé Pine", false, 0x0C, 0x05, [0x191724, 0x1f1d2e, 0x26233a, 0x6e6a86, 0x908caa, 0xe0def4, 0xe0def4, 0x524f67, 0xeb6f92, 0xf6c177, 0xebbcba, 0x31748f, 0x9ccfd8, 0xc4a7e7, 0xf6c177, 0x524f67]),
+    ("Rosé Pine Moon", false, 0x0C, 0x05, [0x232136, 0x2a273f, 0x393552, 0x6e6a86, 0x908caa, 0xe0def4, 0xe0def4, 0x56526e, 0xeb6f92, 0xf6c177, 0xea9a97, 0x3e8fb0, 0x9ccfd8, 0xc4a7e7, 0xf6c177, 0x56526e]),
+    ("One Dark", false, 0x0D, 0x05, [0x282c34, 0x353b45, 0x3e4451, 0x545862, 0x565c64, 0xabb2bf, 0xb6bdca, 0xc8ccd4, 0xe06c75, 0xd19a66, 0xe5c07b, 0x98c379, 0x56b6c2, 0x61afef, 0xc678dd, 0xbe5046]),
+    ("One Light", true, 0x0D, 0x05, [0xfafafa, 0xf0f0f1, 0xe5e5e6, 0xa0a1a7, 0x696c77, 0x383a42, 0x202227, 0x090a0b, 0xca1243, 0xd75f00, 0xc18401, 0x50a14f, 0x0184bc, 0x4078f2, 0xa626a4, 0x986801]),
+    ("Monokai", false, 0x0B, 0x05, [0x272822, 0x383830, 0x49483e, 0x75715e, 0xa59f85, 0xf8f8f2, 0xf5f4f1, 0xf9f8f5, 0xf92672, 0xfd971f, 0xf4bf75, 0xa6e22e, 0xa1efe4, 0x66d9ef, 0xae81ff, 0xcc6633]),
+    ("Ayu Oscuro", false, 0x09, 0x05, [0x0b0e14, 0x131721, 0x202229, 0x3e4b59, 0xbfbdb6, 0xe6e1cf, 0xece8db, 0xf2f0e7, 0xf07178, 0xff8f40, 0xffb454, 0xaad94c, 0x95e6cb, 0x59c2ff, 0xd2a6ff, 0xe6b450]),
+    ("Ayu Mirage", false, 0x09, 0x05, [0x1f2430, 0x242936, 0x323844, 0x4a5059, 0x707a8c, 0xcccac2, 0xd9d7ce, 0xf3f4f5, 0xf28779, 0xffad66, 0xffd173, 0xd5ff80, 0x95e6cb, 0x73d0ff, 0xd4bfff, 0xf27983]),
+    ("Ayu Claro", true, 0x09, 0x05, [0xf8f9fa, 0xedeff1, 0xd2d4d8, 0xa0a6ac, 0x8a9199, 0x5c6166, 0x4e5257, 0x404447, 0xf07171, 0xfa8d3e, 0xf2ae49, 0x6cbf49, 0x4cbf99, 0x399ee6, 0xa37acc, 0xe6ba7e]),
+    ("Kanagawa Dragon", false, 0x0D, 0x05, [0x181616, 0x282727, 0x393836, 0x625e5a, 0x737c73, 0xc5c9c5, 0xc8c093, 0xc5c9c5, 0xc4746e, 0xb6927b, 0xc4b28a, 0x8a9a7b, 0x8ea4a2, 0x8ba4b0, 0xa292a3, 0xb98d7b]),
 ];
 
 /// «#7aa2f7» → color.
@@ -404,7 +477,7 @@ mod tests {
     #[test]
     fn los_de_serie() {
         let v = builtin();
-        assert_eq!(v.len(), 37);
+        assert_eq!(v.len(), 56);
         assert_eq!(v[0].name, "Tokyo Night");
         assert!(find(&v, "cwp").is_some());
         assert!(find(&v, "Catppuccin Latte").is_some_and(|t| t.light));
@@ -417,6 +490,29 @@ mod tests {
         assert_eq!(cobalt.surface, rgb(0x193549));
         assert_eq!(cobalt.accent, rgb(0xffc600));
         assert_eq!(cobalt.ansi[4], rgb(0x0088ff));
+        // Los base16 de luna-rust: el acento y el texto son las ranuras del esquema,
+        // y el magenta del esquema va al terminal (no el acento, como en los de tokens).
+        let one = find(&v, "One Dark").unwrap();
+        assert_eq!(one.accent, rgb(0x61afef));
+        assert_eq!(one.fg, rgb(0xabb2bf));
+        assert_eq!(one.ansi[5], rgb(0xc678dd));
+        assert_eq!(one.ansi[13], rgb(0xc678dd));
+        assert!(find(&v, "Solarized Claro").is_some_and(|t| t.light));
+        assert!(find(&v, "Tokyo Night Storm").is_some());
+        assert!(find(&v, "Kanagawa Dragon").is_some());
+        assert!(find(&v, "Rosé Pine Moon").is_some());
+    }
+
+    /// THM-06: en los base16 el texto y el atenuado se leen sobre el fondo de las
+    /// listas, y el texto sobre el acento se lee (el ajuste de `base16`, como en luna-rust).
+    #[test]
+    fn los_base16_se_leen() {
+        for &(name, light, accent, text, b) in BASE16 {
+            let t = base16(name, light, accent, text, b);
+            assert!(crate::theme::contrast(t.fg, t.surface) >= 3.0, "{name}: el texto");
+            assert!(crate::theme::contrast(t.muted, t.surface) >= 3.0, "{name}: el atenuado");
+            assert!(crate::theme::contrast(t.on_accent, t.accent) >= 3.0, "{name}: sobre el acento");
+        }
     }
 
     #[test]

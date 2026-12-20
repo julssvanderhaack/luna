@@ -168,12 +168,22 @@ fn attr_rank(e: &Entry) -> u8 {
 }
 
 /// Límite de fecha (MOD-47): 0 cualquiera, 1 hoy, 2 7 días, 3 30 días, 4 este año.
+/// Los días son de calendario a la misma hora (como en `luna-rust`), no 7×24 h:
+/// el cambio de hora no mueve el corte.
 pub fn date_limit(kind: u8, now: i64) -> Option<i64> {
     let today = Local::now().date_naive();
+    let back = |days: u64| {
+        Local
+            .timestamp_opt(now, 0)
+            .single()
+            .and_then(|t| t.checked_sub_days(chrono::Days::new(days)))
+            .map(|t| t.timestamp())
+            .unwrap_or(now - (days as i64) * 86_400)
+    };
     match kind {
         1 => Some(local_midnight(today)),
-        2 => Some(now - 7 * 86_400),
-        3 => Some(now - 30 * 86_400),
+        2 => Some(back(7)),
+        3 => Some(back(30)),
         4 => Some(local_midnight(NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap_or(today))),
         _ => None,
     }
@@ -181,14 +191,19 @@ pub fn date_limit(kind: u8, now: i64) -> Option<i64> {
 
 /// Límite de tamaño (MOD-48): 1 < 1 MB, 2 > 1 MB, 3 > 100 MB, 4 > 1 GB.
 pub fn size_ok(kind: u8, e: &Entry) -> bool {
+    size_accepts(kind, e.is_dir, e.size)
+}
+
+/// Lo mismo, para lo que no es un `Entry` (los resultados del panel Buscar).
+pub fn size_accepts(kind: u8, is_dir: bool, size: i64) -> bool {
     const MB: i64 = 1_048_576;
     match kind {
         0 => true,
-        _ if e.is_dir => false,
-        1 => e.size < MB,
-        2 => e.size > MB,
-        3 => e.size > 100 * MB,
-        4 => e.size > 1024 * MB,
+        _ if is_dir => false,
+        1 => size < MB,
+        2 => size > MB,
+        3 => size > 100 * MB,
+        4 => size > 1024 * MB,
         _ => true,
     }
 }
@@ -276,6 +291,15 @@ mod tests {
         let r = arrange(&v, &Filter::default(), &spec, GroupBy::None, &|_| String::new());
         let names: Vec<&str> = r.iter().map(|(i, _)| v[*i].display.as_str()).collect();
         assert_eq!(names, ["z", "b.txt", "a.txt"]);
+    }
+
+    #[test]
+    fn mod_47_los_dias_son_de_calendario() {
+        let now = Local.with_ymd_and_hms(2024, 4, 1, 12, 0, 0).earliest().unwrap().timestamp();
+        let cut = date_limit(2, now).unwrap();
+        let got = Local.timestamp_opt(cut, 0).single().unwrap().naive_local();
+        let want = NaiveDate::from_ymd_opt(2024, 3, 25).unwrap().and_hms_opt(12, 0, 0).unwrap();
+        assert_eq!(got, want);
     }
 
     #[test]

@@ -107,6 +107,14 @@ pub fn fold(s: &str) -> String {
     s.nfd().filter(|c| !is_combining_mark(*c)).flat_map(|c| c.to_lowercase()).collect()
 }
 
+/// Sin tildes ni otras marcas, con las mayúsculas como estaban.
+pub fn unaccent(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_string();
+    }
+    s.nfd().filter(|c| !is_combining_mark(*c)).collect()
+}
+
 /// Orden natural independiente del idioma (THB-22), para páginas de cómics y similares.
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;

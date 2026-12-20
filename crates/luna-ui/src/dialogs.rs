@@ -3,12 +3,15 @@
 //! Todas se ajustan a la ventana: no pasan de su ancho y, si no caben a lo alto, su cuerpo
 //! se desplaza con los botones siempre a la vista.
 
-use crate::app::{Action, Dialog, LunaApp};
+use crate::app::{display_name, Action, Dialog, LunaApp};
 use crate::widgets::{self, Look, Part};
+use egui::text::{CCursor, CCursorRange};
 use egui::{pos2, vec2, Align2, RichText, Sense, Ui};
 use luna_core::format::{self, DateStyle};
 use luna_core::i18n::{keys, tr, trf};
 use luna_core::ops::Answer;
+use luna_core::places::same_path;
+use luna_core::Location;
 use luna_integrations::git::GitRequest;
 use std::path::PathBuf;
 
@@ -81,6 +84,10 @@ pub struct Input {
 enum Asked {
     /// Una rama nueva de ese repositorio de git.
     Branch(PathBuf),
+    /// El nombre de ese marcador: vacío vuelve a ser el de la carpeta (L04).
+    Bookmark(PathBuf),
+    /// El nombre nuevo de algo encontrado con el buscador (L12).
+    Rename(PathBuf),
 }
 
 impl LunaApp {
@@ -90,17 +97,46 @@ impl LunaApp {
         self.open_dialog(Dialog::Input(Box::new(w)));
     }
 
+    /// «Renombrar marcador…» (L04): con el nombre que ya tiene en la barra lateral.
+    pub fn ask_bookmark_name(&mut self, path: PathBuf) {
+        let text = match self.bookmarks.items().into_iter().find(|b| same_path(&b.path, &path)) {
+            Some(b) => crate::sidebar::bookmark_name(&self.kf, &b),
+            None => display_name(&Location::Dir(path.clone()), &self.kf),
+        };
+        let w = Input { title: tr("Renombrar marcador"), label: tr("Nombre:"), ok: tr("Aceptar"), text, focus: true, what: Asked::Bookmark(path) };
+        self.open_dialog(Dialog::Input(Box::new(w)));
+    }
+
+    /// Renombrar lo encontrado: uno, con esta pregunta; varios, en lote.
+    pub fn ask_new_name(&mut self, paths: Vec<PathBuf>) {
+        if paths.len() > 1 {
+            return self.open_batch(paths);
+        }
+        let Some(path) = paths.into_iter().next() else { return };
+        let text = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let w = Input { title: tr("Renombrar"), label: tr("Nombre:"), ok: tr("Aceptar"), text, focus: true, what: Asked::Rename(path) };
+        self.open_dialog(Dialog::Input(Box::new(w)));
+    }
+
     /// Pinta la pregunta; devuelve si sigue abierta.
     fn input_dialog(&mut self, ctx: &egui::Context, w: &mut Input, acts: &mut Vec<Action>) -> bool {
         let lk = self.look();
-        let ready = !w.text.trim().is_empty();
+        let ready = matches!(w.what, Asked::Bookmark(_)) || !w.text.trim().is_empty();
         let (mut go, mut cancel) = (ctx.input(|i| i.key_pressed(egui::Key::Enter)), false);
         let shown = widgets::modal(ctx, "escribir", &lk, 480.0, &w.title, |ui, part| match part {
             Part::Body => {
                 ui.label(RichText::new(&w.label).font(lk.font(1.0)).color(lk.fg));
-                let resp = widgets::field(ui, &lk, egui::Id::unique("escribir-campo"), &mut w.text, "", 2000.0);
+                let id = egui::Id::unique("escribir-campo");
+                let resp = widgets::field(ui, &lk, id, &mut w.text, "", 2000.0);
                 if std::mem::take(&mut w.focus) || (go && !ready) {
                     resp.request_focus();
+                    // Al renombrar, elegido sin la extensión (salvo en las carpetas).
+                    if let Asked::Rename(path) = &w.what {
+                        let n = if path.is_dir() { w.text.chars().count() } else { luna_core::names::stem_and_ext(&w.text).0.chars().count() };
+                        let mut st = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                        st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(n))));
+                        st.store(ui.ctx(), id);
+                    }
                 }
             }
             Part::Foot => {
@@ -115,6 +151,8 @@ impl LunaApp {
             let text = w.text.trim();
             acts.push(match &w.what {
                 Asked::Branch(root) => Action::Git(GitRequest::new(root, &["switch", "-c", text])),
+                Asked::Bookmark(path) => Action::BookmarkName(path.clone(), text.to_string()),
+                Asked::Rename(path) => Action::RenameTo(path.clone(), text.to_string()),
             });
             return false;
         }
@@ -330,6 +368,8 @@ impl LunaApp {
             Dialog::Dupes(w) => keep = self.dupes_dialog(ctx, w, acts),
             Dialog::Compare(w) => keep = self.compare_dialog(ctx, w, acts),
             Dialog::Input(w) => keep = self.input_dialog(ctx, w, acts),
+            Dialog::Connect(w) => keep = self.connect_dialog(ctx, w, acts),
+            Dialog::Secret(w) => keep = self.secret_dialog(ctx, w),
             Dialog::Pack(w) => keep = self.pack_dialog(ctx, w),
             Dialog::GitText(w) => keep = self.git_text_dialog(ctx, w),
             Dialog::GitLog(w) => keep = self.git_log_dialog(ctx, w, acts),

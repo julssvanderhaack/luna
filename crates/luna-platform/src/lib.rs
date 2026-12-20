@@ -9,12 +9,19 @@ use std::path::{Path, PathBuf};
 
 mod extra;
 mod media;
+mod network;
 mod perms;
+mod system;
 mod wsl;
 pub use extra::*;
 pub use media::*;
+pub use network::*;
 pub use perms::*;
+pub use system::*;
 pub use wsl::*;
+pub mod discover;
+mod elevate;
+pub use elevate::*;
 
 #[cfg(windows)]
 mod win;

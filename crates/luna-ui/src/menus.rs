@@ -6,7 +6,7 @@ use crate::lineicons::{self, Icon};
 use crate::widgets::{text_w, Look};
 use egui::containers::menu::{menu_style, MenuConfig, MenuState, SubMenu};
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{pos2, vec2, Align2, Color32, Id, Key, Popup, PopupCloseBehavior, Pos2, Rect, Response, ScrollArea, Sense, SetOpenCommand, Stroke, StrokeKind, Ui, Vec2};
+use egui::{pos2, vec2, Align, Align2, Color32, Context, Id, Key, LayerId, Layout, Order, Painter, Popup, PopupCloseBehavior, PopupKind, Pos2, Rect, Response, ScrollArea, Sense, SetOpenCommand, Stroke, StrokeKind, Ui, Vec2};
 
 /// El margen de un menú, con su borde.
 const PAD: f32 = 6.0;
@@ -17,8 +17,8 @@ const MARKED: f32 = 34.0;
 const STILL: f32 = 0.25;
 
 /// Lo que lleva una fila delante del texto.
-#[derive(Clone, Copy, PartialEq)]
-enum Mark {
+#[derive(Clone)]
+enum Mark<'m> {
     None,
     /// Se enciende y se apaga: una casilla.
     Check(bool),
@@ -26,6 +26,9 @@ enum Mark {
     Pick(bool),
     /// Un punto de color, con un aro si es el elegido.
     Dot(Color32, bool),
+    /// Un dibujo propio (el icono de una carpeta, ICO-24): pinta en el rectángulo de 16 px
+    /// del hueco de la marca, con el color de acento.
+    Paint(&'m dyn Fn(&Painter, Rect, Color32)),
 }
 
 /// Un menú abierto: cada fila se añade con una llamada, que dice si se ha elegido (y entonces
@@ -70,9 +73,9 @@ impl Menu<'_> {
         self.spot.or_else(|| self.ui.input(|i| i.pointer.interact_pos())).unwrap_or(self.ui.min_rect().min)
     }
 
-    /// Una fila que enseña `tip` (una ruta) al pararse en ella.
-    pub fn item_tip(&mut self, label: impl AsRef<str>, tip: &str) -> bool {
-        let resp = self.row(label.as_ref(), "", Mark::None, true, false).on_hover_text(tip);
+    /// Una fila con dibujo propio delante (ICO-24) y `tip` al pararse en ella.
+    pub fn item_tip_painted(&mut self, label: impl AsRef<str>, tip: &str, paint: &dyn Fn(&Painter, Rect, Color32)) -> bool {
+        let resp = self.row(label.as_ref(), "", Mark::Paint(paint), true, false).on_hover_text(tip);
         if resp.clicked() {
             self.ui.close();
         }
@@ -99,6 +102,15 @@ impl Menu<'_> {
         self.sep = true;
     }
 
+    /// El título de las filas que siguen, en gris y con una raya delante si no es el primero.
+    pub fn title(&mut self, label: impl AsRef<str>) {
+        self.sep();
+        let (lk, font) = (self.lk, self.lk.bold(0.85));
+        let want = text_w(self.ui, label.as_ref(), font.clone()) + 2.0 * TEXT;
+        let (r, _) = self.next(want, (lk.size * 1.75).round(), Sense::hover());
+        self.ui.painter().text(pos2(r.left() + TEXT, r.center().y), Align2::LEFT_CENTER, label.as_ref(), font, lk.muted);
+    }
+
     /// Un submenú, que se abre al pasar por su fila.
     pub fn sub(&mut self, label: impl AsRef<str>, add: impl FnOnce(&mut Menu)) {
         let resp = self.row(label.as_ref(), "", Mark::None, true, true);
@@ -117,7 +129,7 @@ impl Menu<'_> {
         SubMenu::new().config(config).show(self.ui, &resp, |ui| fill(ui, lk, spot, still, false, add));
     }
 
-    fn choose(&mut self, label: &str, hint: &str, mark: Mark, on: bool) -> bool {
+    fn choose(&mut self, label: &str, hint: &str, mark: Mark<'_>, on: bool) -> bool {
         let chosen = self.row(label, hint, mark, on, false).clicked();
         if chosen {
             self.ui.close();
@@ -125,23 +137,30 @@ impl Menu<'_> {
         chosen
     }
 
-    fn row(&mut self, label: &str, hint: &str, mark: Mark, on: bool, sub: bool) -> Response {
-        let (ui, lk, still) = (&mut *self.ui, self.lk, self.still);
-        let hint = &*luna_core::i18n::keys(hint);
-        let font = lk.font(1.0);
-        let left = if mark == Mark::None { TEXT } else { MARKED };
-        let hint_w = if hint.is_empty() { 0.0 } else { text_w(ui, hint, font.clone()) + 34.0 };
-        let want = (text_w(ui, label, font.clone()) + hint_w + left + 48.0).clamp(190.0 - 2.0 * PAD, 560.0 - 2.0 * PAD);
-        let want = want.min(ui.ctx().content_rect().width() - 2.0 * PAD - 8.0);
+    /// El sitio de la fila siguiente, que pide `want` de ancho, con la raya de antes si toca.
+    fn next(&mut self, want: f32, h: f32, sense: Sense) -> (Rect, Response) {
+        let ui = &mut *self.ui;
+        let want = want.clamp(190.0 - 2.0 * PAD, 560.0 - 2.0 * PAD).min(ui.ctx().content_rect().width() - 2.0 * PAD - 8.0);
         // El menú es tan ancho como la fila que más pide (la vez que solo se mide, aún no se
         // sabe cuál es).
         let w = if ui.is_sizing_pass() { want } else { want.max(ui.available_width()) };
         if std::mem::take(&mut self.sep) && !self.empty {
             let (r, _) = ui.allocate_exact_size(vec2(w, 9.0), Sense::hover());
-            ui.painter().hline(r.left() + 14.0 - PAD..=r.right() - 14.0 + PAD, r.top() + 4.0, Stroke::new(1.0, lk.border));
+            ui.painter().hline(r.left() + 14.0 - PAD..=r.right() - 14.0 + PAD, r.top() + 4.0, Stroke::new(1.0, self.lk.border));
         }
         self.empty = false;
-        let (r, resp) = ui.allocate_exact_size(vec2(w, (lk.size * 2.25).round()), if on { Sense::click() } else { Sense::hover() });
+        ui.allocate_exact_size(vec2(w, h), sense)
+    }
+
+    fn row(&mut self, label: &str, hint: &str, mark: Mark<'_>, on: bool, sub: bool) -> Response {
+        let (lk, still) = (self.lk, self.still);
+        let hint = &*luna_core::i18n::keys(hint);
+        let font = lk.font(1.0);
+        let left = if matches!(mark, Mark::None) { TEXT } else { MARKED };
+        let hint_w = if hint.is_empty() { 0.0 } else { text_w(self.ui, hint, font.clone()) + 34.0 };
+        let want = text_w(self.ui, label, font.clone()) + hint_w + left + 48.0;
+        let (r, resp) = self.next(want, (lk.size * 2.25).round(), if on { Sense::click() } else { Sense::hover() });
+        let (ui, w) = (&mut *self.ui, r.width());
         if on && std::mem::take(&mut self.focus) {
             resp.request_focus();
         }
@@ -171,6 +190,7 @@ impl Menu<'_> {
                     p.circle_stroke(at, 8.0, Stroke::new(1.5, lk.accent));
                 }
             }
+            Mark::Paint(paint) => paint(p, Rect::from_center_size(at, Vec2::splat(16.0)), lk.accent),
         }
         let color = if on { lk.fg } else { lk.muted };
         let mut job = LayoutJob::simple_singleline(label.to_string(), font.clone(), color);
@@ -223,6 +243,12 @@ fn open(lk: &Look, popup: Popup<'_>, spot: Option<Pos2>, (still, focus): (bool, 
     let lk = *lk;
     let shown = popup.style(look).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| fill(ui, lk, spot, still, focus, add));
     shown.is_some_and(|r| !r.response.should_close())
+}
+
+/// Un menú en `pos` que no es de ninguna pieza. `first`: hay que abrirlo. Dice si sigue abierto.
+pub fn at(lk: &Look, ctx: &Context, id: Id, pos: Pos2, first: bool, add: impl FnOnce(&mut Menu)) -> bool {
+    let popup = Popup::new(id, ctx.clone(), pos, LayerId::new(Order::Foreground, id)).kind(PopupKind::Menu).layout(Layout::top_down_justified(Align::Min));
+    open(lk, popup.open_memory(first.then_some(SetOpenCommand::Bool(true))), None, (false, false), add)
 }
 
 /// El menú del clic derecho sobre `resp`.

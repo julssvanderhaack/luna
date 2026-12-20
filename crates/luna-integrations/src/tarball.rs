@@ -5,6 +5,7 @@
 //! comprimidos y también el cifrado de varios archivos, que los empaqueta sin pasar por el disco.
 
 use crate::archive::{cancelled, dangerous, normalize, safe_relative, Out};
+use crate::links::{Left, Links, Make};
 use luna_core::bg::Task;
 use luna_core::i18n::tr;
 use luna_platform::io_error_text;
@@ -99,7 +100,9 @@ pub(crate) enum What {
     Dir,
     /// Otro nombre para un archivo que va antes en el mismo tar.
     Again(String),
-    /// Enlaces, tuberías, dispositivos…: no se sacan.
+    /// Un enlace simbólico, y adónde dice apuntar.
+    Link(String),
+    /// Tuberías, dispositivos…: no se sacan.
     Other,
 }
 
@@ -132,6 +135,7 @@ pub(crate) fn each(r: impl Read, task: &Task, mut f: impl FnMut(&Member, &mut dy
             T::Directory => What::Dir,
             T::Regular | T::Continuous | T::GNUSparse => What::File,
             T::Link => What::Again(e.link_name_bytes().map(|n| text(&n)).unwrap_or_default()),
+            T::Symlink => What::Link(e.link_name_bytes().map(|n| text(&n)).unwrap_or_default()),
             T::XGlobalHeader | T::XHeader | T::GNULongName | T::GNULongLink => continue,
             _ => What::Other,
         };
@@ -146,20 +150,30 @@ pub(crate) fn each(r: impl Read, task: &Task, mut f: impl FnMut(&Member, &mut dy
     Ok(())
 }
 
-/// Saca el tar que llega por `r` en `dest`, una carpeta nueva y vacía. Devuelve cuántas cosas no
-/// se pueden guardar en Windows (enlaces, dispositivos). Con una ruta peligrosa, error: lo que se
-/// haya sacado hasta ahí está todo en `dest`, y lo borra quien llama.
-pub(crate) fn unpack(r: impl Read, dest: &Path, task: &Task) -> Result<usize, String> {
+/// Saca el tar que llega por `r` en `dest`, una carpeta nueva y vacía. Devuelve lo que no ha
+/// podido quedar como estaba. Con una ruta peligrosa, error: lo que se haya sacado hasta ahí está
+/// todo en `dest`, y lo borra quien llama.
+pub(crate) fn unpack(r: impl Read, dest: &Path, task: &Task) -> Result<Left, String> {
+    unpack_with(r, dest, task, &luna_platform::symlink)
+}
+
+fn unpack_with(r: impl Read, dest: &Path, task: &Task, make: Make) -> Result<Left, String> {
     let mut out = Out::new(dest);
-    let mut skipped = 0;
+    let mut left = Left::default();
+    // Los enlaces, al final, cuando ya está aquello a lo que llevan.
+    let mut links = Links::default();
     // Dónde ha quedado cada ruta: una repetida sustituye a la anterior (así se actualiza un tar).
     let mut done: HashMap<String, PathBuf> = HashMap::new();
     each(r, task, |m, data| {
         let Some(rel) = safe_relative(&m.raw).map_err(|p| dangerous(&p))? else { return Ok(true) };
         let key = normalize(&m.raw);
         match &m.what {
-            What::Dir => out.dir(&rel)?,
+            What::Dir => {
+                links.remove(&rel);
+                out.dir(&rel)?;
+            }
             What::File => {
+                links.remove(&rel);
                 if let Some(old) = done.get(&key) {
                     let _ = fs::remove_file(old);
                 }
@@ -168,20 +182,37 @@ pub(crate) fn unpack(r: impl Read, dest: &Path, task: &Task) -> Result<usize, St
             }
             What::Again(of) => match done.get(&normalize(of)).cloned() {
                 Some(from) => {
-                    let mut src = fs::File::open(&from).map_err(|e| io_error_text(&e))?;
-                    let at = out.file(&rel, &mut src, m.mtime, task)?;
+                    links.remove(&rel);
+                    if let Some(old) = done.get(&key).filter(|old| **old != from) {
+                        let _ = fs::remove_file(old);
+                    }
+                    let at = match out.hard_link(&rel, &from) {
+                        Some(at) => at,
+                        None => {
+                            left.replaced += 1;
+                            let mut src = fs::File::open(&from).map_err(|e| io_error_text(&e))?;
+                            out.file(&rel, &mut src, m.mtime, task)?
+                        }
+                    };
                     done.insert(key, at);
                 }
-                None => skipped += 1,
+                None => left.skipped += 1,
             },
-            What::Other => skipped += 1,
+            What::Link(to) => {
+                if let Some(old) = done.remove(&key) {
+                    let _ = fs::remove_file(old);
+                }
+                links.add(&rel, to);
+            }
+            What::Other => left.skipped += 1,
         }
         Ok(true)
     })?;
     if task.is_cancelled() {
         return Err(cancelled());
     }
-    Ok(skipped)
+    let made = links.create(dest, make);
+    Ok(Left { skipped: left.skipped + made.skipped, replaced: left.replaced + made.replaced })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -195,13 +226,23 @@ pub(crate) struct Item {
     pub path: PathBuf,
     /// Cuánto ocupa; nada si es una carpeta.
     pub size: Option<u64>,
+    /// Si es un enlace a algo que también va dentro: la ruta hasta ello, con `/`.
+    pub link: Option<String>,
     pub modified: std::time::SystemTime,
 }
 
-/// Recorre `paths` (todos de `parent`) con lo que tengan dentro. De los enlaces, los de archivo
-/// cuentan como el archivo; los de carpeta no se siguen, para no dar vueltas ni salirse de lo
-/// elegido. `skip`: el comprimido que se está haciendo, si cae dentro.
-pub(crate) fn walk(paths: &[PathBuf], parent: &Path, skip: Option<&Path>, task: &Task, mut f: impl FnMut(Item) -> Result<(), String>) -> Result<(), String> {
+/// Recorre `paths` (todos de `parent`) con lo que tengan dentro. Un enlace a algo que también va
+/// se da como enlace. De los demás, los de archivo cuentan como el archivo y los de carpeta no se
+/// siguen, para no dar vueltas ni salirse de lo elegido: devuelve cuántos se han quedado fuera.
+/// `skip`: el comprimido que se está haciendo, si cae dentro.
+pub(crate) fn walk(paths: &[PathBuf], parent: &Path, skip: Option<&Path>, task: &Task, mut f: impl FnMut(Item) -> Result<(), String>) -> Result<usize, String> {
+    // Lo elegido de verdad (sin contar lo que sea un enlace), para saber qué enlaces quedan dentro.
+    let real = |p: &PathBuf| {
+        let long = luna_platform::long_path(p);
+        fs::symlink_metadata(&long).ok().filter(|m| !m.file_type().is_symlink()).and_then(|_| fs::canonicalize(&long).ok())
+    };
+    let roots: Vec<PathBuf> = paths.iter().filter_map(real).collect();
+    let mut left = 0;
     let skip = skip.map(luna_core::places::path_key);
     let mut stack: Vec<PathBuf> = paths.iter().rev().cloned().collect();
     while let Some(p) = stack.pop() {
@@ -217,9 +258,17 @@ pub(crate) fn walk(paths: &[PathBuf], parent: &Path, skip: Option<&Path>, task: 
         let fail = |e: io::Error| format!("{name}: {}", io_error_text(&e));
         let mut meta = fs::symlink_metadata(&long).map_err(fail)?;
         if meta.file_type().is_symlink() {
+            if let Some(to) = inside_link(&long, &roots) {
+                let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                f(Item { name, path: long, size: None, link: Some(to), modified })?;
+                continue;
+            }
             match fs::metadata(&long) {
                 Ok(m) if m.is_file() => meta = m,
-                _ => continue,
+                _ => {
+                    left += 1;
+                    continue;
+                }
             }
         }
         let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
@@ -227,12 +276,25 @@ pub(crate) fn walk(paths: &[PathBuf], parent: &Path, skip: Option<&Path>, task: 
             let mut children: Vec<PathBuf> = fs::read_dir(&long).map_err(fail)?.filter_map(|e| e.ok().map(|e| p.join(e.file_name()))).collect();
             children.sort();
             stack.extend(children.into_iter().rev());
-            f(Item { name, path: long, size: None, modified })?;
+            f(Item { name, path: long, size: None, link: None, modified })?;
         } else if meta.is_file() {
-            f(Item { name, path: long, size: Some(meta.len()), modified })?;
+            f(Item { name, path: long, size: Some(meta.len()), link: None, modified })?;
         }
     }
-    Ok(())
+    Ok(left)
+}
+
+/// Si el enlace lleva a algo que también va en el comprimido, la ruta de uno a otro.
+fn inside_link(link: &Path, roots: &[PathBuf]) -> Option<String> {
+    let to = fs::canonicalize(link).ok()?;
+    if !roots.iter().any(|r| to.starts_with(r)) {
+        return None;
+    }
+    let from = fs::canonicalize(link.parent()?).ok()?;
+    let common = from.components().zip(to.components()).take_while(|(a, b)| a == b).count();
+    let mut parts: Vec<String> = from.components().skip(common).map(|_| "..".to_string()).collect();
+    parts.extend(to.components().skip(common).map(|c| c.as_os_str().to_string_lossy().into_owned()));
+    Some(if parts.is_empty() { ".".into() } else { parts.join("/") })
 }
 
 /// Lo que ocupa todo, para saber por dónde se va.
@@ -269,29 +331,42 @@ impl<R: Read> Read for Exact<R> {
 }
 
 /// Escribe en `w` un tar con `paths`. Los nombres, en UTF-8 (cabeceras pax), que entienden todos.
-pub(crate) fn pack(paths: &[PathBuf], parent: &Path, skip: Option<&Path>, w: impl Write, task: &Task) -> Result<(), String> {
+pub(crate) fn pack(paths: &[PathBuf], parent: &Path, skip: Option<&Path>, w: impl Write, task: &Task) -> Result<usize, String> {
     let mut tar = tar::Builder::new(w);
-    walk(paths, parent, skip, task, |item| {
-        let name = if item.size.is_none() { format!("{}/", item.name) } else { item.name };
+    let left = walk(paths, parent, skip, task, |item| {
+        let folder = item.size.is_none() && item.link.is_none();
+        let name = if folder { format!("{}/", item.name) } else { item.name };
         let fail = |e: io::Error| format!("{name}: {}", why(task, &e));
         // En la cabecera antigua caben 100 letras sin tildes: lo demás va en la pax.
         let plain = name.is_ascii() && name.len() <= 100;
+        // Y lo mismo la ruta de un enlace.
+        let far = item.link.as_ref().filter(|to| !to.is_ascii() || to.len() > 100);
+        let mut pax = Vec::new();
         if !plain {
-            tar.append_pax_extensions([("path", name.as_bytes())]).map_err(fail)?;
+            pax.push(("path", name.as_bytes()));
+        }
+        pax.extend(far.map(|to| ("linkpath", to.as_bytes())));
+        if !pax.is_empty() {
+            tar.append_pax_extensions(pax).map_err(fail)?;
         }
         let short: String = name.chars().map(|c| if c.is_ascii() { c } else { '_' }).take(99).collect();
         let mut h = tar::Header::new_ustar();
         h.set_path(if plain { &name } else { &short }).map_err(fail)?;
         h.set_mtime(item.modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
         h.set_size(item.size.unwrap_or(0));
-        h.set_mode(if item.size.is_none() { 0o755 } else { 0o644 });
-        h.set_entry_type(if item.size.is_none() { tar::EntryType::Directory } else { tar::EntryType::Regular });
+        h.set_mode(if folder { 0o755 } else { 0o644 });
+        h.set_entry_type(if folder { tar::EntryType::Directory } else if item.link.is_some() { tar::EntryType::Symlink } else { tar::EntryType::Regular });
+        if let Some(to) = &item.link {
+            h.set_mode(0o777);
+            h.set_link_name(if far.is_some() { "enlace" } else { to.as_str() }).map_err(fail)?;
+        }
         h.set_cksum();
         let Some(size) = item.size else { return tar.append(&h, io::empty()).map_err(fail) };
         let src = fs::File::open(&item.path).map_err(fail)?;
         tar.append(&h, Exact { inner: Metered { inner: src, task, quiet: false }, left: size }).map_err(fail)
     })?;
-    tar.into_inner().and_then(|mut w| w.flush()).map_err(|e| why(task, &e))
+    tar.into_inner().and_then(|mut w| w.flush()).map_err(|e| why(task, &e))?;
+    Ok(left)
 }
 
 #[cfg(test)]
@@ -319,11 +394,11 @@ mod tests {
         for packing in [Packing::Gz, Packing::Xz, Packing::Zst] {
             let mut data = Vec::new();
             task.set_total(14);
-            encode(packing, &mut data, |w| pack(&paths, &src, None, w, &task)).unwrap();
+            encode(packing, &mut data, |w| pack(&paths, &src, None, w, &task).map(|_| ())).unwrap();
             assert_eq!(task.progress(), (14, 14));
             let dest = t.path().join(format!("{packing:?}"));
             fs::create_dir(&dest).unwrap();
-            assert_eq!(unpack(&data[..], &dest, &task), Ok(0));
+            assert_eq!(unpack(&data[..], &dest, &task), Ok(Left::default()));
             assert_eq!(fs::read_to_string(dest.join("Ωμέγα 日本.txt")).unwrap(), "tres");
             assert_eq!(fs::read_to_string(dest.join("sub 日/hijo [1].txt")).unwrap(), "cinco");
             assert_eq!(fs::read_to_string(luna_platform::long_path(&dest.join(long.replace('/', "\\")))).unwrap(), "largo");
@@ -365,9 +440,11 @@ mod tests {
         let dest = t.path().join("sale");
         fs::create_dir(&dest).unwrap();
         // El enlace no se saca, y se dice.
-        assert_eq!(unpack(&data[..], &dest, &Task::default()), Ok(1));
+        assert_eq!(unpack(&data[..], &dest, &Task::default()), Ok(Left { skipped: 1, replaced: 0 }));
         assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), "nuevo");
         assert_eq!(fs::read_to_string(dest.join("b.txt")).unwrap(), "nuevo");
+        // El enlace duro sigue siendo otro nombre del mismo archivo, no una copia.
+        assert_eq!(luna_platform::file_id(&dest.join("a.txt"), true), luna_platform::file_id(&dest.join("b.txt"), true));
         assert!(!dest.join("enlace").exists());
         // «A.TXT» es otro archivo para quien hizo el tar: no pisa a «a.txt».
         assert_eq!(fs::read_dir(&dest).unwrap().count(), 3);

@@ -86,6 +86,8 @@ impl LunaApp {
 
     pub fn chore_finished(&mut self, ctx: &egui::Context, id: u64, done: Done) {
         self.chores.retain(|c| c.id != id);
+        // Puede haber cambiado el sitio que queda en algún disco.
+        self.system_changed(luna_platform::SystemChange::Drives, false);
         self.select_new(done.created);
         self.reread_props();
         self.reload_soon();

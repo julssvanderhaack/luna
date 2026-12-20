@@ -17,7 +17,7 @@ use luna_core::i18n::{tr, trf};
 use luna_core::places::path_key;
 use luna_core::{mime, Entry};
 use luna_integrations::tree::{Order, Tree};
-use luna_integrations::{archive, images, media, office, text};
+use luna_integrations::{archive, images, media, office, text, thumbs};
 use luna_platform::{AudioClip, ClipState, ComGuard, ImageMode};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -87,6 +87,8 @@ pub struct Preview {
     pub member: Option<(String, Load<Result<PathBuf, String>>)>,
     /// Los puntos que hay para una imagen.
     fit: (u32, u32),
+    /// ¿Se abrió desde lo encontrado en el panel «Buscar»? Entonces las flechas pasan por ahí.
+    found: bool,
 }
 
 /// Lo que hace falta para leer un archivo.
@@ -129,6 +131,12 @@ fn read(job: &Job, task: &Task, say: &(dyn Fn(Found) + Sync)) {
                 say(Found::Image(color((i.width, i.height), &i.pixels)));
             }
         });
+    }
+    // Un tipo de letra (PRV): su muestra, como la miniatura pero a mayor tamaño.
+    if mime::class_of(mime) == mime::FileClass::Font {
+        if let Some(img) = thumbs::font_sample(path, job.fit.0.max(job.fit.1).min(1024)) {
+            return say(Found::Image(color(img.dimensions(), img.as_raw())));
+        }
     }
     // Antes que los comprimidos: un .docx es un zip por dentro.
     if office::is_office(mime) {
@@ -296,8 +304,22 @@ impl LunaApp {
         let sel = p.selection();
         let current = sel.iter().find(|e| p.current.as_deref() == Some(path_key(&e.path).as_str())).or(sel.first());
         let Some(e) = current.map(|e| (*e).clone()) else { return };
+        if luna_core::remote::is_remote_path(&e.path) {
+            // Se baja una copia y se enseña.
+            if !e.is_dir {
+                self.open_remote(vec![e.path], true);
+            }
+            return;
+        }
         self.pane_mut().typed.clear();
         let w = self.preview_of(ctx, e, false);
+        self.open_dialog(Dialog::Preview(Box::new(w)));
+    }
+
+    /// La de algo encontrado en el panel «Buscar»: las flechas pasan por los demás resultados.
+    pub fn preview_found(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let mut w = self.preview_of(ctx, Entry::from_path(&path), false);
+        w.found = true;
         self.open_dialog(Dialog::Preview(Box::new(w)));
     }
 
@@ -323,6 +345,7 @@ impl LunaApp {
             clip: None,
             member: None,
             fit,
+            found: false,
             entry,
         };
         if w.entry.online_only {
@@ -374,8 +397,15 @@ impl LunaApp {
         let space = crate::frame::pressed_once(ctx, Key::Space);
         let by = if key(Key::ArrowLeft) || key(Key::ArrowUp) { -1 } else if key(Key::ArrowRight) || key(Key::ArrowDown) { 1 } else { 0 };
         if by != 0 {
-            if let Some(e) = self.neighbour(&path_key(&w.entry.path), by) {
+            let next = if w.found {
+                self.search.neighbour(&w.entry.path, by).map(|p| Entry::from_path(&p))
+            } else {
+                self.neighbour(&path_key(&w.entry.path), by)
+            };
+            if let Some(e) = next {
+                let found = w.found;
                 *w = self.preview_of(ctx, e, w.since.elapsed() < HURRY);
+                w.found = found;
             }
         }
         if let Some(at) = w.start {

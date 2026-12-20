@@ -3,12 +3,13 @@
 use crate::app::{Action, Dialog, LunaApp};
 use crate::chores::Done;
 use crate::menus::Menu;
+use crate::picker::{Pick, Picker};
 use crate::widgets::{self, Look, Part};
 use egui::{Id, Key, RichText};
 use luna_core::i18n::{tr, trf};
 use luna_core::{names, Entry};
 use luna_integrations::archive::{self, Format};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct PackWin {
     paths: Vec<PathBuf>,
@@ -106,13 +107,31 @@ impl LunaApp {
     fn pack(&mut self, paths: Vec<PathBuf>, dest: PathBuf, format: Format) {
         let name = dest.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.chore(trf("Comprimiendo «%1»…", &[&name]), move |t| match archive::compress(&paths, &dest, format, t) {
-            Ok(()) => Done { status: trf("Creado «%1»", &[&name]), created: vec![dest], ..Default::default() },
+            Ok(left) => {
+                let mut status = trf("Creado «%1»", &[&name]);
+                if left > 0 {
+                    status += &format!("  ·  {}", trf("%1 enlaces sin guardar", &[&left.to_string()]));
+                }
+                Done { status, created: vec![dest], ..Default::default() }
+            }
             Err(why) => Done::failed(t, tr("Comprimir"), tr("Error al comprimir"), vec![why]),
         });
     }
 
-    /// «Extraer aquí»: cada comprimido, en su propia carpeta.
-    pub fn extract_here(&mut self, paths: Vec<PathBuf>) {
+    /// «Extraer en…»: la ventana para elegir la carpeta.
+    pub fn pick_extract(&mut self, paths: Vec<PathBuf>) {
+        let Some(first) = paths.first() else { return };
+        // Se empieza en la del otro panel, si está dividida: es a donde se suele querer llevar.
+        let t = self.tab();
+        let other = (t.panes.len() > 1).then(|| &t.panes[1 - t.active]).and_then(|p| p.loc.dir());
+        let dir = other.or_else(|| self.pane().loc.dir()).or_else(|| first.parent()).map(Path::to_path_buf);
+        let dir = dir.unwrap_or_else(|| self.kf.home.clone());
+        let waker = self.waker.clone();
+        self.open_dialog(Dialog::Pick(Box::new(Picker::new(Pick::Extract(paths), dir, waker))));
+    }
+
+    /// Cada comprimido, en su propia carpeta: junto a él («Extraer aquí») o dentro de `into`.
+    pub fn extract(&mut self, paths: Vec<PathBuf>, into: Option<PathBuf>) {
         let name = |p: &PathBuf| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let title = match paths.as_slice() {
             [] => return,
@@ -120,24 +139,35 @@ impl LunaApp {
             many => trf("Extrayendo %1 comprimidos…", &[&many.len().to_string()]),
         };
         self.chore(title, move |t| {
-            let (mut created, mut errors, mut skipped) = (Vec::new(), Vec::new(), 0);
+            let (mut created, mut errors, mut skipped, mut replaced) = (Vec::new(), Vec::new(), 0, 0);
             for p in &paths {
-                match archive::extract(p, t) {
+                let done = match &into {
+                    Some(dir) => archive::extract_into(p, dir, t),
+                    None => archive::extract(p, t),
+                };
+                match done {
                     Ok(x) => {
                         skipped += x.skipped;
+                        replaced += x.replaced;
                         created.push(x.path);
                     }
                     Err(_) if t.is_cancelled() => break,
                     Err(why) => errors.push(format!("{}: {why}", name(p))),
                 }
             }
-            let mut status = match created.as_slice() {
-                [] => String::new(),
-                [one] => trf("Extraído en «%1»", &[&name(one)]),
-                many => trf("Extraídos %1 comprimidos", &[&many.len().to_string()]),
+            // En otra carpeta, se dice cuál.
+            let mut status = match (created.as_slice(), &into) {
+                ([], _) => String::new(),
+                ([one], None) => trf("Extraído en «%1»", &[&name(one)]),
+                ([one], Some(_)) => trf("Extraído en «%1»", &[&one.to_string_lossy()]),
+                (many, None) => trf("Extraídos %1 comprimidos", &[&many.len().to_string()]),
+                (many, Some(d)) => trf("Extraídos %1 comprimidos en «%2»", &[&many.len().to_string(), &d.to_string_lossy()]),
             };
             if skipped > 0 {
                 status += &format!("  ·  {}", trf("%1 enlaces sin extraer", &[&skipped.to_string()]));
+            }
+            if replaced > 0 {
+                status += &format!("  ·  {}", trf("%1 enlaces sustituidos: los simbólicos requieren el modo de desarrollador", &[&replaced.to_string()]));
             }
             let mut d = Done::ok(status);
             if !errors.is_empty() || t.is_cancelled() {
@@ -156,8 +186,13 @@ fn label(ui: &mut egui::Ui, lk: &Look, text: &str) {
 /// Las entradas del menú: extraer lo que sea un comprimido, y comprimir.
 pub fn items(m: &mut Menu, sel: &[&Entry], acts: &mut Vec<Action>) {
     let packed: Vec<PathBuf> = sel.iter().filter(|e| !e.is_dir && archive::is_archive(&e.path)).map(|e| e.path.clone()).collect();
-    if !packed.is_empty() && m.item(tr("Extraer aquí"), "") {
-        acts.push(Action::Extract(packed));
+    if !packed.is_empty() {
+        if m.item(tr("Extraer aquí"), "") {
+            acts.push(Action::Extract(packed.clone()));
+        }
+        if m.item(tr("Extraer en…"), "") {
+            acts.push(Action::PickExtract(packed));
+        }
     }
     if m.item(tr("Comprimir…"), "") {
         acts.push(Action::Pack);
@@ -228,5 +263,58 @@ mod tests {
         assert_eq!(w.finish(), "Error al extraer");
         assert!(matches!(&w.app.dialog, Some(Dialog::Errors { title, items }) if title == "Extraer" && items.len() == 1 && items[0].starts_with("roto.zip: ")));
         assert!(w.path("bueno").is_dir() && !w.path("roto").exists());
+    }
+
+    /// «Extraer en…»: se elige la carpeta y lo extraído va ahí, en una suya que no pisa nada.
+    #[test]
+    fn en_otra_carpeta() {
+        let mut w = Win::new(&["a.txt", "destino/", "destino/a/"]);
+        archive::compress(&[w.path("a.txt")], &w.path("a.zip"), Format::Zip, &Default::default()).unwrap();
+        w.app.apply(&w.ctx.clone(), Action::Refresh);
+        w.until("el comprimido", |a| !a.pane().loading && a.pane().entries.iter().any(|e| e.display == "a.zip"));
+        let ready = |w: &mut Win| {
+            w.until("las carpetas", |a| matches!(&a.dialog, Some(Dialog::Pick(p)) if !p.loading()));
+            w.send(vec![]);
+            w.send(vec![]);
+        };
+
+        w.menu("a.zip", &[]);
+        w.pick("Extraer en…");
+        ready(&mut w);
+        assert!(w.sees("Extraer «a.zip» en…"));
+        // Cancelar no hace nada.
+        w.press(Key::Escape, Modifiers::NONE);
+        assert!(w.app.dialog.is_none() && w.app.chores.is_empty() && !w.path("a").exists());
+
+        w.menu("a.zip", &[]);
+        w.pick("Extraer en…");
+        ready(&mut w);
+        w.pick("destino");
+        w.pick("Extraer aquí");
+        let made = w.path("destino").join("a (copia)");
+        assert_eq!(w.finish(), format!("Extraído en «{}»", made.display()));
+        assert_eq!(std::fs::read_to_string(made.join("a.txt")).unwrap(), "prueba");
+        assert!(!w.path("a").exists(), "no se ha extraído junto al comprimido");
+
+        // En una que ya no está, se dice y no queda nada.
+        w.app.apply(&w.ctx.clone(), Action::ExtractInto(vec![w.path("a.zip")], w.path("no está")));
+        assert_eq!(w.finish(), "Error al extraer");
+        assert!(matches!(&w.app.dialog, Some(Dialog::Errors { items, .. }) if items.len() == 1));
+        assert!(!w.path("no está").exists());
+    }
+
+    /// Lo que pasa con los enlaces se dice en la barra de estado.
+    #[test]
+    fn los_enlaces_se_cuentan() {
+        let mut w = Win::new(&["sub/", "sub/datos/", "sub/datos/a.txt", "ajena/"]);
+        luna_platform::junction(&w.path("sub").join("datos"), &w.path("sub").join("atajo")).unwrap();
+        luna_platform::junction(&w.path("ajena"), &w.path("sub").join("fuera")).unwrap();
+        w.app.pack(vec![w.path("sub")], w.path("sub.zip"), Format::Zip);
+        assert_eq!(w.finish(), "Creado «sub.zip»  ·  1 enlaces sin guardar");
+        w.app.apply(&w.ctx.clone(), Action::Extract(vec![w.path("sub.zip")]));
+        let status = w.finish();
+        // Sin permiso para enlaces simbólicos sale una unión, y se avisa.
+        assert!(status.starts_with("Extraído en «sub (copia)»"), "{status}");
+        assert!(w.path("sub (copia)").join(r"sub\atajo\a.txt").exists() && !w.path("sub (copia)").join(r"sub\fuera").exists());
     }
 }

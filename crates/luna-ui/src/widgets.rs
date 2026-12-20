@@ -294,6 +294,13 @@ pub fn outline_button_if(ui: &mut Ui, lk: &Look, label: &str, primary: bool, on:
     outlined(ui, lk, rect, resp, label, primary, on)
 }
 
+/// El mismo, neutro, a la derecha de `area` y con su alto, para las barras estrechas.
+pub fn outline_button_right(ui: &mut Ui, lk: &Look, area: Rect, id: egui::Id, label: &str, on: bool) -> Response {
+    let rect = Rect::from_min_max(pos2(area.right() - outline_w(ui, lk, label), area.top()), area.max);
+    let resp = ui.interact(rect, id, if on { Sense::click() } else { Sense::hover() });
+    outlined(ui, lk, rect, resp, label, false, on)
+}
+
 /// Lo que mide un botón con borde.
 fn outline_w(ui: &Ui, lk: &Look, label: &str) -> f32 {
     (text_w(ui, label, lk.bold(1.0)) + 34.0).max(110.0)
@@ -396,8 +403,19 @@ pub fn field_at(ui: &mut Ui, lk: &Look, rect: Rect, id: egui::Id, text: &mut Str
     field_font(ui, lk, rect, id, text, hint, lk.font(1.0))
 }
 
+/// Para una contraseña: lo escrito sale como puntos.
+pub fn secret_field(ui: &mut Ui, lk: &Look, id: egui::Id, text: &mut String) -> Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), lk.bh()), Sense::hover());
+    boxed_field(ui, lk, rect, id, text, "", lk.font(1.0), true)
+}
+
 /// El mismo con otra letra.
 pub fn field_font(ui: &mut Ui, lk: &Look, rect: Rect, id: egui::Id, text: &mut String, hint: &str, font: FontId) -> Response {
+    boxed_field(ui, lk, rect, id, text, hint, font, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn boxed_field(ui: &mut Ui, lk: &Look, rect: Rect, id: egui::Id, text: &mut String, hint: &str, font: FontId, secret: bool) -> Response {
     let focused = ui.memory(|m| m.has_focus(id));
     let rad = lk.rad(rect.height());
     ui.painter().rect_filled(rect, rad, lk.surface);
@@ -411,6 +429,7 @@ pub fn field_font(ui: &mut Ui, lk: &Look, rect: Rect, id: egui::Id, text: &mut S
         .hint_text(RichText::new(hint).color(lk.muted))
         .desired_width(inner.width())
         .align(Align2::LEFT_CENTER)
+        .password(secret)
         .margin(egui::Margin::ZERO);
     ui.put(inner, edit)
 }

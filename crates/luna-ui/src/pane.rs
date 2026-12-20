@@ -73,6 +73,8 @@ pub struct Pane {
     pub path_edit: Option<String>,
     pub path_focus: bool,
     pub watched: Option<PathBuf>,
+    /// Carpetas desplegadas (Árbol) y de las columnas que se vigilan además de la del panel (PAN-42).
+    pub watched_extra: Vec<PathBuf>,
     pub reload_at: Option<Instant>,
     /// Filas por página de la última vez que se pintó (para las flechas).
     pub page_rows: usize,
@@ -97,6 +99,8 @@ pub struct Pane {
     /// Cuándo se pide otra vez, y la carpeta `.git` que se vigila para saberlo.
     pub git_at: Option<Instant>,
     pub git_watched: Option<PathBuf>,
+    /// La carpeta cuya lista se ha leído como administrador (L20).
+    pub as_admin: Option<PathBuf>,
 }
 
 pub struct Column {
@@ -140,6 +144,7 @@ impl Pane {
             path_edit: None,
             path_focus: false,
             watched: None,
+            watched_extra: Vec::new(),
             reload_at: None,
             page_rows: 10,
             rows: Vec::new(),
@@ -154,6 +159,7 @@ impl Pane {
             git_again: false,
             git_at: None,
             git_watched: None,
+            as_admin: None,
         }
     }
 

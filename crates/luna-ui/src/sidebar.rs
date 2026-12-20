@@ -3,14 +3,19 @@
 //! se estira por su borde.
 
 use crate::app::{display_name, drive_name, Action, DropZone, LunaApp};
+use crate::gestures::by_touch;
 use crate::lineicons::{self, Icon};
-use crate::menus;
-use crate::search_panel::SearchRequest;
-use crate::theme::mix;
+use crate::menus::{self, Menu};
+use crate::network::Command as NetworkCommand;
+use crate::theme::{alpha, mix};
 use crate::widgets::{flat_button, line, text_w, Look};
-use egui::{pos2, vec2, Align, Align2, Color32, CursorIcon, Id, Layout, Rect, Response, ScrollArea, Sense, Stroke, Ui, UiBuilder};
+use egui::style::ScrollAnimation;
+use egui::{pos2, vec2, Align, Align2, Color32, CursorIcon, Id, Key, Layout, PointerButton, Rect, Response, ScrollArea, Sense, Stroke, Ui, UiBuilder};
 use luna_core::i18n::{tr, trf};
 use luna_core::places::{self, path_key, same_path};
+use crate::servers::{located, Neighbour, ServerCommand};
+use luna_core::remote::{is_remote_path, RemoteLocation, Server};
+use luna_core::remote::SmbAddress;
 use luna_core::{format, Location};
 use luna_platform::{DriveKind, KnownFolders};
 use std::collections::HashMap;
@@ -32,6 +37,7 @@ pub fn place_icon(loc: &Location, kf: &KnownFolders) -> Icon {
         Location::Starred => return Icon::Star,
         Location::Tag(_) => return Icon::Tag,
         Location::Trash => return Icon::Trash,
+        Location::Remote(_) => return Icon::Network,
         Location::Dir(p) => p,
     };
     let other = if p.parent().is_none() { Icon::Drive } else { Icon::Folder };
@@ -71,6 +77,47 @@ pub fn ejectable(kind: DriveKind) -> bool {
     matches!(kind, DriveKind::Removable | DriveKind::CdRom)
 }
 
+/// Las secciones de la barra lateral que se muestran u ocultan desde su menú (L08).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Places,
+    Bookmarks,
+    Devices,
+}
+
+/// Cómo se llama un marcador en la barra lateral: su nombre, o el de la carpeta (L04).
+pub fn bookmark_name(kf: &KnownFolders, b: &places::Bookmark) -> String {
+    b.label.clone().unwrap_or_else(|| display_name(&located(Location::Dir(b.path.clone())), kf))
+}
+
+/// Lo que se hace con un lugar: abrirlo aquí, en una pestaña nueva o en el otro panel (L08).
+fn open_items(m: &mut Menu, loc: &Location, acts: &mut Vec<Action>) {
+    if m.item(tr("Abrir"), "") {
+        acts.push(Action::Go(loc.clone()));
+    }
+    if m.item(tr("Abrir en pestaña nueva"), "") {
+        acts.push(Action::GoNewTab(loc.clone()));
+    }
+    if m.item(tr("Abrir en el otro panel"), "") {
+        acts.push(Action::GoOther(loc.clone()));
+    }
+}
+
+/// Las secciones, con su casilla, al final del menú de cualquier parte de la barra lateral (L08).
+/// `shown`: si se ven lugares, marcadores y dispositivos.
+fn section_items(m: &mut Menu, shown: [bool; 3], acts: &mut Vec<Action>) {
+    m.sep();
+    if m.check(shown[0], tr("Mostrar lugares"), "") {
+        acts.push(Action::Section(Section::Places));
+    }
+    if m.check(shown[1], tr("Mostrar marcadores"), "") {
+        acts.push(Action::Section(Section::Bookmarks));
+    }
+    if m.check(shown[2], tr("Mostrar dispositivos"), "") {
+        acts.push(Action::Section(Section::Devices));
+    }
+}
+
 /// Lo que se dibuja delante del nombre de un sitio.
 enum Lead {
     Icon(Icon),
@@ -89,13 +136,13 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
-    /// Una fila que lleva a `loc`: con clic, aquí; con el central, en otra pestaña.
-    fn place(&mut self, ui: &mut Ui, lead: Lead, label: &str, loc: Location, acts: &mut Vec<Action>) -> Response {
+    fn row(&mut self, ui: &mut Ui, lead: Lead, label: &str, loc: Option<&Location>) -> Response {
         let lk = &self.lk;
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), self.height), Sense::click());
-        let here = loc == *self.here;
-        if let Location::Dir(d) = &loc {
-            self.zones.push(DropZone { rect: r.intersect(ui.clip_rect()), dir: d.clone() });
+        let here = loc == Some(self.here);
+        // Dónde se puede soltar algo: una carpeta, la Papelera, Destacados o una etiqueta (L07).
+        if let Some(to @ (Location::Dir(_) | Location::Remote(_) | Location::Trash | Location::Starred | Location::Tag(_))) = loc {
+            self.zones.push(DropZone { rect: r.intersect(ui.clip_rect()), to: to.clone() });
         }
         let p = ui.painter();
         let rad = lk.radius.min(7.0);
@@ -113,22 +160,40 @@ impl Rows<'_> {
         }
         let x = r.left() + self.icon + 18.0;
         let (_, cut) = line(p, pos2(x, at.y), r.right() - x - 6.0, label, self.font.clone(), lk.fg);
+        if cut { resp.on_hover_text(label) } else { resp }
+    }
+
+    /// Una fila que lleva a `loc`: con clic, aquí; con el central, en otra pestaña.
+    fn place(&mut self, ui: &mut Ui, lead: Lead, label: &str, loc: Location, acts: &mut Vec<Action>) -> Response {
+        let resp = self.row(ui, lead, label, Some(&loc));
         if resp.clicked() {
             acts.push(Action::Go(loc));
         } else if resp.middle_clicked() {
             acts.push(Action::GoNewTab(loc));
         }
-        if cut {
-            return resp.on_hover_text(label);
-        }
         resp
     }
 
-    /// El nombre de un grupo de filas.
-    fn section(&self, ui: &mut Ui, name: &str) {
+    /// El nombre de un grupo de filas; dice dónde ha quedado.
+    fn section(&self, ui: &mut Ui, name: &str) -> Rect {
         let h = (self.lk.size * 1.5).round();
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h + 8.0), Sense::hover());
         ui.painter().text(pos2(r.left() + 8.0, r.bottom() - h * 0.5), Align2::LEFT_CENTER, name, self.lk.font(0.9), self.lk.muted);
+        r
+    }
+
+    /// Lo que se ve en Marcadores cuando no hay ninguno: dónde soltar una carpeta (L06).
+    fn drop_hint(&self, ui: &mut Ui, text: &str) -> Response {
+        let lk = &self.lk;
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), self.height), Sense::click());
+        let p = ui.painter();
+        let b = r.shrink(1.0);
+        let around = [b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom(), b.left_top()];
+        p.extend(egui::Shape::dashed_line(&around, Stroke::new(1.0, mix(lk.pal.bg_dark, lk.muted, 0.6)), 4.0, 3.0));
+        lineicons::draw(p, pos2(r.left() + 8.0 + self.icon * 0.5, r.center().y), self.icon, Icon::Bookmark, lk.muted);
+        let x = r.left() + self.icon + 18.0;
+        let (_, cut) = line(p, pos2(x, r.center().y), r.right() - x - 6.0, text, self.font.clone(), lk.muted);
+        if cut { resp.on_hover_text(text) } else { resp }
     }
 }
 
@@ -196,22 +261,12 @@ impl LunaApp {
     fn search_tab(&mut self, ui: &mut Ui, cur: Option<PathBuf>, acts: &mut Vec<Action>) {
         let lk = self.look();
         let mut asked = Vec::new();
-        if self.search.ui(ui, &lk, cur.as_deref(), &mut asked) {
+        let cut = self.pane().cut.clone();
+        if self.search.ui(ui, &lk, cur.as_deref(), &cut, &mut asked) {
             let root = self.search.effective_root(cur);
             self.search.start(root, self.s.show_hidden, self.waker.clone());
         }
-        for r in asked {
-            match r {
-                SearchRequest::Open(p) => acts.push(Action::Open(vec![p])),
-                SearchRequest::Reveal(p) => acts.push(Action::ShowInFolder(p)),
-                SearchRequest::OpenWith(p) => acts.push(Action::OpenWith(p)),
-                SearchRequest::Properties(p) => acts.push(Action::PropertiesOf(vec![p])),
-                SearchRequest::CopyPath(p) => {
-                    ui.ctx().copy_text(p.to_string_lossy().into_owned());
-                    self.set_status(tr("Ruta copiada"));
-                }
-            }
-        }
+        acts.extend(asked.into_iter().map(Action::Found));
     }
 
     /// El borde del panel: se arrastra para cambiar su ancho.
@@ -261,6 +316,9 @@ impl LunaApp {
         let kf = self.kf.clone();
         let here = self.pane().loc.clone();
         let known = self.known_places();
+        let shown = [self.s.sidebar_places, self.s.sidebar_bookmarks, self.s.sidebar_devices];
+        let visible = ui.max_rect();
+        crate::spots::mark("barra-lugares", visible);
         // Su letra propia o la de la interfaz (los ajustes la dan en puntos tipográficos).
         let letter = if self.s.sidebar_font_pt > 0.0 { self.s.sidebar_font_pt as f32 * 4.0 / 3.0 } else { lk.size };
         let icon = (self.s.sidebar_icon_size as f32 * (letter / 14.0).max(1.0)).round();
@@ -280,57 +338,125 @@ impl LunaApp {
                 if self.s.sidebar_places {
                     for (name, loc) in known {
                         let icon = place_icon(&loc, &kf);
-                        rows.place(ui, Lead::Icon(icon), &name, loc, acts);
+                        let row = rows.place(ui, Lead::Icon(icon), &name, loc.clone(), acts);
+                        menus::context(&lk, &row, |m| {
+                            open_items(m, &loc, acts);
+                            section_items(m, shown, acts);
+                        });
                     }
                     let trash = rows.place(ui, Lead::Icon(Icon::Trash), &tr("Papelera"), Location::Trash, acts);
                     menus::context(&lk, &trash, |m| {
+                        open_items(m, &Location::Trash, acts);
+                        m.sep();
                         if m.item(tr("Vaciar la papelera"), "") {
                             acts.push(Action::EmptyTrash);
                         }
+                        section_items(m, shown, acts);
                     });
                 }
                 let tags = places::tags_in_use(&self.s);
                 if !tags.is_empty() {
                     rows.section(ui, &tr("Etiquetas"));
                     for n in tags {
-                        rows.place(ui, Lead::Dot(lk.pal.tag(n)), &tr(places::TAG_NAMES[n as usize]), Location::Tag(n), acts);
+                        let loc = Location::Tag(n);
+                        let row = rows.place(ui, Lead::Dot(lk.pal.tag(n)), &tr(places::TAG_NAMES[n as usize]), loc.clone(), acts);
+                        menus::context(&lk, &row, |m| {
+                            open_items(m, &loc, acts);
+                            section_items(m, shown, acts);
+                        });
                     }
                 }
-                if self.s.sidebar_bookmarks && !self.bookmarks.items().is_empty() {
-                    rows.section(ui, &tr("Marcadores"));
-                    for b in self.bookmarks.items() {
-                        let loc = Location::Dir(b.path.clone());
-                        let name = b.label.clone().unwrap_or_else(|| display_name(&loc, &kf));
-                        let row = rows.place(ui, Lead::Icon(Icon::Bookmark), &name, loc.clone(), acts);
+                if self.s.sidebar_bookmarks {
+                    // Soltar carpetas en su título o en su hueco las marca, sin moverlas (L06).
+                    // Sobre una fila, en cambio, se mueven dentro, como en los demás lugares.
+                    let title = rows.section(ui, &tr("Marcadores"));
+                    self.bookmark_zones.push(title.intersect(ui.clip_rect()));
+                    let marks = self.bookmarks.items();
+                    // Dónde queda cada fila, para la raya de dónde caería la arrastrada.
+                    let mut rects = Vec::with_capacity(marks.len());
+                    for b in &marks {
+                        let loc = located(Location::Dir(b.path.clone()));
+                        let name = bookmark_name(&kf, b);
+                        let address = SmbAddress::from_unc(&b.path);
+                        let row = if let Some(address) = &address {
+                            let row = rows.row(ui, Lead::Icon(Icon::Network), &name, Some(&loc));
+                            if row.clicked() || row.middle_clicked() {
+                                acts.push(Action::Network(NetworkCommand::Connect { address: address.clone(), new_tab: row.middle_clicked() }));
+                            }
+                            row
+                        } else {
+                            let icon = if is_remote_path(&b.path) { Icon::Network } else { Icon::Bookmark };
+                            rows.place(ui, Lead::Icon(icon), &name, loc.clone(), acts)
+                        };
+                        // Arrastrada, cambia de sitio (L05); con el dedo, la barra va detrás de él.
+                        let row = row.interact(Sense::click_and_drag());
+                        if by_touch(ui) {
+                            if row.dragged() {
+                                ui.scroll_with_delta_animation(row.drag_delta(), ScrollAnimation::none());
+                            }
+                        } else if row.drag_started_by(PointerButton::Primary) {
+                            self.bookmark_drag = Some(b.path.clone());
+                        }
+                        rects.push(row.rect);
                         menus::context(&lk, &row, |m| {
-                            if m.item(tr("Abrir en pestaña nueva"), "") {
-                                acts.push(Action::GoNewTab(loc));
+                            match &address {
+                                Some(address) => {
+                                    if m.item(tr("Abrir"), "") {
+                                        acts.push(Action::Network(NetworkCommand::Connect { address: address.clone(), new_tab: false }));
+                                    }
+                                    if m.item(tr("Abrir en pestaña nueva"), "") {
+                                        acts.push(Action::Network(NetworkCommand::Connect { address: address.clone(), new_tab: true }));
+                                    }
+                                }
+                                None => open_items(m, &loc, acts),
+                            }
+                            m.sep();
+                            if m.item(tr("Renombrar marcador…"), "") {
+                                acts.push(Action::RenameBookmark(b.path.clone()));
                             }
                             if m.item(tr("Quitar de marcadores"), "") {
                                 acts.push(Action::RemoveBookmark(b.path.clone()));
                             }
+                            section_items(m, shown, acts);
                         });
                     }
+                    bookmark_drag(ui, &lk, &mut self.bookmark_drag, visible, &marks, &rects, acts);
+                    // El hueco: con la lista vacía, dice para qué sirve.
+                    let gap = if marks.is_empty() {
+                        rows.drop_hint(ui, &tr("Arrastra carpetas aquí"))
+                    } else {
+                        ui.allocate_exact_size(vec2(ui.available_width(), (rows.height * 0.5).round()), Sense::click()).1
+                    };
+                    crate::spots::mark("hueco-marcadores", gap.rect);
+                    self.bookmark_zones.push(gap.rect.intersect(ui.clip_rect()));
+                    menus::context(&lk, &gap, |m| section_items(m, shown, acts));
                 }
                 if !self.s.sidebar_devices {
+                    network_rows(ui, &mut rows, &self.network, &self.bookmarks, (&self.servers.open(), &self.nearby.list), shown, acts);
                     return;
                 }
                 rows.section(ui, &tr("Este equipo"));
-                rows.place(ui, Lead::Icon(Icon::Computer), &tr("Este equipo"), Location::Computer, acts);
+                let computer = rows.place(ui, Lead::Icon(Icon::Computer), &tr("Este equipo"), Location::Computer, acts);
+                menus::context(&lk, &computer, |m| {
+                    open_items(m, &Location::Computer, acts);
+                    section_items(m, shown, acts);
+                });
                 for d in &self.drives {
                     let loc = Location::Dir(d.root.clone());
                     let row = rows.place(ui, Lead::Icon(drive_icon(d.kind)), &drive_name(d), loc.clone(), acts);
                     menus::context(&lk, &row, |m| {
-                        if m.item(tr("Abrir en pestaña nueva"), "") {
-                            acts.push(Action::GoNewTab(loc));
-                        }
-                        if ejectable(d.kind) && m.item(tr("Expulsar"), "") {
-                            acts.push(Action::Eject(d.root.clone()));
+                        open_items(m, &loc, acts);
+                        if ejectable(d.kind) {
+                            m.sep();
+                            if m.item(tr("Expulsar"), "") {
+                                acts.push(Action::Eject(d.root.clone()));
+                            }
                         }
                         m.sep();
                         if m.item(tr("Propiedades"), "") {
                             acts.push(Action::WindowsProperties(vec![d.root.clone()]));
                         }
+                        section_items(m, shown, acts);
                     });
                     if d.total > 0 {
                         // Lo ocupado, en una barra bajo el nombre.
@@ -350,10 +476,117 @@ impl LunaApp {
                     for w in &self.wsl {
                         let path = w.to_string_lossy();
                         let name = path.trim_end_matches('\\').rsplit('\\').next().unwrap_or_default().to_string();
-                        rows.place(ui, Lead::Icon(Icon::Drive), &name, Location::Dir(w.clone()), acts).on_hover_text(path);
+                        let loc = Location::Dir(w.clone());
+                        let row = rows.place(ui, Lead::Icon(Icon::Drive), &name, loc.clone(), acts).on_hover_text(path);
+                        menus::context(&lk, &row, |m| {
+                            open_items(m, &loc, acts);
+                            section_items(m, shown, acts);
+                        });
                     }
                 }
+                network_rows(ui, &mut rows, &self.network, &self.bookmarks, (&self.servers.open(), &self.nearby.list), shown, acts);
             });
+            // Lo que queda debajo de las filas: su menú solo tiene las secciones (L08), y soltar
+            // carpetas ahí también las marca (L06).
+            let rest = ui.allocate_response(vec2(ui.available_width(), (visible.bottom() - ui.cursor().top()).max(24.0)), Sense::click());
+            self.bookmark_zones.push(rest.rect.intersect(ui.clip_rect()));
+            menus::context(&lk, &rest, |m| section_items(m, shown, acts));
         });
     }
+}
+
+/// Mientras se arrastra un marcador, una raya enseña dónde caería; al soltarlo se queda ahí, y
+/// con Esc o soltando fuera de la barra no se toca (L05). Como el orden de la cabecera.
+fn bookmark_drag(ui: &Ui, lk: &Look, drag: &mut Option<PathBuf>, panel: Rect, marks: &[places::Bookmark], rows: &[Rect], acts: &mut Vec<Action>) {
+    let Some(path) = drag.clone() else { return };
+    let (at, down, released, esc) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.primary_released(), i.key_pressed(Key::Escape)));
+    let from = marks.iter().position(|b| same_path(&b.path, &path));
+    // El hueco en el que caería: cuántos marcadores quedan por encima del puntero.
+    let gap = at.filter(|at| panel.contains(*at)).map(|at| rows.iter().filter(|r| r.center().y < at.y).count());
+    if down && !esc {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        if let (Some(from), Some(gap)) = (from, gap) {
+            ui.painter().rect_filled(rows[from], lk.radius.min(7.0), alpha(lk.accent, 30));
+            let y = rows.get(gap).map_or_else(|| rows[rows.len() - 1].bottom() + 1.0, |r| r.top() - 1.0);
+            ui.painter().hline(rows[from].x_range(), y, Stroke::new(2.0, lk.accent));
+        }
+        return;
+    }
+    *drag = None;
+    let (Some(from), Some(gap)) = (from, gap) else { return };
+    // Encima o debajo de sí mismo se queda donde está.
+    if released && !esc && gap != from && gap != from + 1 {
+        acts.push(Action::MoveBookmark { path, before: marks.get(gap).map(|b| b.path.clone()) });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn network_rows(ui: &mut Ui, rows: &mut Rows<'_>, network: &crate::network::Network, bookmarks: &places::Bookmarks, (servers, nearby): (&[Server], &[Neighbour]), shown: [bool; 3], acts: &mut Vec<Action>) {
+    rows.section(ui, &tr("Red"));
+    for share in &network.shares {
+        let loc = Location::Dir(share.path().to_path_buf());
+        let name = share.unc.to_string_lossy();
+        let row = rows.place(ui, Lead::Icon(Icon::Network), &name, loc.clone(), acts);
+        menus::context(&rows.lk, &row, |m| {
+            open_items(m, &loc, acts);
+            m.sep();
+            if !bookmarks.contains(&share.unc) && m.item(tr("Añadir a marcadores"), "") {
+                acts.push(Action::AddBookmark(share.unc.clone()));
+            }
+            if m.item_if(!network.busy, tr("Desconectar"), "") {
+                acts.push(Action::Network(NetworkCommand::Disconnect(share.clone())));
+            }
+            section_items(m, shown, acts);
+        });
+        if let Some(drive) = &share.drive {
+            row.on_hover_text(format!("{name} ({})", drive.display()));
+        }
+    }
+    // Los servidores SFTP y FTP en los que se ha entrado.
+    for server in servers {
+        let at = RemoteLocation::new(server.clone(), "");
+        let loc = Location::Remote(at.clone());
+        let name = format!("{} ({})", server.authority(), server.protocol.scheme().to_uppercase());
+        let row = rows.place(ui, Lead::Icon(Icon::Network), &name, loc.clone(), acts);
+        menus::context(&rows.lk, &row, |m| {
+            open_items(m, &loc, acts);
+            m.sep();
+            if !bookmarks.contains(&at.to_path()) && m.item(tr("Añadir a marcadores"), "") {
+                acts.push(Action::AddBookmark(at.to_path()));
+            }
+            if m.item(tr("Desconectar"), "") {
+                acts.push(Action::Server(ServerCommand::Disconnect(server.clone())));
+            }
+            section_items(m, shown, acts);
+        });
+    }
+    // Los que se anuncian en la red local y en los que aún no se ha entrado.
+    for found in nearby.iter().filter(|n| !servers.contains(&n.server)) {
+        let at = RemoteLocation::new(found.server.clone(), "");
+        let row = rows.row(ui, Lead::Icon(Icon::Network), &found.name, None);
+        if row.clicked() || row.middle_clicked() {
+            acts.push(Action::Server(ServerCommand::Connect { at: at.clone(), new_tab: row.middle_clicked() }));
+        }
+        menus::context(&rows.lk, &row, |m| {
+            if m.item(tr("Abrir"), "") {
+                acts.push(Action::Server(ServerCommand::Connect { at: at.clone(), new_tab: false }));
+            }
+            if m.item(tr("Abrir en pestaña nueva"), "") {
+                acts.push(Action::Server(ServerCommand::Connect { at: at.clone(), new_tab: true }));
+            }
+            section_items(m, shown, acts);
+        });
+        row.on_hover_text(at.uri());
+    }
+    let text = if network.busy { tr("Operación de red en curso…") } else { tr("Conectar a un servidor…") };
+    let row = rows.row(ui, Lead::Icon(Icon::Network), &text, None);
+    if row.clicked() && !network.busy {
+        acts.push(Action::Network(NetworkCommand::Dialog));
+    }
+    menus::context(&rows.lk, &row, |m| {
+        if m.item(tr("Actualizar"), "") {
+            acts.push(Action::Network(NetworkCommand::Refresh));
+        }
+        section_items(m, shown, acts);
+    });
 }

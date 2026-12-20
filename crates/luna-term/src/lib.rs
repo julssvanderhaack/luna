@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::WindowSize;
 use alacritty_terminal::event_loop::{EventLoop, Msg, State};
@@ -90,6 +91,8 @@ pub struct Terminal {
     /// Colores ANSI y cursor del tema de la aplicación (sin ellos, los de serie).
     theme_ansi: Option<[egui::Color32; 16]>,
     theme_cursor: Option<egui::Color32>,
+    /// Una sesión de `ssh`: la carpeta del servidor en la que empezó, y cómo llamarla.
+    remote: Option<Remote>,
 }
 
 /// Carpeta inicial (TER-05): la pedida si existe; si no, la personal; si no, `C:\`.
@@ -114,6 +117,15 @@ fn environment(kind: ShellKind) -> HashMap<String, String> {
     env
 }
 
+struct Remote {
+    at: PathBuf,
+    title: String,
+    since: Instant,
+}
+
+/// Una sesión que se cierra antes de este rato y con error no ha llegado a servir.
+const BRIEF: Duration = Duration::from_secs(10);
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 impl Terminal {
@@ -121,6 +133,29 @@ impl Terminal {
     /// sesión; en las demás, `shell` (vacío = PowerShell 7 si está, si no Windows PowerShell).
     pub fn new(cwd: &Path, shell: &str) -> Result<Terminal, String> {
         Terminal::start(cwd, shell::launch(cwd, shell))
+    }
+
+    /// Una sesión de `ssh` en `at`, una carpeta de un servidor: `args` ya lleva el equipo y la
+    /// orden. La contraseña, si hace falta, la pide `ssh` en el propio terminal.
+    pub fn ssh(at: &Path, title: String, program: &Path, args: &[String]) -> Result<Terminal, String> {
+        let cmdline = luna_platform::command_line(&program.to_string_lossy(), args);
+        let launch = Launch { cmdline, kind: ShellKind::Posix, distro: None, general: false, hello: false };
+        let mut t = Terminal::start(&home(), launch)?;
+        t.remote = Some(Remote { at: at.to_path_buf(), title, since: Instant::now() });
+        Ok(t)
+    }
+
+    /// Como [`Terminal::ssh`] pero con un intérprete de Windows, para las pruebas.
+    #[doc(hidden)]
+    pub fn ssh_stand_in(at: &Path, title: String, shell: &str) -> Result<Terminal, String> {
+        let mut t = Terminal::start(&home(), Launch { general: false, ..shell::launch(Path::new("C:\\"), shell) })?;
+        t.remote = Some(Remote { at: at.to_path_buf(), title, since: Instant::now() });
+        Ok(t)
+    }
+
+    /// El nombre de una sesión de un servidor.
+    pub fn title(&self) -> Option<&str> {
+        self.remote.as_ref().map(|r| r.title.as_str())
     }
 
     /// La sesión de una carpeta de Linux con un intérprete de Windows, para las pruebas.
@@ -187,12 +222,20 @@ impl Terminal {
             suppress_text: false,
             theme_ansi: None,
             theme_cursor: None,
+            remote: None,
         })
     }
 
     /// ¿Es el terminal que toca a `dir`? La sesión de una distribución, a sus carpetas; el
     /// intérprete de Ajustes, a las de Windows.
     pub fn serves(&self, dir: &Path) -> bool {
+        // Una de `ssh`, solo a la carpeta en la que se abrió: no se sabe mandarla a otra.
+        if let Some(remote) = &self.remote {
+            return dir == remote.at;
+        }
+        if luna_core::remote::is_remote_path(dir) {
+            return false;
+        }
         match luna_platform::wsl_split(dir) {
             Some((d, _)) => self.distro().is_some_and(|mine| mine.eq_ignore_ascii_case(&d)),
             None => self.general,
@@ -314,7 +357,10 @@ impl Terminal {
         }
         if !self.exited_reported && self.has_exited() {
             self.exited_reported = true;
-            events.push(if self.starting() { TermEvent::Failed(self.text()) } else { TermEvent::Exited });
+            // De `ssh`, 255 es un fallo suyo; y lo que se cierra enseguida con error tampoco ha servido.
+            let status = self.shared.status.lock().unwrap().unwrap_or(0);
+            let broken = self.remote.as_ref().is_some_and(|r| status == 255 || (status != 0 && r.since.elapsed() < BRIEF));
+            events.push(if self.starting() || broken { TermEvent::Failed(self.text()) } else { TermEvent::Exited });
         }
         events
     }
@@ -344,7 +390,7 @@ impl Terminal {
     /// Seguir a la carpeta del panel (TER-09): escribe un `cd` si no es aquella en la que ya
     /// está, el shell es conocido y espera órdenes.
     pub fn follow(&mut self, dir: &Path) {
-        if self.exited_reported {
+        if self.exited_reported || self.remote.is_some() {
             return;
         }
         if self.shared.hello {

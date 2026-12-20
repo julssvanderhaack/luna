@@ -60,6 +60,9 @@ fn cada_parte_en_su_sitio() {
                     let area: f32 = zones.iter().map(|z| z.1.area()).sum();
                     assert!((area - screen.area()).abs() < 1.0, "{at}: quedan huecos: {zones:?}");
                     assert_eq!(spots::one("pestañas").height() > 0.0, tabs > 1, "{at}");
+                    let [top, row, rail, side, files] = ["cabecera", "pestañas", "raíl", "lateral", "archivos"].map(spots::one);
+                    assert_eq!((row.left(), row.right()), (files.left(), files.right()), "{at}: las pestañas, solo sobre los archivos");
+                    assert_eq!((rail.top(), side.top()), (top.bottom(), top.bottom()), "{at}: la lateral, desde la cabecera");
                     assert_eq!(spots::one("lateral").width() > 0.0, shown, "{at}");
                     assert!(spots::one("archivos").width() >= 180.0, "{at}: los archivos se quedan sin sitio");
                     // En la cabecera, el logo, la ruta y los botones de la ventana, en su fila.
@@ -91,7 +94,7 @@ fn nada_recortado() {
     w.click(spots::one("logo").center());
     assert!(w.cut.is_empty(), "el menú: {:?}", w.cut);
     w.press(Key::Escape, Modifiers::NONE);
-    for (tab, sub) in [(0, 0), (1, 0), (1, 1), (1, 2), (2, 0), (3, 0), (4, 0), (5, 0)] {
+    for (tab, sub) in [(0, 0), (1, 0), (1, 1), (1, 2), (1, 3), (2, 0), (3, 0), (4, 0), (5, 0)] {
         w.app.dialog = Some(Dialog::Settings);
         w.app.settings_tab = tab;
         w.app.settings_sub = sub;

@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use egui::{pos2, vec2, Align2, CursorIcon, Id, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 use luna_core::i18n::tr;
 use luna_core::places::same_path;
+use luna_core::remote::{Protocol, RemoteLocation};
+use luna_core::Location;
 use luna_platform::wsl_split;
 use luna_term::{ShellKind, TermEvent, Terminal};
 
@@ -99,6 +101,18 @@ impl Terminals {
     }
 }
 
+/// Lo que se le dice a `ssh` para abrir una sesión en esa carpeta. La orden la lee el
+/// intérprete del servidor: la carpeta va entre comillas simples, que allí no interpretan nada.
+pub fn ssh_arguments(at: &RemoteLocation) -> Vec<String> {
+    let mut args = luna_integrations::remote::ssh::options(&at.server);
+    args.extend(["-t".into(), "--".into(), at.server.host.clone()]);
+    if !at.path.is_empty() {
+        let folder = at.path.replace('\'', r"'\''");
+        args.push(format!("cd -- '{folder}'; exec \"${{SHELL:-/bin/sh}}\" -l"));
+    }
+    args
+}
+
 /// La misma carpeta. En Linux, las mayúsculas cuentan.
 fn same_dir(a: &Path, b: &Path) -> bool {
     match (wsl_split(a), wsl_split(b)) {
@@ -107,8 +121,11 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// El nombre de una ficha: la distribución o el intérprete.
+/// El nombre de una ficha: el servidor, la distribución o el intérprete.
 fn name(t: &Terminal) -> String {
+    if let Some(title) = t.title() {
+        return title.to_string();
+    }
     match (t.distro(), t.shell_kind()) {
         (Some(d), _) => d.to_string(),
         (None, ShellKind::PowerShell) => "PowerShell".into(),
@@ -128,7 +145,12 @@ impl LunaApp {
     /// foco (WIN-70/71).
     pub fn show_terminal(&mut self, dir: Option<PathBuf>) {
         self.terms.active = self.terminal_target();
-        let dir = dir.or_else(|| self.terms.active.clone()).unwrap_or_else(|| self.kf.home.clone());
+        // En una carpeta de un servidor SFTP, el que se pide es el suyo.
+        let server = match &self.pane().loc {
+            Location::Remote(r) if !r.path.is_empty() => Some(r.to_path()).filter(|p| self.has_ssh_terminal(p)),
+            _ => None,
+        };
+        let dir = dir.or(server).or_else(|| self.terms.active.clone()).unwrap_or_else(|| self.kf.home.clone());
         self.terms.open = self.send_terminal(&dir) || self.terms.open;
         if let Some(t) = self.terms.shown() {
             t.focus();
@@ -142,6 +164,9 @@ impl LunaApp {
             self.terms.at = i;
             self.terms.all[i].follow(dir);
             return true;
+        }
+        if let Some(at) = RemoteLocation::from_path(dir) {
+            return self.open_ssh_terminal(at);
         }
         // Las pruebas no encienden ninguna distribución.
         #[cfg(test)]
@@ -158,6 +183,68 @@ impl LunaApp {
                 self.errors(tr("No se pudo abrir el terminal"), vec![why]);
                 false
             }
+        }
+    }
+
+    /// ¿Se puede abrir un terminal en esa carpeta de un servidor? Solo por SSH.
+    pub fn has_ssh_terminal(&self, dir: &Path) -> bool {
+        RemoteLocation::from_path(dir).is_some_and(|at| at.server.protocol == Protocol::Sftp)
+    }
+
+    fn open_ssh_terminal(&mut self, at: RemoteLocation) -> bool {
+        if at.server.protocol != Protocol::Sftp {
+            self.set_status(tr("Por FTP no hay terminal: solo por SSH."));
+            return false;
+        }
+        // Antes de saber si hay intérprete no se abre nada: se pregunta y se vuelve aquí.
+        if !self.servers.has_shell(&at.server) {
+            self.check_shell(at, false);
+            return false;
+        }
+        let title = at.server.host.clone();
+        #[cfg(test)]
+        let opened = {
+            self.ssh_commands.push(ssh_arguments(&at));
+            Terminal::ssh_stand_in(&at.to_path(), title, &self.s.terminal_shell)
+        };
+        #[cfg(not(test))]
+        let opened = Terminal::ssh(&at.to_path(), title, &luna_integrations::remote::ssh::program(), &ssh_arguments(&at));
+        match opened {
+            Ok(t) => {
+                self.terms.all.push(t);
+                self.terms.at = self.terms.all.len() - 1;
+                true
+            }
+            Err(why) => {
+                self.errors(tr("No se pudo abrir el terminal"), vec![why]);
+                false
+            }
+        }
+    }
+
+    /// El `ssh` de una carpeta de un servidor en la consola de Windows.
+    pub(crate) fn external_ssh(&mut self, at: RemoteLocation) {
+        if !self.servers.has_shell(&at.server) {
+            return self.check_shell(at, true);
+        }
+        let args = ssh_arguments(&at);
+        #[cfg(test)]
+        self.ssh_commands.push(args);
+        #[cfg(not(test))]
+        if let Err(why) = luna_platform::open_console(&luna_integrations::remote::ssh::program(), &args) {
+            self.errors(tr("No se pudo abrir el terminal"), vec![why]);
+        }
+    }
+
+    /// El servidor ha dicho que sí da un intérprete.
+    pub(crate) fn ssh_checked(&mut self, at: RemoteLocation, outside: bool) {
+        if outside {
+            return self.external_ssh(at);
+        }
+        self.terms.active = self.terminal_target();
+        self.terms.open = self.send_terminal(&at.to_path()) || self.terms.open;
+        if let Some(t) = self.terms.shown() {
+            t.focus();
         }
     }
 

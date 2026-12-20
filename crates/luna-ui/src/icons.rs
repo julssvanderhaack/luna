@@ -7,6 +7,7 @@
 use egui::{ColorImage, TextureHandle, TextureId, TextureOptions};
 use luna_core::bg::{Task, Waker};
 use luna_core::mime::{class_of, is_texty, FileClass};
+use luna_core::remote::is_remote_path;
 use luna_core::{Entry, Settings};
 use luna_integrations::{office, text, thumbs};
 use luna_platform::ImageMode;
@@ -196,6 +197,10 @@ impl IconCache {
 
     /// Icono del tipo de `e` a `px` píxeles físicos.
     pub fn icon(&mut self, e: &Entry, px: f32) -> Option<Tex> {
+        // De un servidor no hay nada que pedirle a Windows: se dibuja el de su tipo.
+        if is_remote_path(&e.path) {
+            return None;
+        }
         let size = bucket(px);
         let lower = e.display.to_lowercase();
         let ext = lower.rsplit_once('.').map(|(_, x)| x.to_string()).unwrap_or_default();
@@ -236,7 +241,7 @@ impl IconCache {
 
     /// Las primeras líneas de un texto (THB-30); nada si no lo es, o si aún no se han leído.
     pub fn peek(&mut self, e: &Entry, s: &Settings) -> Option<Arc<str>> {
-        if !s.thumbs_enabled || e.is_dir || e.broken || e.unreadable || e.online_only || e.size <= 0 || !is_texty(e.mime) {
+        if !s.thumbs_enabled || e.is_dir || e.broken || e.unreadable || e.online_only || e.size <= 0 || !is_texty(e.mime) || is_remote_path(&e.path) {
             return None;
         }
         let key = format!("l|{}|{}|{}", e.path.to_string_lossy(), e.mtime, e.size);
@@ -275,7 +280,7 @@ fn bucket(px: f32) -> u32 {
 }
 
 fn wants_thumbnail(e: &Entry, s: &Settings) -> bool {
-    if !s.thumbs_enabled || e.is_dir || e.broken || e.unreadable || e.size <= 0 {
+    if !s.thumbs_enabled || e.is_dir || e.broken || e.unreadable || e.size <= 0 || is_remote_path(&e.path) {
         return false;
     }
     let fits = e.size <= s.thumbs_max_mb.max(1) * 1_048_576;

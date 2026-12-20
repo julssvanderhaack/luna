@@ -100,6 +100,10 @@ pub struct JobResult {
     /// Pares `origen → destino real` de lo terminado del todo (OPS-03).
     pub pairs: Vec<(PathBuf, PathBuf)>,
     pub cancelled: bool,
+    /// Las posiciones en `spec.sources` de lo que no se ha podido por falta de permisos (L20).
+    pub denied: Vec<usize>,
+    /// Cuántos de `errors` son por eso.
+    pub denied_errors: usize,
 }
 
 #[derive(Debug)]
@@ -168,13 +172,15 @@ pub fn start(spec: JobSpec, owner: u64, events: Sender<JobEvent>, waker: Waker) 
                 pairs: Vec::new(),
                 sticky: if spec.replace_all { Some(Answer::Replace) } else { None },
                 last_report: 0,
+                denied: Vec::new(),
+                denied_errors: 0,
             };
             job.run(&spec);
             let cancelled = job.cancel.is_cancelled();
             if cancelled && !job.errors.iter().any(|e| e == &tr("Cancelado.")) {
                 job.errors.push(tr("Cancelado."));
             }
-            let _ = events.send(JobEvent::Finished(JobResult { id, spec, errors: job.errors, pairs: job.pairs, cancelled }));
+            let _ = events.send(JobEvent::Finished(JobResult { id, spec, errors: job.errors, pairs: job.pairs, cancelled, denied: job.denied, denied_errors: job.denied_errors }));
             waker();
         })
         .expect("no se pudo crear el hilo del trabajo");
@@ -208,6 +214,8 @@ struct Job {
     pairs: Vec<(PathBuf, PathBuf)>,
     sticky: Option<Answer>,
     last_report: u64,
+    denied: Vec<usize>,
+    denied_errors: usize,
 }
 
 enum Resolution {
@@ -272,9 +280,9 @@ fn temp_beside(dest: &Path) -> PathBuf {
 }
 
 /// Borra un árbol sin seguir enlaces; quita el atributo de solo lectura si estorba. Lo que no se
-/// deja no impide seguir con el resto (OPS-30): va a `failed`, con su motivo. `on_file` lleva la
-/// cuenta y dice si se sigue. Devuelve si se ha ido entero.
-fn remove_all(p: &Path, on_file: &mut dyn FnMut() -> bool, failed: &mut Vec<(PathBuf, std::io::Error)>) -> bool {
+/// deja no impide seguir con el resto (OPS-30): va a `failed`, con su motivo. `on_file` recibe si cada
+/// cosa se ha ido y dice si se sigue. Devuelve si `p` se ha ido entero.
+fn remove_all(p: &Path, on_file: &mut dyn FnMut(bool) -> bool, failed: &mut Vec<(PathBuf, std::io::Error)>) -> bool {
     let removed = match std::fs::symlink_metadata(p) {
         Ok(meta) => {
             if luna_platform::attrs(&meta).readonly {
@@ -286,8 +294,9 @@ fn remove_all(p: &Path, on_file: &mut dyn FnMut() -> bool, failed: &mut Vec<(Pat
                     Ok(children) => {
                         let mut whole = true;
                         for c in children {
-                            whole &= remove_all(&c, on_file, failed);
-                            if !on_file() {
+                            let gone = remove_all(&c, on_file, failed);
+                            whole &= gone;
+                            if !on_file(gone) {
                                 return false;
                             }
                         }
@@ -322,10 +331,27 @@ fn remove_all(p: &Path, on_file: &mut dyn FnMut() -> bool, failed: &mut Vec<(Pat
 /// Lo mismo cuando basta con saber si ha ido bien; si no, el primer motivo.
 pub fn remove_tree(p: &Path) -> std::io::Result<()> {
     let mut failed = Vec::new();
-    if remove_all(p, &mut || true, &mut failed) {
+    if remove_all(p, &mut |_| true, &mut failed) {
         return Ok(());
     }
     Err(failed.into_iter().next().map(|f| f.1).unwrap_or_else(|| std::io::ErrorKind::Other.into()))
+}
+
+/// Cuántas cosas hay que borrar para que se vaya `p`: archivos, enlaces y carpetas.
+fn entries(p: &Path, cancel: &Cancel) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(p) else { return 0 };
+    let mut n = 1;
+    if is_real_dir(&meta) {
+        if let Ok(rd) = std::fs::read_dir(p) {
+            for c in rd.flatten() {
+                if cancel.is_cancelled() {
+                    break;
+                }
+                n += entries(&c.path(), cancel);
+            }
+        }
+    }
+    n
 }
 
 /// Recuento previo (OPS-05): archivos (no carpetas) y bytes, sin seguir enlaces.
@@ -359,6 +385,36 @@ impl Job {
             self.last_report = done;
             (self.waker)();
         }
+    }
+
+    /// El origen que no se puede ni mirar: porque ya no está, o porque no dejan.
+    fn unreachable(&mut self, src: &Path, e: &std::io::Error) {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            self.failed(e, trf("No se pudo leer «%1»: %2", &[&src.to_string_lossy(), &io_error_text(e)]));
+        } else {
+            self.errors.push(trf("«%1» ya no existe.", &[&src.to_string_lossy()]));
+        }
+    }
+
+    /// Apunta un error; si es por falta de permisos, se cuenta aparte.
+    fn failed(&mut self, e: &std::io::Error, text: String) {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            self.denied_errors += 1;
+        }
+        self.errors.push(text);
+    }
+
+    /// Si desde `before` ha faltado permiso, es en lo que hay en la posición `i`.
+    fn mark(&mut self, i: usize, before: usize) {
+        if self.denied_errors > before && !self.denied.contains(&i) {
+            self.denied.push(i);
+        }
+    }
+
+    fn tracked(&mut self, i: usize, work: impl FnOnce(&mut Self)) {
+        let before = self.denied_errors;
+        work(self);
+        self.mark(i, before);
     }
 
     fn add_files(&mut self, n: u64) {
@@ -405,9 +461,9 @@ impl Job {
             JobKind::RestoreRecycled => self.restore_recycled(&spec.sources),
             JobKind::RestoreOriginal => self.restore_original(&spec.sources),
             JobKind::EmptyTrash => {
-                if let Err(e) = luna_platform::empty_recycle_bin() {
-                    self.errors.push(e);
-                }
+                let items: Vec<PathBuf> = luna_platform::recycle_bin_items().into_iter().map(|i| i.real_path).collect();
+                self.empty_trash(&items);
+                luna_platform::recycle_bin_changed();
             }
             JobKind::DeleteRecycled => {
                 for s in &spec.sources {
@@ -507,7 +563,7 @@ impl Job {
     // ----- copiar y mover ---------------------------------------------------
 
     fn transfer_to_dir(&mut self, sources: &[PathBuf], dir: &Path, is_move: bool) {
-        for src in sources {
+        for (i, src) in sources.iter().enumerate() {
             if self.cancel.is_cancelled() {
                 break;
             }
@@ -524,12 +580,12 @@ impl Job {
                 self.errors.push(trf("No se puede copiar «%1» dentro de sí misma.", &[&src.to_string_lossy()]));
                 continue;
             }
-            self.transfer_one(src, &dest, is_move);
+            self.tracked(i, |job| job.transfer_one(src, &dest, is_move));
         }
     }
 
     fn transfer_exact(&mut self, sources: &[PathBuf], dsts: &[PathBuf], is_move: bool) {
-        for (src, dest) in sources.iter().zip(dsts) {
+        for (i, (src, dest)) in sources.iter().zip(dsts).enumerate() {
             if self.cancel.is_cancelled() {
                 break;
             }
@@ -543,14 +599,14 @@ impl Job {
                 }
                 let _ = std::fs::create_dir_all(parent);
             }
-            self.transfer_one(src, dest, is_move);
+            self.tracked(i, |job| job.transfer_one(src, dest, is_move));
         }
     }
 
     fn transfer_one(&mut self, src: &Path, dest: &Path, is_move: bool) {
-        let Ok(smeta) = std::fs::symlink_metadata(src) else {
-            self.errors.push(trf("«%1» ya no existe.", &[&src.to_string_lossy()]));
-            return;
+        let smeta = match std::fs::symlink_metadata(src) {
+            Ok(m) => m,
+            Err(e) => return self.unreachable(src, &e),
         };
         let res = self.resolve(src, &smeta, dest);
         match res {
@@ -567,7 +623,7 @@ impl Job {
                         }
                         Err(e) if luna_platform::is_cross_device(&e) || luna_platform::is_exists_error(&e) => {}
                         Err(e) => {
-                            self.errors.push(trf("No se pudo mover «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
+                            self.failed(&e, trf("No se pudo mover «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
                             return;
                         }
                     }
@@ -600,7 +656,7 @@ impl Job {
                 match self.swap_in(&tmp, &d) {
                     Ok(()) => {
                         if is_move && !moved_fast {
-                            self.remove(src, &mut || true);
+                            self.remove(src, &mut |_| true);
                         }
                         if moved_fast {
                             self.add_files(count(&d, &Cancel::default()).0);
@@ -613,7 +669,7 @@ impl Job {
                         } else {
                             let _ = remove_tree(&tmp);
                         }
-                        self.errors.push(trf("No se pudo escribir «%1»: %2", &[&d.to_string_lossy(), &io_error_text(&e)]));
+                        self.failed(&e, trf("No se pudo escribir «%1»: %2", &[&d.to_string_lossy(), &io_error_text(&e)]));
                     }
                 }
             }
@@ -646,15 +702,18 @@ impl Job {
         if self.cancel.is_cancelled() {
             return fail;
         }
-        let Ok(meta) = std::fs::symlink_metadata(src) else {
-            self.errors.push(trf("«%1» ya no existe.", &[&src.to_string_lossy()]));
-            return fail;
+        let meta = match std::fs::symlink_metadata(src) {
+            Ok(m) => m,
+            Err(e) => {
+                self.unreachable(src, &e);
+                return fail;
+            }
         };
         if meta.file_type().is_symlink() || (meta.is_dir() && !is_real_dir(&meta)) {
             // OPS-14: los enlaces se copian como enlaces, con el destino literal.
             let r = std::fs::read_link(src).and_then(|t| luna_platform::symlink(&t, dest, meta.is_dir()));
             if let Err(e) = r {
-                self.errors.push(trf("No se pudo copiar el enlace «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
+                self.failed(&e, trf("No se pudo copiar el enlace «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
                 return fail;
             }
             self.add_files(1);
@@ -667,7 +726,7 @@ impl Job {
             let existed = std::fs::symlink_metadata(dest).is_ok();
             if !existed {
                 if let Err(e) = std::fs::create_dir(dest) {
-                    self.errors.push(trf("No se pudo crear «%1»: %2", &[&dest.to_string_lossy(), &io_error_text(&e)]));
+                    self.failed(&e, trf("No se pudo crear «%1»: %2", &[&dest.to_string_lossy(), &io_error_text(&e)]));
                     return fail;
                 }
             }
@@ -676,7 +735,7 @@ impl Job {
             let children: Vec<PathBuf> = match std::fs::read_dir(src) {
                 Ok(rd) => rd.flatten().map(|d| d.path()).collect(),
                 Err(e) => {
-                    self.errors.push(trf("No se pudo leer «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
+                    self.failed(&e, trf("No se pudo leer «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
                     return Outcome { complete: false, created: if existed { vec![] } else { vec![(src.to_path_buf(), dest.to_path_buf())] } };
                 }
             };
@@ -707,7 +766,7 @@ impl Job {
                                 }
                                 Err(e) => {
                                     let _ = remove_tree(&tmp);
-                                    self.errors.push(trf("No se pudo escribir «%1»: %2", &[&d.to_string_lossy(), &io_error_text(&e)]));
+                                    self.failed(&e, trf("No se pudo escribir «%1»: %2", &[&d.to_string_lossy(), &io_error_text(&e)]));
                                     complete = false;
                                 }
                             }
@@ -726,7 +785,7 @@ impl Job {
             // OPS-13: al mover, la carpeta solo se borra si se movió entera.
             if is_move && complete {
                 if let Err(e) = std::fs::remove_dir(src) {
-                    self.errors.push(trf("No se pudo eliminar «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
+                    self.failed(&e, trf("No se pudo eliminar «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
                 }
             }
             // FALLO-04: si se fusionó con una carpeta que ya existía, solo cuenta lo creado.
@@ -756,7 +815,7 @@ impl Job {
                 }
                 self.add_files(1);
                 if is_move {
-                    if !self.remove(src, &mut || true) {
+                    if !self.remove(src, &mut |_| true) {
                         return Outcome { complete: false, created: vec![(src.to_path_buf(), dest.to_path_buf())] };
                     }
                 }
@@ -775,7 +834,7 @@ impl Job {
                     p.bytes_done = base + meta.len();
                 }
                 let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                self.errors.push(trf("Error copiando «%1»: %2", &[&name, &io_error_text(&e)]));
+                self.failed(&e, trf("Error copiando «%1»: %2", &[&name, &io_error_text(&e)]));
                 fail
             }
         }
@@ -786,7 +845,7 @@ impl Job {
     fn delete(&mut self, sources: &[PathBuf]) {
         let (progress, cancel, waker) = (self.progress.clone(), self.cancel.clone(), self.waker.clone());
         let mut n = 0u64;
-        let mut on_file = || {
+        let mut on_file = |_| {
             n += 1;
             if let Ok(mut p) = progress.lock() {
                 p.files_done += 1;
@@ -796,24 +855,26 @@ impl Job {
             }
             !cancel.is_cancelled()
         };
-        for s in sources {
+        for (i, s) in sources.iter().enumerate() {
             if self.cancel.is_cancelled() {
                 break;
             }
+            let before = self.denied_errors;
             if self.remove(s, &mut on_file) {
                 self.pairs.push((s.clone(), PathBuf::new()));
             }
+            self.mark(i, before);
             self.add_files(1);
         }
     }
 
     /// Elimina `p` con todo lo de dentro y apunta lo que no se haya dejado. Devuelve si se ha ido
     /// entero.
-    fn remove(&mut self, p: &Path, on_file: &mut dyn FnMut() -> bool) -> bool {
+    fn remove(&mut self, p: &Path, on_file: &mut dyn FnMut(bool) -> bool) -> bool {
         let mut failed = Vec::new();
         let whole = remove_all(p, on_file, &mut failed);
         for (p, e) in &failed {
-            self.errors.push(trf("No se pudo eliminar «%1»: %2", &[&p.to_string_lossy(), &io_error_text(e)]));
+            self.failed(e, trf("No se pudo eliminar «%1»: %2", &[&p.to_string_lossy(), &io_error_text(e)]));
         }
         whole
     }
@@ -841,14 +902,59 @@ impl Job {
         }
     }
 
+    /// Borra uno a uno lo que hay en la papelera (L15): se puede parar entre un archivo y
+    /// otro, y lo contado es lo que de verdad se ha ido. `items`: sus rutas reales.
+    fn empty_trash(&mut self, items: &[PathBuf]) {
+        if let Ok(mut p) = self.progress.lock() {
+            p.counting = true;
+        }
+        let total = items.iter().map(|s| entries(s, &self.cancel)).sum();
+        if let Ok(mut p) = self.progress.lock() {
+            (p.files_total, p.files_done, p.counting) = (total, 0, false);
+        }
+        (self.waker)();
+        let (progress, cancel, waker) = (self.progress.clone(), self.cancel.clone(), self.waker.clone());
+        let mut n = 0u64;
+        let mut on_file = |gone: bool| {
+            if gone {
+                n += 1;
+                if let Ok(mut p) = progress.lock() {
+                    p.files_done += 1;
+                }
+                if n % 50 == 0 {
+                    waker();
+                }
+            }
+            !cancel.is_cancelled()
+        };
+        for s in items {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            // A medias (parado, o algo que no se deja) sigue en la papelera, con su `$I`.
+            let gone = self.remove(s, &mut on_file);
+            if gone {
+                luna_platform::forget_recycled(s);
+            }
+            self.add_files(u64::from(gone));
+        }
+    }
+
     fn trash(&mut self, sources: &[PathBuf]) {
-        for s in sources {
+        for (i, s) in sources.iter().enumerate() {
             if self.cancel.is_cancelled() {
                 break;
             }
             match luna_platform::recycle(std::slice::from_ref(s)).pop() {
                 Some(Ok(())) => self.pairs.push((s.clone(), s.clone())),
-                Some(Err(e)) => self.errors.push(trf("No se pudo mover a la papelera «%1»: %2", &[&s.to_string_lossy(), &e])),
+                Some(Err(e)) => {
+                    let before = self.denied_errors;
+                    if luna_platform::delete_denied(s) {
+                        self.denied_errors += 1;
+                    }
+                    self.errors.push(trf("No se pudo mover a la papelera «%1»: %2", &[&s.to_string_lossy(), &e]));
+                    self.mark(i, before);
+                }
                 None => {}
             }
             self.add_files(1);
@@ -902,18 +1008,23 @@ impl Job {
 
     fn rename_list(&mut self, sources: &[PathBuf], dsts: &[PathBuf]) {
         // Por nombres temporales, para que los intercambios funcionen (REN-02).
-        let mut staged: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new();
-        for (s, d) in sources.iter().zip(dsts) {
+        let mut staged: Vec<(usize, PathBuf, PathBuf, PathBuf)> = Vec::new();
+        for (i, (s, d)) in sources.iter().zip(dsts).enumerate() {
             if same_path(s, d) && s == d {
                 continue;
             }
             let tmp = temp_beside(s);
             match luna_platform::rename_noreplace(s, &tmp) {
-                Ok(()) => staged.push((s.clone(), tmp, d.clone())),
-                Err(e) => self.errors.push(trf("No se pudo renombrar «%1»: %2", &[&s.to_string_lossy(), &io_error_text(&e)])),
+                Ok(()) => staged.push((i, s.clone(), tmp, d.clone())),
+                Err(e) => {
+                    let before = self.denied_errors;
+                    self.failed(&e, trf("No se pudo renombrar «%1»: %2", &[&s.to_string_lossy(), &io_error_text(&e)]));
+                    self.mark(i, before);
+                }
             }
         }
-        for (s, tmp, d) in staged {
+        for (i, s, tmp, d) in staged {
+            let before = self.denied_errors;
             match luna_platform::rename_noreplace(&tmp, &d) {
                 Ok(()) => self.pairs.push((s, d)),
                 Err(e) => {
@@ -921,10 +1032,11 @@ impl Job {
                     if luna_platform::is_exists_error(&e) {
                         self.errors.push(trf("Ya existe «%1».", &[&d.to_string_lossy()]));
                     } else {
-                        self.errors.push(trf("No se pudo renombrar «%1»: %2", &[&s.to_string_lossy(), &io_error_text(&e)]));
+                        self.failed(&e, trf("No se pudo renombrar «%1»: %2", &[&s.to_string_lossy(), &io_error_text(&e)]));
                     }
                 }
             }
+            self.mark(i, before);
             self.add_files(1);
         }
     }
@@ -944,7 +1056,7 @@ impl Job {
     }
 
     fn create(&mut self, paths: &[PathBuf], dirs: &[bool]) {
-        for (p, is_dir) in paths.iter().zip(dirs) {
+        for (i, (p, is_dir)) in paths.iter().zip(dirs).enumerate() {
             let r = if *is_dir {
                 std::fs::create_dir(p)
             } else {
@@ -952,7 +1064,11 @@ impl Job {
             };
             match r {
                 Ok(()) => self.pairs.push((PathBuf::new(), p.clone())),
-                Err(_) => self.errors.push(trf("No se pudo crear «%1».", &[&p.to_string_lossy()])),
+                Err(e) => {
+                    let before = self.denied_errors;
+                    self.failed(&e, trf("No se pudo crear «%1».", &[&p.to_string_lossy()]));
+                    self.mark(i, before);
+                }
             }
         }
     }
@@ -1006,6 +1122,51 @@ mod tests {
     }
     fn r(p: &Path) -> String {
         std::fs::read_to_string(p).unwrap()
+    }
+
+    /// L15: el vaciado va cosa a cosa, cuenta lo que se ha ido y se puede parar. Con una
+    /// papelera de mentira: la de verdad no se toca.
+    #[test]
+    fn vaciar_cuenta_lo_borrado_y_se_puede_parar() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        let (folder, file) = (d.path().join("$RA"), d.path().join("$RB.txt"));
+        let fill = || {
+            std::fs::create_dir_all(folder.join("dentro")).unwrap();
+            for i in 0..60 {
+                w(&folder.join("dentro").join(format!("{i}.txt")), "x");
+            }
+            for name in ["$IA", "$IB.txt"] {
+                w(&d.path().join(name), "de dónde vino");
+            }
+            w(&file, "x");
+        };
+        let job = |cancel: Cancel, waker: Waker| Job { id: 1, cancel, progress: Default::default(), events: crossbeam_channel::unbounded().0, waker, errors: Vec::new(), pairs: Vec::new(), sticky: None, last_report: 0, denied: Vec::new(), denied_errors: 0 };
+        let items = [folder.clone(), file.clone()];
+        let done = |j: &Job| j.progress.lock().map(|p| (p.files_done, p.files_total)).unwrap();
+
+        // Entero: se va todo, con sus `$I`. Son 60, las dos carpetas y el otro archivo.
+        fill();
+        let mut whole = job(Cancel::default(), std::sync::Arc::new(|| {}));
+        whole.empty_trash(&items);
+        assert_eq!(done(&whole), (63, 63));
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+
+        // Parado a media carpeta (al segundo aviso, que llega a las 50): lo demás se queda,
+        // con su `$I`, y lo contado es lo que falta de menos.
+        fill();
+        let cancel = Cancel::default();
+        let (stop, calls) = (cancel.clone(), std::sync::atomic::AtomicU32::new(0));
+        let mut half = job(cancel, std::sync::Arc::new(move || {
+            if calls.fetch_add(1, Ordering::SeqCst) == 1 {
+                stop.cancel();
+            }
+        }));
+        half.empty_trash(&items);
+        assert_eq!(done(&half), (50, 63));
+        assert_eq!(std::fs::read_dir(folder.join("dentro")).unwrap().count(), 10);
+        assert!(d.path().join("$IA").exists() && file.exists() && d.path().join("$IB.txt").exists());
+        assert!(half.errors.is_empty(), "{:?}", half.errors);
     }
 
     #[test]

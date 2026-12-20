@@ -2,7 +2,8 @@
 //!
 //! En Windows las rutas se comparan sin distinguir mayúsculas (TAG, «Windows»).
 
-use crate::settings::Settings;
+use crate::remote::{is_remote_path, RemoteLocation};
+use crate::settings::{ConfigLock, Settings};
 use std::path::{Path, PathBuf};
 
 pub const RECENT_URI: &str = "recent:///";
@@ -23,6 +24,8 @@ pub enum Location {
     Starred,
     Tag(u8),
     Trash,
+    /// Una carpeta de un servidor SFTP o FTP.
+    Remote(RemoteLocation),
 }
 
 impl Location {
@@ -41,6 +44,9 @@ impl Location {
         if t.is_empty() {
             return None;
         }
+        if let Some(r) = RemoteLocation::parse(t) {
+            return Some(Location::Remote(r));
+        }
         Some(Location::Dir(PathBuf::from(t)))
     }
 
@@ -52,6 +58,7 @@ impl Location {
             Location::Starred => STARRED_URI.into(),
             Location::Tag(n) => format!("tag:///{n}"),
             Location::Trash => TRASH_URI.into(),
+            Location::Remote(r) => r.uri(),
         }
     }
 
@@ -67,7 +74,12 @@ impl Location {
     }
 }
 
+/// Con qué se comparan dos rutas: en un disco sin distinguir mayúsculas; en un servidor,
+/// distinguiéndolas.
 pub fn path_key(p: &Path) -> String {
+    if is_remote_path(p) {
+        return p.to_string_lossy().trim_end_matches('/').to_string();
+    }
     p.to_string_lossy().to_lowercase().trim_end_matches('\\').to_string()
 }
 
@@ -78,19 +90,22 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 /// ¿`p` está dentro de `dir` (o es `dir`)?
 pub fn is_inside(p: &Path, dir: &Path) -> bool {
     let (pk, dk) = (path_key(p), path_key(dir));
-    pk == dk || pk.starts_with(&format!("{dk}\\"))
+    let sep = if is_remote_path(dir) { '/' } else { '\\' };
+    pk == dk || pk.starts_with(&format!("{dk}{sep}"))
 }
 
 /// Si `p` es `old` o está dentro, la ruta equivalente bajo `new` (VIRT-15).
 pub fn rebase(p: &str, old: &Path, new: &Path) -> Option<String> {
-    let pk = p.to_lowercase();
+    let remote = is_remote_path(old);
+    let pk = if remote { p.to_string() } else { p.to_lowercase() };
+    let sep = if remote { '/' } else { '\\' };
     let ok = path_key(old);
     if pk == ok {
         return Some(new.to_string_lossy().into_owned());
     }
-    if pk.starts_with(&format!("{ok}\\")) {
+    if pk.starts_with(&format!("{ok}{sep}")) {
         let rest = &p[ok.len()..];
-        return Some(format!("{}{}", new.to_string_lossy().trim_end_matches('\\'), rest));
+        return Some(format!("{}{}", new.to_string_lossy().trim_end_matches(sep), rest));
     }
     None
 }
@@ -261,6 +276,10 @@ pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
 
 /// `C:\a b` → `file:///C:/a%20b` (codificación de THB-10).
 pub fn path_to_file_uri(p: &Path) -> String {
+    // Lo de un servidor ya es una dirección: solo los espacios, que separan el nombre.
+    if is_remote_path(p) {
+        return p.to_string_lossy().replace(' ', "%20");
+    }
     let s = p.to_string_lossy().replace('\\', "/");
     let mut out = String::from("file://");
     if !s.starts_with("//") {
@@ -298,7 +317,7 @@ impl Bookmarks {
                     Some((u, lab)) => (u, Some(lab.to_string())),
                     None => (l, None),
                 };
-                match file_uri_to_path(uri) {
+                match RemoteLocation::parse(uri).map(|r| r.to_path()).or_else(|| file_uri_to_path(uri)) {
                     Some(path) => BookmarkLine::Local(Bookmark { path, label }),
                     None => BookmarkLine::Other(l.to_string()),
                 }
@@ -332,6 +351,22 @@ impl Bookmarks {
         let tmp = f.with_extension("luna-tmp");
         std::fs::write(&tmp, self.to_text())?;
         luna_platform::rename_replace(&tmp, &f)
+    }
+
+    /// Cambia los marcadores sobre el fichero tal como está en este momento, que otra ventana
+    /// pudo cambiar, y lo escribe bajo el candado (L01). Devuelve los marcadores tal como quedan
+    /// y lo que devolvió `change`.
+    pub fn change_on_disk<R>(config_dir: &Path, change: impl FnOnce(&mut Bookmarks) -> R) -> std::io::Result<(Bookmarks, R)> {
+        let _lock = ConfigLock::take(config_dir).ok();
+        let text = match std::fs::read_to_string(Self::file(config_dir)) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e),
+        };
+        let mut b = Bookmarks::parse(&text);
+        let r = change(&mut b);
+        b.save(config_dir)?;
+        Ok((b, r))
     }
 
     pub fn items(&self) -> Vec<Bookmark> {
@@ -421,13 +456,28 @@ mod tests {
 
     #[test]
     fn fallo_09_marcadores_conservan_lineas() {
-        let mut b = Bookmarks::parse("file:///C:/Users/x%20y Mi%20carpeta\nsftp://servidor/raro\nfile:///D:/z\n");
+        let mut b = Bookmarks::parse("file:///C:/Users/x%20y Mi%20carpeta\nsmb://servidor/raro\nfile:///D:/z\n");
         assert_eq!(b.items()[0].path, PathBuf::from(r"C:\Users\x y"));
         b.add(Path::new(r"E:\nuevo"));
         b.reorder(Path::new(r"E:\nuevo"), Some(Path::new(r"d:\z")));
         let t = b.to_text();
-        assert!(t.contains("sftp://servidor/raro"));
+        assert!(t.contains("smb://servidor/raro"));
         assert_eq!(Bookmarks::parse(&t).items().iter().map(|x| x.path.clone()).collect::<Vec<_>>(), [PathBuf::from(r"C:\Users\x y"), PathBuf::from(r"E:\nuevo"), PathBuf::from(r"D:\z")]);
+    }
+
+    /// L01: los marcadores se cambian sobre lo que hay en el fichero: lo que hace una ventana se
+    /// suma a lo de las demás.
+    #[test]
+    fn marcadores_de_varias_ventanas() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, nuevo) = Bookmarks::change_on_disk(dir.path(), |b| b.add(Path::new(r"C:\uno"))).unwrap();
+        assert!(nuevo);
+        Bookmarks::change_on_disk(dir.path(), |b| b.add(Path::new(r"C:\dos"))).unwrap();
+        Bookmarks::change_on_disk(dir.path(), |b| b.rename(Path::new(r"C:\uno"), "Primera")).unwrap();
+        let disco = Bookmarks::load(dir.path());
+        assert_eq!(disco.items().len(), 2);
+        assert_eq!(disco.items()[0].label.as_deref(), Some("Primera"));
+        assert_eq!(disco.items()[1].path, PathBuf::from(r"C:\dos"));
     }
 
     #[test]
@@ -435,5 +485,39 @@ mod tests {
         assert_eq!(Location::parse("tag:///3"), Some(Location::Tag(3)));
         assert_eq!(Location::parse("tag:///9"), None);
         assert_eq!(Location::parse("recent:///"), Some(Location::Recent));
+    }
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+
+    #[test]
+    fn en_un_servidor_las_mayusculas_cuentan() {
+        let a = Path::new("sftp://nas/home/Ana");
+        assert!(!same_path(a, Path::new("sftp://nas/home/ana")));
+        assert!(same_path(a, Path::new("sftp://nas/home/Ana/")));
+        assert!(is_inside(Path::new("sftp://nas/home/Ana/x"), a));
+        assert!(!is_inside(Path::new("sftp://nas/home/Anabel"), a));
+        assert!(is_inside(Path::new("sftp://nas/home"), Path::new("sftp://nas/")));
+        assert_eq!(rebase("sftp://nas/home/Ana/x", a, Path::new("sftp://nas/home/eva")).as_deref(), Some("sftp://nas/home/eva/x"));
+        assert_eq!(rebase("sftp://nas/home/ana/x", a, Path::new("sftp://nas/home/eva")), None);
+        assert_eq!(Location::parse("sftp://nas/home").map(|l| l.uri()).as_deref(), Some("sftp://nas/home"));
+    }
+}
+
+#[cfg(test)]
+mod remote_bookmark_tests {
+    use super::*;
+
+    #[test]
+    fn un_marcador_de_un_servidor_se_guarda_como_su_direccion() {
+        let path = RemoteLocation::parse("sftp://ana@nas/home/ana/mis cosas/100%25").unwrap().to_path();
+        let mut b = Bookmarks::parse("");
+        assert!(b.add(&path));
+        b.rename(&path, "Mis cosas");
+        assert_eq!(b.to_text(), "sftp://ana@nas/home/ana/mis%20cosas/100%25 Mis cosas\n");
+        let back = Bookmarks::parse(&b.to_text()).items();
+        assert_eq!((back[0].path.as_path(), back[0].label.as_deref()), (path.as_path(), Some("Mis cosas")));
     }
 }

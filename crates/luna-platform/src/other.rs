@@ -162,6 +162,10 @@ pub fn symlink(target: &Path, link: &Path, _is_dir: bool) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
+pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
 pub fn create_shortcut(target: &Path, lnk: &Path) -> io::Result<()> {
     symlink(target, lnk, false)
 }
@@ -181,8 +185,10 @@ pub fn restore_recycled(real: &Path, dest: &Path) -> io::Result<()> {
 pub fn delete_recycled(real: &Path) -> io::Result<()> {
     std::fs::remove_file(real)
 }
-pub fn empty_recycle_bin() -> Result<(), String> {
-    Ok(())
+pub fn forget_recycled(_real: &Path) {}
+pub fn recycle_bin_changed() {}
+pub fn expire_recycled(_days: i64) -> usize {
+    0
 }
 
 pub fn clipboard_set_files(_paths: &[PathBuf], _cut: bool) -> Result<(), String> {
@@ -262,4 +268,20 @@ impl ProcessGroup {
     pub fn of(_child: &std::process::Child) -> Option<ProcessGroup> {
         None
     }
+}
+
+pub fn user_sid() -> Option<String> {
+    None
+}
+
+pub fn clipboard_set_text(_text: &str) -> Result<(), String> {
+    Err("sin portapapeles".into())
+}
+
+pub fn clipboard_sequence() -> u32 {
+    0
+}
+
+pub fn open_console(_program: &std::path::Path, _args: &[String]) -> Result<(), String> {
+    Err("sin consola".into())
 }

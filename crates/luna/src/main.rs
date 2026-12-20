@@ -1,8 +1,40 @@
 ﻿//! Luna para Windows.
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// También en las versiones de depuración: Luna nunca abre una consola al arrancar.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Lanzado por `ssh` para preguntar una contraseña o confirmar la clave de un servidor: se
+    // lo pide a la ventana que está conectando y escribe la respuesta.
+    if let Ok(value) = std::env::var(luna_integrations::remote::askpass::ENV) {
+        let prompt = std::env::args().nth(1).unwrap_or_default();
+        match luna_integrations::remote::askpass::ask(&value, &prompt) {
+            Some(answer) => println!("{answer}"),
+            None => std::process::exit(1),
+        }
+        return;
+    }
+    // Lanzado por la propia Luna con permiso de administrador, para una sola cosa (L20).
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    if all.first().is_some_and(|a| a == luna_ui::ADMIN_HELPER) {
+        std::process::exit(luna_ui::admin_helper(&all[1..]));
+    }
+    // CLI-01…04: cada carpeta o archivo abre una pestaña (un archivo, su carpeta con él
+    // seleccionado); `file://` es una ruta; las demás opciones se dejan fuera.
+    let mut args: Vec<String> = Vec::new();
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--version" | "-V" => {
+                println!("luna {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            "--help" | "-h" => {
+                println!("luna [CARPETA|ARCHIVO…]\n\n  --version   la versión\n  --help      esta ayuda");
+                return;
+            }
+            other if other.starts_with('-') => {}
+            _ => args.push(arg),
+        }
+    }
     if let Err(e) = luna_ui::run(args) {
         luna_platform::message_box("Luna", &format!("No se pudo abrir la ventana: {e}"));
         std::process::exit(1);

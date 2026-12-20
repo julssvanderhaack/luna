@@ -15,6 +15,8 @@ use crate::widgets::{self, line, text_w};
 use egui::text::{CCursor, CCursorRange};
 use egui::{pos2, vec2, Color32, Id, Key, Popup, PopupCloseBehavior, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2};
 use luna_core::i18n::{tr, trf};
+use crate::servers::ServerCommand;
+use luna_core::remote::RemoteLocation;
 use luna_core::places::same_path;
 use luna_core::Location;
 use std::path::{Path, PathBuf};
@@ -182,8 +184,8 @@ impl LunaApp {
             if resp.middle_clicked() {
                 acts.push(Action::GoNewTab(loc.clone()));
             }
-            if let Location::Dir(d) = loc {
-                self.drop_zones.push(DropZone { rect: r, dir: d.clone() });
+            if let Location::Dir(_) | Location::Remote(_) = loc {
+                self.drop_zones.push(DropZone { rect: r, to: loc.clone() });
             }
             menus::context(&lk, &resp, |m| self.path_menu(m, acts));
             if cut {
@@ -198,6 +200,15 @@ impl LunaApp {
     /// Una miga por carpeta, desde «Este equipo»; en los demás sitios, solo su nombre (PATH-08).
     fn crumbs(&self) -> Vec<(String, Location)> {
         let loc = &self.pane().loc;
+        if let Location::Remote(r) = loc {
+            // El servidor y sus carpetas.
+            let mut v: Vec<(String, Location)> = std::iter::successors(Some(r.clone()), |r| r.parent())
+                .map(|r| (if r.name().is_empty() { r.server.authority() } else { r.name().to_string() }, Location::Remote(r)))
+                .collect();
+            v.push((tr("Este equipo"), Location::Computer));
+            v.reverse();
+            return v;
+        }
         let Some(dir) = loc.dir() else { return vec![(display_name(loc, &self.kf), loc.clone())] };
         let mut v: Vec<(String, Location)> = dir
             .ancestors()
@@ -218,7 +229,7 @@ impl LunaApp {
     /// ¿Se ve alguna carpeta en el sitio abierto? (Entonces hay flecha tras la última miga.)
     fn has_folders(&self) -> bool {
         let p = self.pane();
-        matches!(p.loc, Location::Dir(_) | Location::Computer) && p.visible.iter().any(|(i, _)| p.entries[*i].is_dir)
+        matches!(p.loc, Location::Dir(_) | Location::Remote(_) | Location::Computer) && p.visible.iter().any(|(i, _)| p.entries[*i].is_dir)
     }
 
     /// El fondo de una pieza con el ratón encima, pulsada o con su lista abierta.
@@ -265,6 +276,7 @@ impl LunaApp {
                 self.stops(ui, &v, next, fresh, acts);
             }
             Some(Location::Dir(d)) => self.folders(ui, d, next, acts),
+            Some(Location::Remote(r)) => self.folders(ui, &r.to_path(), next, acts),
             Some(_) => {
                 let v: Vec<(String, Location)> = self.drives.iter().map(|d| (drive_name(d), Location::Dir(d.root.clone()))).collect();
                 self.stops(ui, &v, next, fresh, acts);
@@ -355,8 +367,11 @@ impl LunaApp {
     /// Clic derecho en la barra, también en una miga: copiar o escribir la ruta y el menú de
     /// la carpeta (PATH-12).
     fn path_menu(&mut self, m: &mut Menu, acts: &mut Vec<Action>) {
-        if let Some(d) = self.pane().loc.dir() {
-            let path = d.to_string_lossy().into_owned();
+        let here = match &self.pane().loc {
+            loc @ (Location::Dir(_) | Location::Remote(_)) => Some(loc.uri()),
+            _ => None,
+        };
+        if let Some(path) = here {
             if m.item(tr("Copiar la ruta"), "") {
                 m.ui.copy_text(path);
                 self.set_status(tr("Ruta copiada"));
@@ -385,8 +400,31 @@ impl LunaApp {
         }
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         if enter {
+            // Una dirección SFTP o FTP se abre en la ventana.
+            if let Some(at) = RemoteLocation::parse(text) {
+                acts.push(Action::Server(ServerCommand::Connect { at, new_tab: false }));
+                p.path_edit = None;
+                return;
+            }
+            if luna_core::remote::is_server_uri(text.trim()) {
+                acts.push(Action::Network(crate::network::from_uri(text.trim())));
+                p.path_edit = None;
+                return;
+            }
             let t = expand_env(text.trim());
             p.path_edit = None;
+            if let Some(address) = luna_core::remote::SmbAddress::from_unc(Path::new(&t)) {
+                acts.push(Action::Network(crate::network::Command::Connect { address, new_tab: false }));
+                return;
+            }
+            // En un servidor, una ruta escrita a secas es de ese servidor.
+            if let Location::Remote(r) = &p.loc {
+                if !t.is_empty() && !t.contains(":") && !t.starts_with(r"\\") {
+                    let at = if t.starts_with('/') { RemoteLocation::new(r.server.clone(), &t) } else { r.join(&t) };
+                    acts.push(Action::Server(ServerCommand::Connect { at, new_tab: false }));
+                    return;
+                }
+            }
             match Location::parse(&t) {
                 Some(Location::Dir(d)) => {
                     let d = if d.is_relative() { p.loc.dir().map(|b| b.join(&d)).unwrap_or(d) } else { d };

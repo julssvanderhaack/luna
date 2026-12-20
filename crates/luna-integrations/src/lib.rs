@@ -6,15 +6,18 @@
 //! (`luna_platform::hidden_command`).
 
 pub mod archive;
+pub mod doctext;
 pub mod git;
 pub mod gpg;
 pub mod images;
 pub mod media;
 pub mod office;
+pub mod remote;
 pub mod text;
 pub mod thumbs;
 pub mod tree;
 pub mod zoxide;
 
 mod exec;
+mod links;
 mod tarball;

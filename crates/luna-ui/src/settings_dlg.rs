@@ -14,7 +14,7 @@ use std::time::Instant;
 pub const PAGES: [&str; 6] = ["Vista", "Apariencia", "Barra lateral", "Comportamiento", "Miniaturas", "Terminal"];
 
 /// Las secciones de Apariencia, con su icono.
-pub const APPEARANCE_SECTIONS: [(&str, Icon); 3] = [("Tema y colores", Icon::Eye), ("Texto e idioma", Icon::Edit), ("Ventana", Icon::Sidebar)];
+pub const APPEARANCE_SECTIONS: [(&str, Icon); 4] = [("Tema y colores", Icon::Eye), ("Texto e idioma", Icon::Edit), ("Ventana", Icon::Split), ("Barra superior", Icon::Gear)];
 
 /// Todas las opciones de Ajustes, para buscarlas: (página, sección de Apariencia, texto).
 /// Una prueba mira que no falte ninguna de las que se dibujan.
@@ -39,6 +39,9 @@ pub const INDEX: &[(u8, u8, &str)] = &[
     (1, 2, "Redondez de las esquinas"),
     (1, 2, "Botones de la ventana"),
     (1, 2, "Iconos de los archivos"),
+    (1, 3, "Estilo de la barra"),
+    (1, 3, "Tamaño de los iconos"),
+    (1, 3, "Orden de los botones"),
     (2, 0, "Mostrar la barra lateral"),
     (2, 0, "A la derecha"),
     (2, 0, "Lugares"),
@@ -50,6 +53,7 @@ pub const INDEX: &[(u8, u8, &str)] = &[
     (3, 0, "Clic central en una carpeta: pestaña nueva"),
     (3, 0, "Preguntar antes de mover a la papelera"),
     (3, 0, "Preguntar antes de eliminar definitivamente"),
+    (3, 0, "Caducidad de la papelera"),
     (3, 0, "Recordar las pestañas al cerrar"),
     (3, 0, "En la vista previa de una canción, escuchar 30 segundos de la mitad"),
     (3, 0, "Repositorios git de confianza"),
@@ -233,7 +237,7 @@ impl LunaApp {
         // Esc cierra antes un desplegable abierto que la ventana.
         let pages_id = egui::Id::unique("luna-ajustes-paginas");
         let pages_open = ctx.data(|d| d.get_temp::<bool>(pages_id).unwrap_or(false));
-        let drop_open = self.theme_drop || self.winbtn_drop || self.font_pick.is_some() || pages_open;
+        let drop_open = self.theme_drop || self.winbtn_drop || self.font_pick.is_some() || pages_open || self.header_edit.busy();
         let row_h = (lk.size * 2.9).round();
         let size = vec2(960.0 * k, 70.0 + bh + 24.0 + 15.5 * row_h + bh + 62.0);
         // Lo que hay que iluminar: la opción buscada, durante 1,8 s.
@@ -512,6 +516,10 @@ impl LunaApp {
         rows.check(ui, "", "Clic central en una carpeta: pestaña nueva", &mut s.middle_click_new_tab);
         rows.check(ui, "Preguntar", "Preguntar antes de mover a la papelera", &mut s.confirm_trash);
         rows.check(ui, "", "Preguntar antes de eliminar definitivamente", &mut s.confirm_delete);
+        rows.row(ui, "Caducidad de la papelera", |ui, lk| {
+            widgets::choice(ui, lk, &mut s.trash_days, &[(0, tr("Nunca")), (7, tr("7 días")), (30, tr("30 días")), (60, tr("60 días")), (90, tr("90 días"))]);
+        });
+        rows.note(ui, "Vaciar sola lo que lleve en la papelera más de esos días.");
         rows.check(ui, "Sesión", "Recordar las pestañas al cerrar", &mut s.restore_session);
         rows.check(ui, "Vista previa", "En la vista previa de una canción, escuchar 30 segundos de la mitad", &mut s.preview_audio);
         if self.has_git {
@@ -578,7 +586,7 @@ mod tests {
     /// Cada opción que se dibuja está en el índice del buscador.
     #[test]
     fn indice_completo() {
-        let src = [include_str!("settings_dlg.rs"), include_str!("appearance.rs")].concat();
+        let src = [include_str!("settings_dlg.rs"), include_str!("appearance.rs"), include_str!("header.rs")].concat();
         let re = regex::Regex::new(r#"rows\.(row|check)\(ui, "([^"]*)"(?:, "([^"]+)")?"#).unwrap();
         let mut n = 0;
         for c in re.captures_iter(&src) {

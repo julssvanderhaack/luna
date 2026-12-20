@@ -285,7 +285,7 @@ mod tests {
     fn und_02_no_se_registra_desde_deshacer() {
         let mut spec = JobSpec::new(JobKind::Delete, vec![]);
         spec.from_undo = true;
-        let r = JobResult { id: 0, spec, errors: vec![], pairs: vec![(PathBuf::from("a"), PathBuf::from("b"))], cancelled: false };
+        let r = JobResult { id: 0, spec, errors: vec![], pairs: vec![(PathBuf::from("a"), PathBuf::from("b"))], cancelled: false, denied: vec![], denied_errors: 0 };
         assert!(UndoStep::from_job(&r).is_none());
     }
 }

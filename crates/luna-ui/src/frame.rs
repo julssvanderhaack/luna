@@ -2,16 +2,22 @@
 //! iconos con su panel, los archivos, el terminal y la barra de estado) y las teclas.
 
 use crate::app::{display_name, Action, LunaApp};
+use crate::search_panel::SearchRequest;
 use crate::theme::mix;
-use crate::widgets::{line, Look};
+use crate::widgets::{line, outline_button_right, Look};
 use crate::{sidebar, statusbar, topbar};
-use egui::{pos2, CursorIcon, Id, Key, Popup, Rect, Sense, Stroke, Ui, UiBuilder};
+use egui::{pos2, vec2, CursorIcon, Id, Key, Popup, Rect, Sense, Stroke, Ui, UiBuilder};
+use luna_core::i18n::tr;
+use luna_core::Location;
 
 /// Lo que mide el borde por el que se estira la ventana.
 pub const RESIZE_EDGE: f32 = 4.0;
+/// Lo menos que mide un panel de la vista dividida, con la letra de serie.
+const PANE_MIN: f32 = 220.0;
 
 impl eframe::App for LunaApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.clipboard_keys(ctx, raw);
         self.take_gestures(ctx, raw);
     }
 
@@ -22,6 +28,7 @@ impl eframe::App for LunaApp {
         self.pump(&ctx);
         let mut acts: Vec<Action> = std::mem::take(&mut self.gesture.acts);
         self.drop_zones.clear();
+        self.bookmark_zones.clear();
         self.window_frame(&ctx);
         if self.dialog.is_none() && self.conflicts.is_empty() {
             // Con una ventana de propiedades delante, las teclas son suyas.
@@ -35,9 +42,17 @@ impl eframe::App for LunaApp {
             ui.disable();
         }
         self.draw(ui, &mut acts);
+        // Pulsar fuera de los resultados del buscador devuelve las teclas a los archivos.
+        if self.search.focused {
+            let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+            if pressed.is_some_and(|at| !self.search.area.contains(at) && !crate::widgets::covered(&ctx, at)) {
+                self.search.focused = false;
+            }
+        }
         self.props_windows(&ctx, &mut acts);
         self.dialogs(&ctx, &mut acts);
         self.handle_drop_files(&ctx, &mut acts);
+        self.remote_dragging(&ctx, &mut acts);
         for a in acts {
             self.apply(&ctx, a);
         }
@@ -74,6 +89,11 @@ impl LunaApp {
         }
         let typing = ctx.text_edit_focused();
         let renaming = self.pane().rename.is_some();
+        // Tras tocar un resultado del buscador, las teclas de archivos son suyas (L12).
+        let results = !typing && !renaming && self.s.sidebar_visible && self.side_tab == 1 && self.search.has_keys();
+        if results {
+            self.results_keys(ctx, acts);
+        }
         ctx.input_mut(|i| {
             use egui::{KeyboardShortcut as KS, Modifiers as M};
             let mut sc = |m: M, k: Key| i.consume_shortcut(&KS::new(m, k));
@@ -165,8 +185,10 @@ impl LunaApp {
                 acts.push(Action::ToggleSidebar);
             }
             if sc(ctrl, Key::D) {
-                if let Some(d) = self.pane().loc.dir() {
-                    acts.push(Action::AddBookmark(d.to_path_buf()));
+                match &self.pane().loc {
+                    Location::Dir(d) => acts.push(Action::AddBookmark(d.clone())),
+                    Location::Remote(r) => acts.push(Action::AddBookmark(r.to_path())),
+                    _ => {}
                 }
             }
             if sc(ctrl, Key::Comma) {
@@ -261,8 +283,83 @@ impl LunaApp {
             }
             (text, i.time)
         });
-        if !text.is_empty() {
+        if !text.is_empty() && !results {
             self.pane_mut().jump_to_name(&text, now);
+        }
+    }
+
+    /// Las teclas sobre lo encontrado: las que aquí valen se las queda; las demás siguen.
+    fn results_keys(&mut self, ctx: &egui::Context, acts: &mut Vec<Action>) {
+        use SearchRequest as R;
+        let free = ctx.memory(|m| m.focused().is_none());
+        let keys = ctx.input_mut(|i| {
+            let mut mine = Vec::new();
+            i.events.retain(|e| {
+                let egui::Event::Key { key, pressed: true, repeat, modifiers: m, .. } = *e else { return true };
+                let take = match key {
+                    Key::Enter => true,
+                    // Alt+flechas siguen siendo atrás, adelante y subir.
+                    _ if m.alt => false,
+                    Key::C | Key::X => m.command,
+                    Key::A => m.command && !m.shift,
+                    Key::Delete | Key::F2 | Key::Escape => !m.command,
+                    Key::Space => !m.command && free,
+                    Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight => true,
+                    Key::Home | Key::End | Key::PageUp | Key::PageDown => !m.command,
+                    // El menú del teclado es el de la lista de archivos: aquí no hace nada.
+                    Key::F10 => m.shift,
+                    Key::Menu => true,
+                    _ => false,
+                };
+                if take {
+                    mine.push((key, m, repeat));
+                }
+                !take
+            });
+            mine
+        });
+        for (key, m, repeat) in keys {
+            let chosen = self.search.chosen();
+            let Some(current) = self.search.current() else { return };
+            let asked = match key {
+                Key::Enter if m.alt => R::Properties(chosen),
+                Key::Enter => R::Open(chosen),
+                Key::C if m.shift => R::CopyPath(chosen),
+                Key::C => R::Copy(chosen),
+                Key::X => R::Cut(chosen),
+                Key::Delete if m.shift => R::Delete(chosen),
+                Key::Delete => R::Trash(chosen),
+                Key::F2 => R::Rename(chosen),
+                Key::Space if !repeat => R::Preview(current),
+                Key::A => {
+                    self.search.select_all();
+                    continue;
+                }
+                Key::Escape => {
+                    self.search.clear_selection();
+                    continue;
+                }
+                Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::PageUp | Key::PageDown => {
+                    let by = match key {
+                        Key::ArrowUp => -1,
+                        Key::ArrowDown => 1,
+                        Key::PageUp => -10,
+                        Key::PageDown => 10,
+                        Key::Home => isize::MIN,
+                        _ => isize::MAX,
+                    };
+                    self.search.step(by, m.shift);
+                    continue;
+                }
+                Key::ArrowLeft | Key::ArrowRight => {
+                    if self.search.content {
+                        self.search.fold_current(key == Key::ArrowLeft);
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            acts.push(Action::Found(asked));
         }
     }
 
@@ -345,15 +442,14 @@ impl LunaApp {
             luna_platform::set_taskbar_progress(frac);
         }
 
-        // De arriba abajo: la cabecera, las pestañas (con más de una), el cuerpo y la barra de
-        // estado; y en el cuerpo, la columna de iconos, su panel y los archivos, o al revés si
-        // la barra lateral va a la derecha.
+        // De arriba abajo: la cabecera, el cuerpo y la barra de estado; y en el cuerpo, la
+        // columna de iconos, su panel y los archivos, o al revés si la barra lateral va a la
+        // derecha. Las pestañas (con más de una) van solo sobre los archivos: la barra lateral
+        // no pierde alto.
         let lk = self.look();
         let full = ui.max_rect();
         ui.painter().rect_filled(full, 0.0, lk.pal.bg_dark);
-        let (top, rest) = full.split_top_bottom_at_y(full.top() + topbar::bar_height(&lk));
-        let tabs_h = if self.tabs.len() > 1 { topbar::tabs_height(&lk) } else { 0.0 };
-        let (tabs, rest) = rest.split_top_bottom_at_y(rest.top() + tabs_h);
+        let (top, rest) = full.split_top_bottom_at_y(full.top() + topbar::bar_height(&lk, self.s.toolbar_icon_size == 2));
         let (body, status) = rest.split_top_bottom_at_y(rest.bottom() - statusbar::height(&lk));
         let right = self.s.sidebar_right;
         let rail_w = sidebar::rail_width(&lk);
@@ -369,6 +465,8 @@ impl LunaApp {
         };
         let (rail, rest) = cut(body, rail_w);
         let (side, main) = cut(rest, side_w);
+        let tabs_h = if self.tabs.len() > 1 { topbar::tabs_height(&lk) } else { 0.0 };
+        let (tabs, main) = main.split_top_bottom_at_y(main.top() + tabs_h);
 
         self.rail(ui, rail, acts);
         if self.s.sidebar_visible {
@@ -382,12 +480,13 @@ impl LunaApp {
             self.tab_row(ui, tabs, acts);
         }
         self.top_bar(ui, top, acts);
+        self.header_menu(ui.ctx(), acts);
 
         // Las rayas entre las partes; los bordes que se arrastran, encima de todo.
         let edge = Stroke::new(1.0, lk.border);
         ui.painter().hline(full.x_range(), top.bottom(), edge);
         if tabs_h > 0.0 {
-            ui.painter().hline(full.x_range(), tabs.bottom(), edge);
+            ui.painter().hline(tabs.x_range(), tabs.bottom(), edge);
         }
         ui.painter().vline(if right { rail.left() } else { rail.right() }, body.y_range(), edge);
         if self.s.sidebar_visible {
@@ -403,25 +502,55 @@ impl LunaApp {
     fn panes(&mut self, ui: &mut Ui, area: Rect, acts: &mut Vec<Action>) {
         let lk = self.look();
         let n = self.tab().panes.len();
-        // Con una raya entre los dos.
-        let step = ((area.width() + 1.0) / n as f32).round();
+        // Con una raya entre los dos, donde se haya dejado (L11).
+        let both = area.width() - 1.0;
+        let least = (PANE_MIN * lk.k()).min(both / 2.0);
+        let first = (both * self.tab().split).clamp(least, (both - least).max(least)).round();
+        let line = area.left() + first + 0.5;
         for i in 0..n {
-            let left = area.left() + i as f32 * step;
-            let right = if i + 1 == n { area.right() } else { left + step - 1.0 };
+            let left = if i == 0 { area.left() } else { line + 0.5 };
+            let right = if i + 1 == n { area.right() } else { line - 0.5 };
             let mut r = Rect::from_min_max(pos2(left, area.top()), pos2(right, area.bottom()));
             ui.painter().rect_filled(r, 0.0, lk.surface);
-            if i > 0 {
-                ui.painter().vline(left - 0.5, area.y_range(), Stroke::new(1.0, lk.border));
-            }
             if n > 1 {
                 let (head, rest) = r.split_top_bottom_at_y(r.top() + (lk.size * 2.0).round());
                 self.pane_head(ui, &lk, head, i, acts);
+                r = rest;
+            }
+            if self.tab().panes[i].loc == Location::Trash {
+                let (bar, rest) = r.split_top_bottom_at_y(r.top() + ((lk.bh() + 10.0) * 0.7).round());
+                self.trash_bar(ui, &lk, bar, i, acts);
                 r = rest;
             }
             let mut child = ui.new_child(UiBuilder::new().max_rect(r).id_salt(("panel", i)));
             child.set_clip_rect(r.intersect(ui.clip_rect()));
             self.pane_ui(&mut child, i, acts);
         }
+        if n > 1 {
+            self.split_grip(ui, &lk, area, line, least);
+        }
+    }
+
+    /// La raya entre los dos paneles: se arrastra para repartir el ancho, y con doble clic
+    /// vuelven a ser iguales.
+    fn split_grip(&mut self, ui: &mut Ui, lk: &Look, area: Rect, x: f32, least: f32) {
+        // Algo más hacia la derecha: a la izquierda está la barra de desplazamiento del primero.
+        let handle = Rect::from_min_max(pos2(x - 2.0, area.top()), pos2(x + 4.0, area.bottom()));
+        let resp = ui.interact(handle, Id::unique("borde-paneles"), Sense::click_and_drag());
+        crate::spots::mark("borde-paneles", handle);
+        let hot = resp.hovered() || resp.dragged();
+        if hot {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+        let t = self.cur_tab;
+        let both = area.width() - 1.0;
+        if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
+            self.tabs[t].split = (at.x - area.left()).clamp(least, (both - least).max(least)) / both.max(1.0);
+        }
+        if resp.double_clicked() {
+            self.tabs[t].split = 0.5;
+        }
+        ui.painter().vline(x, area.y_range(), Stroke::new(1.0, if hot { lk.accent } else { lk.border }));
     }
 
     /// En la vista dividida, la tira de encima de cada panel dice qué carpeta es y, por su
@@ -440,6 +569,23 @@ impl LunaApp {
         let x = x + w + 10.0;
         if let Some(d) = loc.dir().filter(|_| end - x > 40.0) {
             line(p, pos2(x, y), end - x, &d.to_string_lossy(), lk.font(0.92), lk.muted);
+        }
+    }
+
+    /// En la papelera, una barra sobre la lista con «Vaciar papelera» a la derecha.
+    fn trash_bar(&mut self, ui: &mut Ui, lk: &Look, r: Rect, i: usize, acts: &mut Vec<Action>) {
+        if ui.interact(r, Id::unique(("barra-papelera", i)), Sense::click()).clicked() {
+            acts.push(Action::FocusPane(i));
+        }
+        ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, mix(lk.surface, lk.border, 0.5)));
+        // Vacía, o vaciándose ya, no hay nada que pedir.
+        let on = !self.tab().panes[i].entries.is_empty() && !self.emptying_trash();
+        let button = outline_button_right(ui, lk, r.shrink2(vec2(8.0, 4.0)), Id::unique(("vaciar", i)), &tr("Vaciar papelera"), on);
+        crate::spots::mark("barra-papelera", r);
+        crate::spots::mark("vaciar-papelera", button.rect);
+        if button.clicked() {
+            acts.push(Action::FocusPane(i));
+            acts.push(Action::EmptyTrash);
         }
     }
 

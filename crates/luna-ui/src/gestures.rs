@@ -7,7 +7,7 @@ use crate::pane::Pane;
 use crate::theme::alpha;
 use crate::widgets::{covered, Look};
 use egui::style::ScrollAnimation;
-use egui::{vec2, Context, Event, MouseWheelUnit, PointerButton, Popup, Pos2, Rangef, RawInput, Rect, Stroke, StrokeKind, TouchPhase, Ui, Vec2};
+use egui::{vec2, Context, Event, Key, MouseWheelUnit, PointerButton, Popup, Pos2, Rangef, RawInput, Rect, Stroke, StrokeKind, TouchPhase, Ui, Vec2, ViewportCommand};
 use std::collections::HashSet;
 
 /// A menos de esto de un borde, el recuadro hace pasar la vista.
@@ -163,6 +163,35 @@ impl Gestures {
 }
 
 impl LunaApp {
+    /// Copiar, cortar y pegar. La capa de la ventana convertiría esas teclas en sus propios
+    /// sucesos, sin la tecla, y los archivos se quedarían sin Ctrl+C, Ctrl+X, Ctrl+V ni
+    /// Mayús+Supr. Por eso eso se le quita (`lib::run`) y se hace aquí, y solo donde se trata de
+    /// texto: en los campos, las subventanas y el terminal.
+    pub fn clipboard_keys(&mut self, ctx: &Context, raw: &mut RawInput) {
+        let files = self.dialog.is_none() && self.conflicts.is_empty() && self.props_front.is_none() && !ctx.text_edit_focused() && !self.terms.has_focus();
+        if files {
+            return;
+        }
+        let mut paste = false;
+        raw.events.retain_mut(|e| {
+            let Event::Key { key, pressed: true, modifiers: m, .. } = *e else { return true };
+            // Las mismas teclas que mira egui.
+            if key == Key::Cut || (m.command_only() && key == Key::X) || (m.shift && key == Key::Delete) {
+                *e = Event::Cut;
+            } else if key == Key::Copy || (m.command_only() && key == Key::C) || (m.ctrl && key == Key::Insert) {
+                *e = Event::Copy;
+            } else if key == Key::Paste || (m.command_only() && key == Key::V) || (m.shift && key == Key::Insert) {
+                paste = true;
+                return false;
+            }
+            true
+        });
+        if paste {
+            // Lo que haya en el portapapeles llega como texto en el fotograma siguiente.
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+        }
+    }
+
     /// Mira lo que llega del ratón y del panel táctil antes que egui, y se queda con lo que es de
     /// las vistas.
     pub fn take_gestures(&mut self, ctx: &Context, raw: &mut RawInput) {

@@ -9,6 +9,7 @@ const SAME: [&str; 16] = ["ISO", "%1  (%2 bytes)", "Software", "manual", "%1 (%2
 #[test]
 fn todo_traducido() {
     let sources = [
+        include_str!("admin.rs"),
         include_str!("app.rs"),
         include_str!("appearance.rs"),
         include_str!("batch_dlg.rs"),
@@ -23,9 +24,11 @@ fn todo_traducido() {
         include_str!("gestures.rs"),
         include_str!("git_dlg.rs"),
         include_str!("git_ui.rs"),
+        include_str!("header.rs"),
         include_str!("jump.rs"),
         include_str!("markdown.rs"),
         include_str!("menus.rs"),
+        include_str!("network.rs"),
         include_str!("own_actions.rs"),
         include_str!("pack.rs"),
         include_str!("pane.rs"),
@@ -35,6 +38,7 @@ fn todo_traducido() {
         include_str!("preview.rs"),
         include_str!("props.rs"),
         include_str!("search_panel.rs"),
+        include_str!("servers.rs"),
         include_str!("settings_dlg.rs"),
         include_str!("sidebar.rs"),
         include_str!("statusbar.rs"),

@@ -3,6 +3,8 @@
 //! En Windows viven en `%APPDATA%\Luna\luna.conf`, con las mismas claves que en Linux.
 
 use crate::ini::Ini;
+use std::fs::{File, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -172,9 +174,60 @@ pub fn normalize_layout(items: &[String]) -> Vec<String> {
     out
 }
 
+/// Candado entre las ventanas de Luna: mientras se tiene, ninguna otra lee y escribe a la vez
+/// `luna.conf` o `bookmarks` de esa carpeta (como `remote::remember`, L01). Al soltarlo, se
+/// desbloquea.
+pub struct ConfigLock(File);
+
+impl ConfigLock {
+    pub fn take(config_dir: &Path) -> io::Result<ConfigLock> {
+        std::fs::create_dir_all(config_dir)?;
+        let file = OpenOptions::new().create(true).truncate(false).write(true).open(config_dir.join("luna.lock"))?;
+        file.lock()?;
+        Ok(ConfigLock(file))
+    }
+}
+
+impl Drop for ConfigLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Settings {
     pub fn path(config_dir: &Path) -> PathBuf {
         config_dir.join("luna.conf")
+    }
+
+    /// Cambia las listas compartidas (destacados, etiquetas, recientes y destinos de «Mover a»)
+    /// sobre lo que hay en el fichero en este momento, que otra ventana pudo cambiar, y lo
+    /// escribe, todo bajo el candado (L01). Lo demás del fichero no se toca. Devuelve el ajuste
+    /// tal como ha quedado.
+    pub fn change_on_disk(config_dir: &Path, change: impl FnOnce(&mut Settings)) -> io::Result<Settings> {
+        let _lock = ConfigLock::take(config_dir).ok();
+        let path = Settings::path(config_dir);
+        let mut ini = Ini::read(&path)?;
+        let mut s = Settings::from_ini(&ini);
+        change(&mut s);
+        s.write_shared(&mut ini);
+        ini.save(&path)?;
+        Ok(s)
+    }
+
+    /// Toma las listas compartidas de otra copia, la que hay en el fichero.
+    pub fn take_shared_from(&mut self, other: &Settings) {
+        self.starred = other.starred.clone();
+        self.tags = other.tags.clone();
+        self.recent = other.recent.clone();
+        self.transfer_recent = other.transfer_recent.clone();
+    }
+
+    /// Las listas que escriben varias ventanas (SET-05).
+    fn write_shared(&self, i: &mut Ini) {
+        i.set_list("starred/paths", &self.starred);
+        i.set_list("tags/paths", &self.tags);
+        i.set_list("recent/files", &self.recent);
+        i.set_list("transfer/recent", &self.transfer_recent);
     }
 
     pub fn load(config_dir: &Path) -> (Settings, Ini) {
@@ -345,10 +398,7 @@ impl Settings {
         i.set_bool("terminal/clickInserts", self.terminal_click_inserts);
         i.set_list("session/tabs", &self.session_tabs);
         i.set_bool("session/split", self.session_split);
-        i.set_list("starred/paths", &self.starred);
-        i.set_list("tags/paths", &self.tags);
-        i.set_list("recent/files", &self.recent);
-        i.set_list("transfer/recent", &self.transfer_recent);
+        self.write_shared(i);
         // SET-07: restos de versiones viejas.
         for k in ["behavior/scrollSpeed", "toolbar/view", "toolbar/split", "toolbar/sidebar", "look/omarchyColors"] {
             i.remove(k);
@@ -402,6 +452,45 @@ mod tests {
         let mut ini = Ini::default();
         s.write_to(&mut ini);
         assert_eq!(Settings::from_ini(&Ini::parse(&ini.to_text())), s);
+    }
+
+    /// L01: cada cambio de las listas se hace sobre lo que hay en el fichero, y lo demás del
+    /// fichero queda como estaba.
+    #[test]
+    fn listas_compartidas_sobre_el_fichero() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(Settings::path(dir.path()), "[view]\nmode=3\n").unwrap();
+        Settings::change_on_disk(dir.path(), |s| s.starred.insert(0, r"C:\uno".into())).unwrap();
+        Settings::change_on_disk(dir.path(), |s| s.tags.insert(0, r"1|C:\dos".into())).unwrap();
+        let ahora = Settings::change_on_disk(dir.path(), |s| s.recent.insert(0, format!("5|{}", r"C:\tres"))).unwrap();
+        assert_eq!(ahora.starred, [r"C:\uno"]);
+        assert_eq!(ahora.tags, [r"1|C:\dos"]);
+        let (disco, _) = Settings::load(dir.path());
+        assert_eq!(disco.starred, [r"C:\uno"]);
+        assert_eq!(disco.recent, [r"5|C:\tres"]);
+        assert_eq!(Ini::load(&Settings::path(dir.path())).get_int("view/mode", 0, 0, 5), 3);
+    }
+
+    /// L01: varias ventanas añadiendo a la vez no pierden nada (el candado).
+    #[test]
+    fn ventanas_a_la_vez_no_pierden_nada() {
+        let dir = tempfile::tempdir().unwrap();
+        let hilos: Vec<_> = (0..6)
+            .map(|t| {
+                let dir = dir.path().to_path_buf();
+                std::thread::spawn(move || {
+                    for i in 0..15 {
+                        let item = format!(r"C:\hilo{t}\{i}");
+                        Settings::change_on_disk(&dir, |s| s.starred.push(item)).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in hilos {
+            h.join().unwrap();
+        }
+        let (disco, _) = Settings::load(dir.path());
+        assert_eq!(disco.starred.len(), 90);
     }
 }
 

@@ -5,6 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+pub(crate) use imp::app_window;
+
 /// Identificador de modelo de aplicación (AppUserModelID) de Luna. La barra de tareas agrupa
 /// las ventanas y asocia la lista de accesos (WIN32-30) por este identificador.
 pub const APP_USER_MODEL_ID: &str = "Luna.GestorDeArchivos";
@@ -65,6 +68,11 @@ pub fn wsl_distros() -> Vec<PathBuf> {
     imp::wsl_distros()
 }
 
+/// Carpeta de la caché de miniaturas de Luna (`%LOCALAPPDATA%\Luna\thumbnails`).
+pub fn thumbnail_cache_dir() -> Option<PathBuf> {
+    imp::thumbnail_cache_dir()
+}
+
 /// Ejecuta `exe args…` como administrador (UAC) y espera a que termine (WIN32-25).
 /// Devuelve el código de salida; error si el usuario dice que no.
 /// Bloquea: conviene llamarla desde un hilo de trabajo.
@@ -117,7 +125,7 @@ pub fn quote_arg(a: &str) -> String {
 // Windows
 
 #[cfg(windows)]
-mod imp {
+pub(crate) mod imp {
     use super::{quote_arg, OpenWithApp, APP_USER_MODEL_ID};
     use crate::ComGuard;
     use std::cell::RefCell;
@@ -145,6 +153,13 @@ mod imp {
     // -----------------------------------------------------------------------
     // Utilidades (copias locales de las de `win.rs`, que son privadas)
 
+    pub fn thumbnail_cache_dir() -> Option<PathBuf> {
+        std::env::var_os("LUNA_CACHE_DIR")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Luna")))
+            .map(|p| p.join("thumbnails"))
+    }
+
     fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
         s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
     }
@@ -171,7 +186,7 @@ mod imp {
     /// Ventana principal de Luna: la activa del hilo o, si no, la primera ventana visible y sin
     /// dueño del proceso (a diferencia de `owner_window()` de `win.rs`, nunca devuelve una
     /// ventana de otro programa).
-    fn app_window() -> Option<HWND> {
+    pub(crate) fn app_window() -> Option<HWND> {
         unsafe {
             let h = GetActiveWindow();
             if !h.is_invalid() {
@@ -1046,7 +1061,7 @@ mod imp {
 // Otros sistemas
 
 #[cfg(not(windows))]
-mod imp {
+pub(crate) mod imp {
     use super::OpenWithApp;
     use std::path::{Path, PathBuf};
 
@@ -1083,6 +1098,10 @@ mod imp {
     }
 
     pub fn update_jump_list(_folders: &[PathBuf]) {}
+
+    pub fn thumbnail_cache_dir() -> Option<PathBuf> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------

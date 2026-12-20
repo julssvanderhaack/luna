@@ -2,8 +2,8 @@
 //! colores en el desplegable), el modo claro u oscuro del de Windows, el acento y la carpeta
 //! de temas propios; en «Texto e idioma» las tipografías de la interfaz y la monoespaciada,
 //! sus tamaños, la letra de las vistas y el idioma; en «Ventana» la redondez de las esquinas,
-//! los botones de minimizar, maximizar y cerrar y los iconos de los archivos.
-//! Todo se aplica en caliente.
+//! los botones de minimizar, maximizar y cerrar y los iconos de los archivos; y «Barra superior»
+//! está en `header`. Todo se aplica en caliente.
 
 use crate::app::{Action, LunaApp};
 use crate::fonts::{OWN_MONO, OWN_UI};
@@ -372,6 +372,7 @@ impl LunaApp {
                 });
                 rows.note(ui, "El idioma se aplica al volver a abrir Luna.");
             }
+            3 => self.header_page(ui, rows),
             _ => {
                 rows.row(ui, "Redondez de las esquinas", |ui, lk| {
                     let v = format!("{} px", self.s.corner_radius);

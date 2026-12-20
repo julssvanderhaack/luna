@@ -13,8 +13,16 @@ path = "src/main.rs"
 luna-ui.workspace = true
 luna-core.workspace = true
 luna-platform.workspace = true
+luna-integrations.workspace = true
 eframe.workspace = true
 
 
 [build-dependencies]
 embed-resource = "3"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+luna-integrations.workspace = true
+tempfile.workspace = true

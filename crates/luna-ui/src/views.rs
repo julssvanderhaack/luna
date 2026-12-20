@@ -133,8 +133,10 @@ impl LunaApp {
         let active = self.tabs[t].active == idx;
         let lk = self.look();
         let full = ui.max_rect();
-        if let Some(d) = p.loc.dir() {
-            self.drop_zones.push(DropZone { rect: full, dir: d.to_path_buf() });
+        match &p.loc {
+            Location::Dir(_) => self.drop_zones.push(DropZone { rect: full, to: p.loc.clone() }),
+            Location::Remote(r) if !r.path.is_empty() => self.drop_zones.push(DropZone { rect: full, to: p.loc.clone() }),
+            _ => {}
         }
         let mut ui3 = ui.new_child(UiBuilder::new().max_rect(full).id_salt(("vista", p.id)));
         ui3.set_clip_rect(full.intersect(ui.clip_rect()));
@@ -176,8 +178,18 @@ impl LunaApp {
             } else {
                 tr("Carpeta vacía")
             };
+            let denied = p.error.is_some() && p.error.as_deref() == Some(tr("No tienes permiso para ver esta carpeta.").as_str());
             let g = ui3.painter().layout(msg, lk.font(1.0), lk.muted, (full.width() - 40.0).max(60.0));
+            let below = full.center().y + g.size().y * 0.5 + 12.0;
             ui3.painter().galley(full.center() - g.size() * 0.5, g, lk.muted);
+            // Si es por falta de permisos, se puede leer como administrador (L20).
+            if let Some(dir) = p.loc.dir().filter(|_| denied) {
+                let r = Rect::from_min_size(pos2(full.left(), below), vec2(full.width(), lk.bh()));
+                let mut at = ui3.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(Align::Center)));
+                if crate::widgets::outline_button(&mut at, &lk, &tr("Abrir como administrador"), true).clicked() {
+                    acts.push(Action::ListAsAdmin(dir.to_path_buf()));
+                }
+            }
         } else {
             match p.mode {
                 0 => self.icons_view(&mut ui3, &mut p, idx, acts),
@@ -513,7 +525,7 @@ impl LunaApp {
             ui.painter().galley(pos2(cell.center().x, top), name, color);
         }
         if e.is_dir && p.loc != Location::Trash {
-            self.drop_zones.push(DropZone { rect: back, dir: e.path.clone() });
+            self.drop_zones.push(DropZone { rect: back, to: Location::Dir(e.path.clone()) });
         }
         self.item_response(ui, p, idx, pos, &resp, back, acts);
         self.view_menu(p, Some(&key), &resp, back.center(), |app, m| app.item_menu(m, p, acts));
@@ -570,7 +582,7 @@ impl LunaApp {
                     end = self.draw_name(ui, p, name, &e, &key, st, active);
                 }
                 if e.is_dir && p.loc != Location::Trash {
-                    self.drop_zones.push(DropZone { rect: cell, dir: e.path.clone() });
+                    self.drop_zones.push(DropZone { rect: cell, to: Location::Dir(e.path.clone()) });
                 }
                 self.item_response(ui, p, idx, pos, &resp, grab(icon, end), acts);
                 self.view_menu(p, Some(&key), &resp, under(icon), |app, m| app.item_menu(m, p, acts));
@@ -667,7 +679,7 @@ impl LunaApp {
                     held = grab(icon, end);
                 }
                 if e.is_dir && !in_trash {
-                    self.drop_zones.push(DropZone { rect: row, dir: e.path.clone() });
+                    self.drop_zones.push(DropZone { rect: row, to: Location::Dir(e.path.clone()) });
                 }
                 self.item_response(ui, p, idx, pos, &resp, held, acts);
                 self.view_menu(p, Some(&key), &resp, under(held), |app, m| app.item_menu(m, p, acts));
@@ -776,7 +788,7 @@ impl LunaApp {
                             let held = grab(icon, end);
                             if e.is_dir {
                                 lineicons::draw(ui.painter(), pos2(row.right() - 11.0, row.center().y), 9.0, Icon::ChevronRight, lk.muted);
-                                self.drop_zones.push(DropZone { rect: row, dir: e.path.clone() });
+                                self.drop_zones.push(DropZone { rect: row, to: Location::Dir(e.path.clone()) });
                             }
                             if level == 0 {
                                 self.item_response(ui, p, idx, pos, &resp, held, acts);
@@ -859,4 +871,3 @@ fn icon_name(ui: &Ui, e: &Entry, width: f32, grid: &Grid, color: Color32) -> Arc
 fn edit_rect(name: Rect) -> Rect {
     Rect::from_min_max(pos2(name.left() - 7.0, name.top() + 1.0), pos2(name.right() + 4.0, name.bottom() - 1.0))
 }
-

@@ -1,12 +1,27 @@
 //! Las teclas, con Luna entera y sin ventana de verdad (en carpetas temporales): cada atajo
 //! hace lo suyo, y escribir en la lista salta al nombre sin esconder nada.
 
-use crate::app::LunaApp;
+use crate::app::{Action, LunaApp, Tone};
 use crate::layout_tests::{app, cut_texts, drop_textures, paint, texts};
 use egui::{vec2, Event, Key, Modifiers, Pos2, Rect};
+use luna_core::ops::{JobKind, JobResult, JobSpec};
 use std::time::{Duration, Instant};
 
 pub const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+
+/// Un archivo soltado, como lo entrega la ventana.
+#[derive(Debug)]
+struct Dropped(std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
 
 /// Luna con unos archivos y un reloj que se adelanta a mano.
 pub struct Win {
@@ -17,6 +32,8 @@ pub struct Win {
     pub canvas: Option<crate::shots::Canvas>,
     /// Lo que se le ha pedido a la ventana (cerrarla, maximizarla…).
     pub commands: Vec<egui::ViewportCommand>,
+    /// Dentro de cuánto ha pedido pintarse otra vez (en reposo, nunca).
+    pub repaint_in: Duration,
     /// Los textos del último fotograma que no caben enteros.
     pub cut: Vec<String>,
     time: f64,
@@ -38,7 +55,7 @@ impl Win {
         }
         let (mut app, ctx) = app(tmp.path());
         app.s.preview_audio = false;
-        let mut w = Win { app, ctx, size: vec2(1100.0, 700.0), canvas: None, commands: vec![], cut: vec![], time: 10.0, tmp };
+        let mut w = Win { app, ctx, size: vec2(1100.0, 700.0), canvas: None, commands: vec![], cut: vec![], time: 10.0, tmp, repaint_in: Duration::ZERO };
         // Y los discos de la barra lateral, que llegan cuando quieren: que no cambien nada a medias.
         w.until("el listado y los discos", |a| !a.pane().loading && !a.pane().dirty && !a.drives.is_empty());
         w
@@ -46,11 +63,23 @@ impl Win {
 
     /// Un fotograma con esos sucesos.
     pub fn send(&mut self, events: Vec<Event>) -> Vec<(String, Rect)> {
+        self.frame(egui::RawInput { events, ..Default::default() })
+    }
+
+    /// Suelta esos archivos en `at`, como llega un arrastre (de Luna o del Explorador).
+    pub fn drop_files(&mut self, at: Pos2, paths: &[std::path::PathBuf]) {
+        let dropped_files = paths.iter().map(|p| std::sync::Arc::new(Dropped(p.clone())) as egui::DroppedFileHandle).collect();
+        self.frame(egui::RawInput { events: vec![Event::PointerMoved(at)], dropped_files, ..Default::default() });
+        self.send(vec![]);
+    }
+
+    fn frame(&mut self, input: egui::RawInput) -> Vec<(String, Rect)> {
         self.time += 0.02;
         let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, self.size));
-        let mut out = paint(&mut self.app, &self.ctx, egui::RawInput { screen_rect, time: Some(self.time), events, ..Default::default() });
+        let mut out = paint(&mut self.app, &self.ctx, egui::RawInput { screen_rect, time: Some(self.time), ..input });
         let seen = texts(&out.shapes);
         self.cut = cut_texts(&out.shapes);
+        self.repaint_in = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
         self.commands.extend(out.viewport_output.remove(&egui::ViewportId::ROOT).map(|v| v.commands).unwrap_or_default());
         let delta = std::mem::take(&mut out.textures_delta);
         match &mut self.canvas {
@@ -225,6 +254,78 @@ fn buscar_es_solo_el_panel_lateral() {
     assert!(w.chosen().is_empty());
     w.until("lo encontrado", |a| !a.search.running && !a.search.results.is_empty());
     assert_eq!(w.app.search.results.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["informe.txt"]);
+}
+
+#[test]
+fn buscar_permite_incluir_subcarpetas_en_ambos_modos() {
+    let mut w = Win::new(&["prueba.txt", "sub/", "sub/prueba interior.txt"]);
+    let resultados = |w: &Win| w.app.search.results.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    w.press(Key::F, CTRL);
+    w.write("prueba");
+    w.until("la búsqueda por nombre", |a| !a.search.running && !a.search.results.is_empty());
+    assert_eq!(resultados(&w), ["prueba.txt", "prueba interior.txt"]);
+
+    w.pick("Incluir subcarpetas");
+    w.until("solo los nombres de la carpeta", |a| !a.search.running);
+    assert_eq!(resultados(&w), ["prueba.txt"]);
+
+    w.pick("Contenido");
+    w.until("solo el contenido de la carpeta", |a| !a.search.running);
+    assert_eq!(resultados(&w), ["prueba.txt"]);
+    assert_eq!(w.app.search.results[0].lines[0].text, "prueba");
+
+    w.pick("Incluir subcarpetas");
+    w.until("también el contenido de las subcarpetas", |a| !a.search.running);
+    assert_eq!(resultados(&w), ["prueba.txt", "prueba interior.txt"]);
+}
+
+#[test]
+fn al_mover_lo_dice_en_verde() {
+    let largo = "un nombre de archivo que no acaba nunca de escribirse.txt";
+    let mut w = Win::new(&["destino/", "fotos/", "a.txt", "b.txt", "c.txt", largo]);
+    let dest = w.path("destino");
+    let mover = |w: &mut Win, names: &[&str], moving: bool| {
+        let paths = names.iter().map(|n| w.path(n)).collect();
+        w.app.apply(&w.ctx.clone(), Action::TransferPaths { moving, paths, dest: dest.clone() });
+        w.finish()
+    };
+    assert_eq!(mover(&mut w, &["a.txt"], true), "Archivo «a.txt» movido a «destino»");
+    assert_eq!(w.app.status_tone, Tone::Good);
+    assert!(w.sees("Archivo «a.txt» movido a «destino»"), "no está en la barra");
+    assert_eq!(mover(&mut w, &["fotos"], true), "Carpeta «fotos» movida a «destino»");
+    assert_eq!(mover(&mut w, &["b.txt", "c.txt"], true), "2 elementos movidos a «destino»");
+    // Un nombre largo pierde el centro, para que se lea adónde ha ido.
+    assert_eq!(mover(&mut w, &[largo], true), "Archivo «un nombre de archivo q… escribirse.txt» movido a «destino»");
+    // Deshacer lo dice a su manera, sin verde; y copiar no es mover.
+    w.press(Key::Z, CTRL);
+    assert!(w.finish().starts_with("Deshecho"), "{:?}", w.app.status);
+    assert_eq!(w.app.status_tone, Tone::Plain);
+    w.app.status = None;
+    assert!(!mover(&mut w, &["destino/a.txt"], false).contains("movido"));
+}
+
+#[test]
+fn a_la_papelera_lo_dice_en_naranja() {
+    let mut w = Win::new(&["fotos/", "a.txt", "b.txt", "c.txt"]);
+    // La papelera de verdad no se toca: se borran aquí y se le da a Luna el resultado que
+    // daría el trabajo.
+    let mut tirar = |names: &[&str]| {
+        let paths: Vec<_> = names.iter().map(|n| w.path(n)).collect();
+        let spec = JobSpec::new(JobKind::Trash, paths.clone());
+        w.app.note_folders(&spec);
+        for p in &paths {
+            if p.is_dir() { std::fs::remove_dir(p) } else { std::fs::remove_file(p) }.unwrap();
+        }
+        let pairs = paths.into_iter().map(|p| (p.clone(), p)).collect();
+        w.app.job_finished(JobResult { id: 0, spec, errors: Vec::new(), pairs, cancelled: false, denied: Vec::new(), denied_errors: 0 });
+        assert_eq!(w.app.status_tone, Tone::Warn);
+        let text = w.app.status.clone().unwrap().0;
+        assert!(w.sees(&text), "no está en la barra: {text}");
+        text
+    };
+    assert_eq!(tirar(&["a.txt"]), "Archivo «a.txt» movido a la papelera");
+    assert_eq!(tirar(&["fotos"]), "Carpeta «fotos» movida a la papelera");
+    assert_eq!(tirar(&["b.txt", "c.txt"]), "2 elementos movidos a la papelera");
 }
 
 #[test]

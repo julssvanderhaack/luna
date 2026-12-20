@@ -17,6 +17,8 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
+use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::Registry::*;
@@ -500,6 +502,57 @@ pub fn symlink(target: &Path, link: &Path, is_dir: bool) -> io::Result<()> {
     }
 }
 
+/// Una unión de carpetas (como `mklink /J`): hace de enlace a una carpeta sin pedir permisos.
+/// Apunta siempre a una ruta completa de un disco local.
+pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
+    let full: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let verbatim: Vec<u16> = r"\\?\".encode_utf16().collect();
+    let plain = full.strip_prefix(verbatim.as_slice()).unwrap_or(&full);
+    if plain.get(1) != Some(&(b':' as u16)) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    // La ruta como la entiende el núcleo y, detrás, la que se enseña; las dos acabadas en 0.
+    let nt: Vec<u16> = r"\??\".encode_utf16().chain(plain.iter().copied()).collect();
+    let (nt_len, shown_len) = (nt.len() * 2, plain.len() * 2);
+    let data = 8 + nt_len + 2 + shown_len + 2;
+    if data > 16 * 1024 - 8 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut buf = Vec::with_capacity(8 + data);
+    buf.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+    // Lo que viene detrás de la cabecera: su tamaño y las cuatro posiciones.
+    for n in [data, 0, 0, nt_len, nt_len + 2, shown_len] {
+        buf.extend_from_slice(&(n as u16).to_le_bytes());
+    }
+    for c in nt.iter().chain(&[0]).chain(plain).chain(&[0]) {
+        buf.extend_from_slice(&c.to_le_bytes());
+    }
+
+    std::fs::create_dir(long_path(link))?;
+    let w = wide(long_path(link));
+    let made = unsafe {
+        CreateFileW(
+            pcw(&w),
+            GENERIC_WRITE.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+        .and_then(|h| {
+            let mut back = 0;
+            let r = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, Some(buf.as_ptr() as *const c_void), buf.len() as u32, None, 0, Some(&mut back), None);
+            let _ = CloseHandle(h);
+            r
+        })
+    };
+    made.map_err(|e| {
+        let _ = std::fs::remove_dir(long_path(link));
+        werr(e)
+    })
+}
+
 /// Crea un acceso directo `.lnk` a `target`.
 pub fn create_shortcut(target: &Path, lnk: &Path) -> io::Result<()> {
     let _com = ComGuard::new();
@@ -556,39 +609,84 @@ fn recycle_one(p: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Elementos de la Papelera del usuario en todas las unidades (se leen los `$I…`).
+/// El número de quien ha abierto Luna («S-1-5-21-…»): el nombre de su carpeta en cada
+/// `$Recycle.Bin`.
+pub fn user_sid() -> Option<String> {
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    static SID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SID.get_or_init(|| unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        // Un TOKEN_USER y, detrás, el SID al que apunta.
+        let mut buf = [0u64; 32];
+        let mut len = 0u32;
+        let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr() as *mut c_void), size_of_val(&buf) as u32, &mut len);
+        let _ = CloseHandle(token);
+        got.ok()?;
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
+        let sid = text.to_string().ok();
+        LocalFree(Some(HLOCAL(text.0 as *mut c_void)));
+        sid
+    })
+    .clone()
+}
+
+/// Elementos de la Papelera del usuario en todas las unidades (se leen los `$I…`). Solo la
+/// propia: como administrador también se ven las de los demás, y ni se enseñan ni se vacían.
 pub fn recycle_bin_items() -> Vec<RecycledItem> {
     let mut out = Vec::new();
+    let Some(sid) = user_sid() else { return out };
     for d in drives() {
         if !matches!(d.kind, DriveKind::Fixed | DriveKind::Removable) || d.total == 0 {
             continue;
         }
-        let bin = d.root.join("$Recycle.Bin");
-        let Ok(sids) = std::fs::read_dir(&bin) else { continue };
-        for sid in sids.flatten() {
-            let Ok(entries) = std::fs::read_dir(sid.path()) else { continue };
-            for e in entries.flatten() {
-                let name = e.file_name();
-                let n = name.to_string_lossy();
-                if !n.starts_with("$I") {
-                    continue;
-                }
-                let real = sid.path().join(format!("$R{}", &n[2..]));
-                if std::fs::symlink_metadata(&real).is_err() {
-                    continue;
-                }
-                if let Some((original, deleted)) = parse_info_file(&e.path()) {
-                    out.push(RecycledItem {
-                        name: original.file_name().map(|s| s.to_os_string()).unwrap_or_default(),
-                        real_path: real,
-                        original,
-                        deleted,
-                    });
-                }
-            }
-        }
+        items_in(&d.root.join("$Recycle.Bin").join(&sid), &mut out);
     }
     out
+}
+
+/// Lo que hay en la carpeta de alguien dentro de una papelera.
+fn items_in(bin: &Path, out: &mut Vec<RecycledItem>) {
+    let Ok(entries) = std::fs::read_dir(bin) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let n = name.to_string_lossy();
+        if !n.starts_with("$I") {
+            continue;
+        }
+        let real = bin.join(format!("$R{}", &n[2..]));
+        if std::fs::symlink_metadata(&real).is_err() {
+            continue;
+        }
+        if let Some((original, deleted)) = parse_info_file(&e.path()) {
+            out.push(RecycledItem {
+                name: original.file_name().map(|s| s.to_os_string()).unwrap_or_default(),
+                real_path: real,
+                original,
+                deleted,
+            });
+        }
+    }
+}
+
+/// Olvida un elemento de la papelera que ya no está: borra su `$I`.
+pub fn forget_recycled(real: &Path) {
+    if let Some(info) = info_path_for(real) {
+        let _ = std::fs::remove_file(info);
+    }
+}
+
+/// Para que Windows (la ventana de la Papelera y su icono) se entere de lo que ha cambiado.
+pub fn recycle_bin_changed() {
+    unsafe {
+        if let Ok(bin) = SHGetKnownFolderIDList(&FOLDERID_RecycleBinFolder, 0, None) {
+            SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, Some(bin as *const c_void), None);
+            CoTaskMemFree(Some(bin as *const c_void));
+        }
+    }
 }
 
 /// Lee un archivo `$I` (versión 1: Vista–8; versión 2: Windows 10 y posteriores).
@@ -657,16 +755,37 @@ pub fn delete_recycled(real: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Vacía la papelera de todas las unidades.
-pub fn empty_recycle_bin() -> Result<(), String> {
-    unsafe {
-        match SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) {
-            Ok(()) => Ok(()),
-            // E_UNEXPECTED cuando ya está vacía.
-            Err(e) if e.code() == E_UNEXPECTED => Ok(()),
-            Err(e) => Err(e.message()),
+/// El segundo a partir del cual se caduca, o `None` si no hay caducidad (VIRT-20).
+fn expiry_cutoff(days: i64, now: i64) -> Option<i64> {
+    (days > 0).then(|| now - days * 86_400)
+}
+
+/// Los elementos de la papelera que ya caducaron: borrados hace más de `days` días.
+/// Solo los que tienen fecha de borrado conocida; los demás se conservan.
+fn expired(items: &[RecycledItem], days: i64, now: i64) -> Vec<&RecycledItem> {
+    let Some(cutoff) = expiry_cutoff(days, now) else { return Vec::new() };
+    items.iter().filter(|it| it.deleted > 0 && it.deleted < cutoff).collect()
+}
+
+/// Vacía sola lo que lleve más de `days` días en la papelera (VIRT-20, «Papelera con
+/// caducidad»). 0 = nunca. Devuelve cuántos elementos ha eliminado. Se llama desde un
+/// hilo de fondo: puede tardar con papeleras grandes.
+pub fn expire_recycled(days: i64) -> usize {
+    if days <= 0 {
+        return 0;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let items = recycle_bin_items();
+    let mut n = 0;
+    for it in expired(&items, days, now) {
+        if delete_recycled(&it.real_path).is_ok() {
+            n += 1;
         }
     }
+    if n > 0 {
+        recycle_bin_changed();
+    }
+    n
 }
 
 // ---------------------------------------------------------------------------
@@ -747,6 +866,25 @@ pub fn clipboard_set_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
             Err("No se pudo escribir en el portapapeles".into())
         }
     }
+}
+
+/// Deja `text` en el portapapeles.
+pub fn clipboard_set_text(text: &str) -> Result<(), String> {
+    let text_w: Vec<u8> = text.encode_utf16().chain(std::iter::once(0)).flat_map(|c| c.to_le_bytes()).collect();
+    if !open_clipboard() {
+        return Err("No se pudo abrir el portapapeles".into());
+    }
+    unsafe {
+        let _ = EmptyClipboard();
+        let ok = set_global(13, &text_w);
+        let _ = CloseClipboard();
+        ok.then_some(()).ok_or_else(|| "No se pudo escribir en el portapapeles".into())
+    }
+}
+
+/// Cambia cada vez que alguien copia algo.
+pub fn clipboard_sequence() -> u32 {
+    unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
 }
 
 /// ¿Hay archivos en el portapapeles?
@@ -895,6 +1033,15 @@ pub fn open_terminal(dir: &Path, command: &str) -> Result<(), String> {
         }
     };
     console.creation_flags(0x10).spawn().map(|_| ()).map_err(|e| io_error_text(&e)) // CREATE_NEW_CONSOLE
+}
+
+/// `program` con sus argumentos en una pestaña de Windows Terminal; sin él, en una consola.
+pub fn open_console(program: &Path, args: &[String]) -> Result<(), String> {
+    let tab = std::iter::once("--".to_string()).chain(std::iter::once(program.to_string_lossy().into_owned())).chain(args.iter().cloned());
+    if std::process::Command::new("wt.exe").args(tab.map(|a| a.replace(';', r"\;"))).spawn().is_ok() {
+        return Ok(());
+    }
+    std::process::Command::new(program).args(args).creation_flags(0x10).spawn().map(|_| ()).map_err(|e| io_error_text(&e)) // CREATE_NEW_CONSOLE
 }
 
 /// Lo que se le dice a `wt.exe` para abrir una pestaña en `dir`. En WSL, con el perfil que
@@ -1125,12 +1272,13 @@ pub fn start_drag(paths: &[PathBuf]) -> DragResult {
     }
 }
 
-/// Posición del cursor en píxeles físicos dentro de la ventana activa.
+/// Posición del cursor en píxeles físicos dentro de la ventana de Luna. Al soltar algo que viene
+/// de otra aplicación, la ventana de primer plano sigue siendo la suya: no sirve como referencia.
 pub fn cursor_client_pos() -> Option<(f32, f32)> {
     unsafe {
         let mut pt = POINT::default();
         GetCursorPos(&mut pt).ok()?;
-        let hwnd = owner_window()?;
+        let hwnd = crate::extra::app_window()?;
         if !ScreenToClient(hwnd, &mut pt).as_bool() {
             return None;
         }
@@ -1194,5 +1342,52 @@ mod tests {
         let dir = r"\\wsl.localhost\Ubuntu\home\u\a;b";
         assert_eq!(wt_args(Path::new(dir)), ["-p", "Ubuntu", &exe, "-d", "Ubuntu", "--cd", r"\\wsl.localhost\Ubuntu\home\u\a\;b"]);
         assert!(Path::new(&exe).is_absolute());
+    }
+
+    /// Con una papelera de mentira: se lee cada `$I` que tenga su `$R`.
+    #[test]
+    fn lo_que_hay_en_una_papelera() {
+        let dir = std::env::temp_dir().join(format!("luna-papelera-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let info = |name: &str, original: &str| {
+            let path: Vec<u16> = original.encode_utf16().chain([0]).collect();
+            let mut data = Vec::new();
+            data.extend(2u64.to_le_bytes());
+            data.extend(6u64.to_le_bytes());
+            data.extend(133_000_000_000_000_000u64.to_le_bytes());
+            data.extend((path.len() as u32).to_le_bytes());
+            data.extend(path.iter().flat_map(|c| c.to_le_bytes()));
+            std::fs::write(dir.join(name), data).unwrap();
+        };
+        info("$IAAA.txt", r"C:\una\carta.txt");
+        std::fs::write(dir.join("$RAAA.txt"), "carta").unwrap();
+        // Uno cuyo contenido ya no está.
+        info("$IBBB.txt", r"C:\una\ida.txt");
+        let mut got = Vec::new();
+        items_in(&dir, &mut got);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].name.to_str(), got[0].original.as_path()), (Some("carta.txt"), Path::new(r"C:\una\carta.txt")));
+        assert_eq!(got[0].real_path, dir.join("$RAAA.txt"));
+        forget_recycled(&got[0].real_path);
+        assert!(!dir.join("$IAAA.txt").exists() && dir.join("$RAAA.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Y se sabe quién es uno, para no tocar la de nadie más.
+        assert!(user_sid().is_some_and(|s| s.starts_with("S-1-")));
+    }
+
+    /// VIRT-20: caducan los borrados hace más de N días; sin fecha o sin caducidad, se conservan.
+    #[test]
+    fn la_caducidad_de_la_papelera() {
+        let item = |deleted: i64| RecycledItem { name: "x".into(), real_path: PathBuf::from("$R x"), original: PathBuf::from("x"), deleted };
+        let now = 1_000_000_000;
+        let items = vec![item(now - 8 * 86_400), item(now - 6 * 86_400), item(0), item(now)];
+        assert_eq!(expiry_cutoff(0, now), None);
+        assert_eq!(expiry_cutoff(7, now), Some(now - 7 * 86_400));
+        assert!(expired(&items, 0, now).is_empty());
+        let old = expired(&items, 7, now);
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].deleted, now - 8 * 86_400);
+        // A 30 días no caduca ninguno de estos.
+        assert!(expired(&items, 30, now).is_empty());
     }
 }

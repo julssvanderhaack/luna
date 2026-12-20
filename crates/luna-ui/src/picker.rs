@@ -1,6 +1,7 @@
 //! Elegir una carpeta o un archivo, como la ventana «Abrir archivo» de Cid: los lugares a la
 //! izquierda, la ruta que se puede escribir, un filtro que criba según se teclea y la lista,
-//! que se ordena por sus cabeceras. Con las flechas, Intro y Retroceso se maneja sin ratón.
+//! que se ordena por sus cabeceras. Con las flechas, Intro y Retroceso se maneja sin ratón. El
+//! clic derecho crea carpetas y cambia nombres (también Ctrl+Mayús+N y F2).
 
 use crate::app::{Action, LunaApp};
 use crate::fileicons;
@@ -11,11 +12,12 @@ use crate::theme::mix;
 use crate::widgets::{self, line, Look};
 use crossbeam_channel::Receiver;
 use egui::text::{CCursor, CCursorRange};
-use egui::{pos2, vec2, Align2, Id, Key, Modifiers, Rect, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2};
+use egui::{pos2, vec2, Align2, Id, Key, Modifiers, Popup, Rect, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2};
 use luna_core::bg::Waker;
 use luna_core::collate::fold;
 use luna_core::format::{self, DateStyle};
 use luna_core::i18n::{tr, trf};
+use luna_core::names::stem_and_ext;
 use luna_core::places::same_path;
 use luna_core::{Entry, Location};
 use std::path::{Path, PathBuf};
@@ -25,6 +27,8 @@ use std::path::{Path, PathBuf};
 pub enum Pick {
     /// La carpeta a la que se llevan `paths`.
     Transfer { moving: bool, paths: Vec<PathBuf> },
+    /// La carpeta en la que se extraen esos comprimidos.
+    Extract(Vec<PathBuf>),
     /// Una clave pública de GnuPG (GPG-32).
     Key,
 }
@@ -32,14 +36,14 @@ pub enum Pick {
 impl Pick {
     /// ¿Se elige una carpeta, y no un archivo?
     fn folder(&self) -> bool {
-        matches!(self, Pick::Transfer { .. })
+        matches!(self, Pick::Transfer { .. } | Pick::Extract(_))
     }
 
     /// ¿Se enseña ese archivo?
     fn takes(&self, e: &Entry) -> bool {
         let ext = || e.path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
         match self {
-            Pick::Transfer { .. } => false,
+            Pick::Transfer { .. } | Pick::Extract(_) => false,
             Pick::Key => ["asc", "gpg", "pgp", "key"].contains(&ext().as_str()),
         }
     }
@@ -48,6 +52,10 @@ impl Pick {
         match self {
             Pick::Transfer { moving: true, paths } => trf("Mover %1 elemento(s) a…", &[&paths.len().to_string()]),
             Pick::Transfer { moving: false, paths } => trf("Copiar %1 elemento(s) a…", &[&paths.len().to_string()]),
+            Pick::Extract(paths) => match paths.as_slice() {
+                [one] => trf("Extraer «%1» en…", &[&one.file_name().unwrap_or_default().to_string_lossy()]),
+                many => trf("Extraer %1 comprimidos en…", &[&many.len().to_string()]),
+            },
             Pick::Key => tr("Importar clave pública"),
         }
     }
@@ -56,6 +64,7 @@ impl Pick {
         match self {
             Pick::Transfer { moving: true, .. } => tr("Mover aquí"),
             Pick::Transfer { moving: false, .. } => tr("Copiar aquí"),
+            Pick::Extract(_) => tr("Extraer aquí"),
             Pick::Key => tr("Importar"),
         }
     }
@@ -63,6 +72,7 @@ impl Pick {
     fn done(&self, chosen: PathBuf) -> Action {
         match self {
             Pick::Transfer { moving, paths } => Action::TransferPaths { moving: *moving, paths: paths.clone(), dest: chosen },
+            Pick::Extract(paths) => Action::ExtractInto(paths.clone(), chosen),
             Pick::Key => Action::ImportKey(chosen),
         }
     }
@@ -92,6 +102,10 @@ pub struct Picker {
     erased: bool,
     /// El nombre de la carpeta que se está creando, y si se acaba de empezar.
     creating: Option<(String, bool)>,
+    /// Lo que se está renombrando, el nombre que se escribe y si se acaba de empezar.
+    renaming: Option<(PathBuf, String, bool)>,
+    /// El nombre ya aceptado, para cambiarlo al acabar de pintar.
+    renamed: Option<(PathBuf, String)>,
     waker: Waker,
 }
 
@@ -114,6 +128,8 @@ impl Picker {
             first: true,
             erased: false,
             creating: None,
+            renaming: None,
+            renamed: None,
             waker,
         };
         p.go(dir);
@@ -131,6 +147,7 @@ impl Picker {
         self.sel = None;
         self.filter.clear();
         self.creating = None;
+        self.renaming = None;
         let (tx, rx) = crossbeam_channel::bounded(1);
         self.rx = Some(rx);
         let (waker, pick) = (self.waker.clone(), self.pick.clone());
@@ -226,6 +243,43 @@ impl Picker {
             Err(m) => self.error = Some(m),
         }
     }
+
+    /// Empieza una carpeta nueva: su nombre se escribe encima de la lista.
+    fn new_folder(&mut self) {
+        self.renaming = None;
+        self.creating = Some((tr("Nueva carpeta"), true));
+    }
+
+    /// Empieza a cambiar el nombre de `path`, en su fila.
+    fn start_rename(&mut self, path: PathBuf) {
+        let Some(name) = self.entries.iter().find(|e| e.path == path).map(|e| e.display.clone()) else { return };
+        self.creating = None;
+        self.error = None;
+        self.renaming = Some((path, name, true));
+        self.reveal = true;
+    }
+
+    /// Algo ha cambiado de nombre: lo que se iba a llevar lo sigue, y en la lista queda elegido
+    /// con el nombre nuevo.
+    pub fn follow(&mut self, pairs: &[(PathBuf, PathBuf)]) {
+        for (old, new) in pairs {
+            if let Pick::Transfer { paths, .. } | Pick::Extract(paths) = &mut self.pick {
+                for p in paths {
+                    if let Ok(rest) = p.strip_prefix(old) {
+                        *p = if rest.as_os_str().is_empty() { new.clone() } else { new.join(rest) };
+                    }
+                }
+            }
+            if let Some(e) = self.entries.iter_mut().find(|e| e.path == *old) {
+                if let (Some(name), Ok(meta)) = (new.file_name(), std::fs::symlink_metadata(new)) {
+                    *e = Entry::from_meta(name.to_os_string(), new.clone(), &meta);
+                    self.select = Some(new.clone());
+                    self.filter.clear();
+                    self.view = None;
+                }
+            }
+        }
+    }
 }
 
 impl LunaApp {
@@ -255,8 +309,9 @@ impl LunaApp {
         let (mut done, mut close) = (None, false);
         let shown = widgets::modal_fixed(ctx, "elegir", &lk, size, &p.pick.title(), |ui, r| {
             let enter = ui.input(|i| i.key_pressed(Key::Enter));
-            if p.creating.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            if (p.creating.is_some() || p.renaming.is_some()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 p.creating = None;
+                p.renaming = None;
                 p.error = None;
             }
             let (body, foot) = widgets::foot(&lk, r);
@@ -282,6 +337,14 @@ impl LunaApp {
                 }
             }
         });
+        if let Some((path, name)) = p.renamed.take() {
+            // Como en la lista de archivos: se puede deshacer, y marcadores y etiquetas lo siguen.
+            if let Some(new) = self.rename_path(path.clone(), &name) {
+                done = done.map(|d| if d == path { new.clone() } else { d });
+                p.follow(&[(path, new)]);
+                self.reload_soon();
+            }
+        }
         if let Some(chosen) = done {
             acts.push(p.pick.done(chosen));
             return false;
@@ -344,7 +407,7 @@ impl Picker {
                 if icon == Icon::Up {
                     self.up();
                 } else {
-                    self.creating = Some((tr("Nueva carpeta"), true));
+                    self.new_folder();
                 }
             }
             resp.on_hover_text(tip);
@@ -392,8 +455,18 @@ impl Picker {
     fn keys(&mut self, ui: &mut Ui, enter: bool) -> bool {
         let focused = ui.memory(|m| m.focused());
         let free = focused.is_none() || focused == Some(Id::unique("elegir-filtro"));
-        if !free || self.creating.is_some() {
+        if !free || self.creating.is_some() || self.renaming.is_some() || Popup::is_any_open(ui.ctx()) {
             return false;
+        }
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::N)) {
+            self.new_folder();
+            return false;
+        }
+        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F2)) {
+            if let Some(path) = self.chosen().map(|e| e.path.clone()) {
+                self.start_rename(path);
+                return false;
+            }
         }
         let n = self.view.as_ref().map_or(0, |v| v.len()) as i64;
         let step = ui.input_mut(|i| {
@@ -442,6 +515,12 @@ impl Picker {
             self.name_row(ui, lk, row.shrink2(vec2(6.0, 3.0)));
             body = rest;
         }
+        // El clic derecho donde no hay nada: carpeta nueva. Va antes que las filas, que mandan
+        // sobre él.
+        let mut new = false;
+        crate::spots::mark("elegir-fondo", body);
+        let back = ui.interact(body, Id::unique("elegir-fondo"), Sense::click());
+        crate::menus::context(lk, &back, |m| new = m.item(tr("Nueva carpeta"), "Ctrl+Mayús+N"));
         let view = self.view.clone().unwrap_or_default();
         if view.is_empty() {
             let text = if self.loading() {
@@ -457,10 +536,14 @@ impl Picker {
             };
             let g = ui.painter().layout(text, lk.font(1.0), lk.muted, body.width() - 24.0);
             ui.painter().galley(body.center() - g.size() * 0.5, g, lk.muted);
+            if new {
+                self.new_folder();
+            }
             return false;
         }
         let reveal = std::mem::take(&mut self.reveal).then_some(self.sel).flatten();
         let (mut picked, mut open) = (None, false);
+        let (mut rename, mut named) = (None, false);
         widgets::rows(ui, body, Id::unique("elegir-lista").with(&self.dir), view.len(), widgets::row_h(lk), reveal, |ui, i, r| {
             let e = &self.entries[view[i]];
             let resp = ui.interact(r, Id::unique(("elegir-fila", &e.path)), Sense::click());
@@ -470,9 +553,17 @@ impl Picker {
             let dim = e.hidden || e.system;
             fileicons::draw(ui.painter(), icon, e, None, &lk.pal, dim);
             let x = icon.right() + 9.0;
+            match self.renaming.as_mut().filter(|n| n.0 == e.path) {
+                Some((_, name, fresh)) => {
+                    let field = Rect::from_min_max(pos2(x - 9.0, r.top()), pos2(x_size - 4.0, r.bottom()));
+                    named |= name_field(ui, lk, field, name, fresh, e.is_dir);
+                }
+                None => {
+                    let font = if e.is_dir { lk.bold(1.0) } else { lk.font(1.0) };
+                    line(ui.painter(), pos2(x, r.center().y), x_size - x - 10.0, &e.display, font, if dim { lk.muted } else { lk.fg });
+                }
+            }
             let p = ui.painter();
-            let font = if e.is_dir { lk.bold(1.0) } else { lk.font(1.0) };
-            line(p, pos2(x, r.center().y), x_size - x - 10.0, &e.display, font, if dim { lk.muted } else { lk.fg });
             if size_w > 0.0 && !e.is_dir {
                 p.text(pos2(x_date - 14.0, r.center().y), Align2::RIGHT_CENTER, format::size(e.size, iec), lk.font(0.92), lk.muted);
             }
@@ -480,12 +571,27 @@ impl Picker {
                 line(p, pos2(x_date + 12.0, r.center().y), date_w - 18.0, &format::date(e.mtime, style), lk.font(0.92), lk.muted);
             }
             open |= resp.double_clicked();
-            if resp.clicked() {
+            if resp.clicked() || resp.secondary_clicked() {
                 picked = Some(i);
             }
+            crate::menus::context(lk, &resp, |m| {
+                new |= m.item(tr("Nueva carpeta"), "Ctrl+Mayús+N");
+                if m.item(tr("Renombrar…"), "F2") {
+                    rename = Some(e.path.clone());
+                }
+            });
         });
         if picked.is_some() {
             self.sel = picked;
+        }
+        if named {
+            self.renamed = self.renaming.take().map(|(path, name, _)| (path, name));
+        }
+        if let Some(path) = rename {
+            self.start_rename(path);
+        }
+        if new {
+            self.new_folder();
         }
         open
     }
@@ -542,6 +648,23 @@ impl Picker {
             line(ui.painter(), pos2(x, r.center().y), room, &text, lk.font(1.0), color);
         }
     }
+}
+
+/// La caja donde se escribe el nombre nuevo de una fila. Devuelve si ya está: con Intro o al
+/// pulsar en otra parte.
+fn name_field(ui: &mut Ui, lk: &Look, r: Rect, name: &mut String, fresh: &mut bool, folder: bool) -> bool {
+    let id = Id::unique("elegir-renombrar");
+    let resp = widgets::field_at(ui, lk, r, id, name, "");
+    if !std::mem::take(fresh) {
+        return resp.lost_focus();
+    }
+    resp.request_focus();
+    // Elegido sin la extensión, salvo en las carpetas.
+    let n = if folder { name.chars().count() } else { stem_and_ext(name).0.chars().count() };
+    let mut st = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+    st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(n))));
+    st.store(ui.ctx(), id);
+    false
 }
 
 #[cfg(test)]
@@ -647,6 +770,105 @@ mod tests {
         w.click(ok);
         w.until("el traslado", |a| a.jobs.is_empty());
         assert!(dir.join(r"uno\a.txt").exists() && !dir.join("a.txt").exists());
+    }
+
+    fn right_click(w: &mut Win, text: &str) {
+        let pos = at(w, text);
+        w.click_with(pos, PointerButton::Secondary);
+    }
+
+    /// Clic derecho en el hueco de la lista (debajo de las filas).
+    fn right_click_empty(w: &mut Win) {
+        let body = crate::spots::one("elegir-fondo");
+        w.click_with(pos2(body.center().x, body.bottom() - 20.0), PointerButton::Secondary);
+    }
+
+    fn click_text(w: &mut Win, text: &str) {
+        let pos = at(w, text);
+        w.click(pos);
+    }
+
+    /// El clic derecho crea carpetas, también donde no hay ninguna: se escribe el nombre e Intro.
+    #[test]
+    fn carpeta_nueva_con_el_clic_derecho() {
+        let mut w = win(&["a.txt"]);
+        let dir = w.tmp.path().join("carpeta");
+        right_click_empty(&mut w);
+        click_text(&mut w, "Nueva carpeta");
+        w.write("primera");
+        w.press(Key::Enter, Modifiers::NONE);
+        ready(&mut w);
+        assert!(dir.join("primera").is_dir());
+        assert_eq!(chosen(&w).as_deref(), Some("primera"));
+        // Sobre una fila también.
+        right_click(&mut w, "primera");
+        click_text(&mut w, "Nueva carpeta");
+        w.write("segunda");
+        w.press(Key::Enter, Modifiers::NONE);
+        ready(&mut w);
+        assert_eq!(picker(&w.app).names(), ["primera", "segunda"]);
+        // Esc deja de nombrar sin cerrar la ventana.
+        right_click_empty(&mut w);
+        click_text(&mut w, "Nueva carpeta");
+        w.press(Key::Escape, Modifiers::NONE);
+        assert!(picker(&w.app).creating.is_none() && !dir.join("Nueva carpeta").exists());
+    }
+
+    /// El nombre se cambia en la fila: Intro lo acepta, Esc lo deja, y lo que se iba a copiar
+    /// sigue al nombre nuevo.
+    #[test]
+    fn renombrar_en_la_ventana() {
+        let mut w = win(&["a.txt", "dos/", "uno/"]);
+        let dir = w.tmp.path().join("carpeta");
+        right_click(&mut w, "uno");
+        click_text(&mut w, "Renombrar…");
+        w.write("tres");
+        w.press(Key::Enter, Modifiers::NONE);
+        w.send(vec![]);
+        assert!(dir.join("tres").is_dir() && !dir.join("uno").exists());
+        assert_eq!((picker(&w.app).names(), chosen(&w).as_deref()), (vec!["dos", "tres"], Some("tres")));
+        assert!(w.app.undo.can_undo());
+        // F2 y Esc: se queda como estaba, y la ventana abierta.
+        w.press(Key::F2, Modifiers::NONE);
+        w.write("otra");
+        w.press(Key::Escape, Modifiers::NONE);
+        assert!(dir.join("tres").is_dir() && !dir.join("otra").exists() && picker(&w.app).renaming.is_none());
+        // Pulsar en otra parte también lo acepta.
+        w.press(Key::F2, Modifiers::NONE);
+        w.write("cuatro");
+        click_text(&mut w, "dos");
+        w.send(vec![]);
+        assert!(dir.join("cuatro").is_dir() && !dir.join("tres").exists());
+        // Un nombre que ya está se dice, encima de la ventana.
+        right_click(&mut w, "cuatro");
+        click_text(&mut w, "Renombrar…");
+        w.write("dos");
+        w.press(Key::Enter, Modifiers::NONE);
+        w.send(vec![]);
+        assert!(matches!(&w.app.dialog, Some(Dialog::Errors { .. })) && dir.join("cuatro").is_dir());
+        w.press(Key::Enter, Modifiers::NONE);
+        w.send(vec![]);
+        assert!(matches!(&w.app.dialog, Some(Dialog::Pick(_))));
+    }
+
+    /// Renombrar la carpeta que se está copiando: se copia con su nombre nuevo.
+    #[test]
+    fn lo_que_se_copia_sigue_al_nombre_nuevo() {
+        let mut w = Win::new(&["dos/", "dos/x.txt", "uno/"]);
+        let dir = w.tmp.path().join("carpeta");
+        w.app.kf.home = dir.clone();
+        w.app.pane_mut().select_only(luna_core::places::path_key(&dir.join("dos")));
+        w.app.apply(&w.ctx.clone(), Action::PickDest(false));
+        ready(&mut w);
+        right_click(&mut w, "dos");
+        click_text(&mut w, "Renombrar…");
+        w.write("libros");
+        w.press(Key::Enter, Modifiers::NONE);
+        w.send(vec![]);
+        click_text(&mut w, "uno");
+        click_text(&mut w, "Copiar aquí");
+        w.until("la copia", |a| a.jobs.is_empty());
+        assert!(dir.join(r"uno\libros\x.txt").is_file());
     }
 
     /// La ruta se puede escribir (también a medias) y la carpeta se puede crear ahí mismo.

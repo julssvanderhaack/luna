@@ -53,12 +53,48 @@
       <translation>%1, line %2</translation>
     </message>
     <message>
+      <source>%1, página %2</source>
+      <translation>%1, page %2</translation>
+    </message>
+    <message>
+      <source>%1, diapositiva %2</source>
+      <translation>%1, slide %2</translation>
+    </message>
+    <message>
+      <source>%1, párrafo %2</source>
+      <translation>%1, paragraph %2</translation>
+    </message>
+    <message>
+      <source>%1, fila %2</source>
+      <translation>%1, row %2</translation>
+    </message>
+    <message>
+      <source>%1, hoja %2, fila %3</source>
+      <translation>%1, sheet %2, row %3</translation>
+    </message>
+    <message>
+      <source>p. %1</source>
+      <translation>p. %1</translation>
+    </message>
+    <message>
+      <source>d. %1</source>
+      <translation>s. %1</translation>
+    </message>
+    <message>
       <source>1 fichero</source>
       <translation>1 file</translation>
     </message>
     <message>
       <source>1 resultado</source>
       <translation>1 result</translation>
+    </message>
+    <message>
+      <source>60 días</source>
+      <translation>60 days</translation>
+    </message>
+    <message>
+      <source>90 días</source>
+      <translation>90 days</translation>
     </message>
     <message>
       <source>A la derecha</source>
@@ -155,6 +191,10 @@
     <message>
       <source>Buscar un atajo</source>
       <translation>Search shortcuts</translation>
+    </message>
+    <message>
+      <source>Caducidad de la papelera</source>
+      <translation>Recycle Bin retention</translation>
     </message>
     <message>
       <source>Cerrar el terminal</source>
@@ -351,6 +391,10 @@
     <message>
       <source>Ignorar mayúsculas</source>
       <translation>Ignore case</translation>
+    </message>
+    <message>
+      <source>Incluir subcarpetas</source>
+      <translation>Include subfolders</translation>
     </message>
     <message>
       <source>Intérprete</source>
@@ -691,6 +735,10 @@
     <message>
       <source>Vaciar la papelera</source>
       <translation>Empty the Recycle Bin</translation>
+    </message>
+    <message>
+      <source>Vaciar sola lo que lleve en la papelera más de esos días.</source>
+      <translation>Automatically remove items that have been in the Recycle Bin longer than this.</translation>
     </message>
     <message>
       <source>Vacío: PowerShell 7 si está; si no, Windows PowerShell</source>
@@ -1373,8 +1421,448 @@ You are asked only once for each repository.</translation>
       <translation>Properties of “%1”</translation>
     </message>
     <message>
+      <source>Orden de los botones</source>
+      <translation>Order of the buttons</translation>
+    </message>
+    <message>
       <source>En Linux:</source>
       <translation>In Linux:</translation>
+    </message>
+    <message>
+      <source>Dirección del servidor SMB</source>
+      <translation>SMB server address</translation>
+    </message>
+    <message>
+      <source>Windows pedirá las credenciales si las necesita.</source>
+      <translation>Windows will ask for credentials if needed.</translation>
+    </message>
+    <message>
+      <source>Servidores recientes</source>
+      <translation>Recent servers</translation>
+    </message>
+    <message>
+      <source>Escribe un servidor y un recurso compartido sin credenciales en la dirección.</source>
+      <translation>Enter a server and share without credentials in the address.</translation>
+    </message>
+    <message>
+      <source>El gestor de red admite conexiones SMB.</source>
+      <translation>The network manager supports SMB connections.</translation>
+    </message>
+    <message>
+      <source>Hay una operación de red en curso.</source>
+      <translation>A network operation is in progress.</translation>
+    </message>
+    <message>
+      <source>Desconectando de %1…</source>
+      <translation>Disconnecting from %1…</translation>
+    </message>
+    <message>
+      <source>Conectado.</source>
+      <translation>Connected.</translation>
+    </message>
+    <message>
+      <source>No se pudo guardar el servidor reciente</source>
+      <translation>Could not save the recent server</translation>
+    </message>
+    <message>
+      <source>No se pudo conectar al servidor</source>
+      <translation>Could not connect to the server</translation>
+    </message>
+    <message>
+      <source>Desconectado.</source>
+      <translation>Disconnected.</translation>
+    </message>
+    <message>
+      <source>No se pudo desconectar del servidor</source>
+      <translation>Could not disconnect from the server</translation>
+    </message>
+    <message>
+      <source>Operación de red en curso…</source>
+      <translation>Network operation in progress…</translation>
+    </message>
+    <message>
+      <source>Añadido a destacados: %1</source>
+      <translation>Added to Starred: %1</translation>
+    </message>
+    <message>
+      <source>Etiqueta «%1» puesta a %2</source>
+      <translation>Tag “%1” applied to %2</translation>
+    </message>
+    <message>
+      <source>Archivo «%1» movido a «%2»</source>
+      <translation>File “%1” moved to “%2”</translation>
+    </message>
+    <message>
+      <source>Carpeta «%1» movida a «%2»</source>
+      <translation>Folder “%1” moved to “%2”</translation>
+    </message>
+    <message>
+      <source>%1 elementos movidos a «%2»</source>
+      <translation>%1 items moved to “%2”</translation>
+    </message>
+    <message>
+      <source>Archivo «%1» movido a la papelera</source>
+      <translation>File “%1” moved to the Recycle Bin</translation>
+    </message>
+    <message>
+      <source>Carpeta «%1» movida a la papelera</source>
+      <translation>Folder “%1” moved to the Recycle Bin</translation>
+    </message>
+    <message>
+      <source>%1 elementos movidos a la papelera</source>
+      <translation>%1 items moved to the Recycle Bin</translation>
+    </message>
+    <message>
+      <source>Arrastra carpetas aquí</source>
+      <translation>Drag folders here</translation>
+    </message>
+    <message>
+      <source>Solo se pueden marcar carpetas</source>
+      <translation>Only folders can be bookmarked</translation>
+    </message>
+    <message>
+      <source>Ya está en marcadores</source>
+      <translation>Already bookmarked</translation>
+    </message>
+    <message>
+      <source>Extraer en…</source>
+      <translation>Extract To…</translation>
+    </message>
+    <message>
+      <source>Extraer «%1» en…</source>
+      <translation>Extract “%1” to…</translation>
+    </message>
+    <message>
+      <source>Extraer %1 comprimidos en…</source>
+      <translation>Extract %1 archives to…</translation>
+    </message>
+    <message>
+      <source>Extraídos %1 comprimidos en «%2»</source>
+      <translation>%1 archives extracted to “%2”</translation>
+    </message>
+    <message>
+      <source>%1 enlaces sin guardar</source>
+      <translation>%1 links not stored</translation>
+    </message>
+    <message>
+      <source>%1 enlaces sustituidos: los simbólicos requieren el modo de desarrollador</source>
+      <translation>%1 links replaced: symbolic links require Developer Mode</translation>
+    </message>
+    <message>
+      <source>%1 (como administrador)</source>
+      <translation>%1 (as administrator)</translation>
+    </message>
+    <message>
+      <source>Afecta a %1 elementos.</source>
+      <translation>It affects %1 items.</translation>
+    </message>
+    <message>
+      <source>Como administrador</source>
+      <translation>As administrator</translation>
+    </message>
+    <message>
+      <source>Continuar como administrador</source>
+      <translation>Continue as Administrator</translation>
+    </message>
+    <message>
+      <source>El auxiliar de administrador ha terminado antes de tiempo.</source>
+      <translation>The administrator helper ended too soon.</translation>
+    </message>
+    <message>
+      <source>Hace falta permiso de administrador</source>
+      <translation>Administrator permission needed</translation>
+    </message>
+    <message>
+      <source>Hecho como administrador.</source>
+      <translation>Done as administrator.</translation>
+    </message>
+    <message>
+      <source>La papelera sería la de otro usuario: no se ha movido nada.</source>
+      <translation>It would go to another user’s Recycle Bin: nothing was moved.</translation>
+    </message>
+    <message>
+      <source>Leyendo «%1» como administrador…</source>
+      <translation>Reading “%1” as administrator…</translation>
+    </message>
+    <message>
+      <source>Leído como administrador. La lista no se actualiza sola.</source>
+      <translation>Read as administrator. The list does not refresh by itself.</translation>
+    </message>
+    <message>
+      <source>Lo que ya exista y sea distinto no se reemplaza: se guardan los dos.</source>
+      <translation>Nothing different already there is replaced: both are kept.</translation>
+    </message>
+    <message>
+      <source>Luna puede repetirlo como administrador: Windows te pedirá permiso.</source>
+      <translation>Luna can repeat it as administrator: Windows will ask for your permission.</translation>
+    </message>
+    <message>
+      <source>No se ha podido hacer como administrador</source>
+      <translation>It could not be done as administrator</translation>
+    </message>
+    <message>
+      <source>No se han concedido permisos de administrador.</source>
+      <translation>Administrator permission was not granted.</translation>
+    </message>
+    <message>
+      <source>Petición no válida.</source>
+      <translation>Invalid request.</translation>
+    </message>
+    <message>
+      <source>%1 elementos copiados a «%2»</source>
+      <translation>%1 items copied to “%2”</translation>
+    </message>
+    <message>
+      <source>%1 elementos eliminados</source>
+      <translation>%1 items deleted</translation>
+    </message>
+    <message>
+      <source>Abierta una copia: los cambios no se suben solos.</source>
+      <translation>A copy was opened: changes are not uploaded automatically.</translation>
+    </message>
+    <message>
+      <source>Anónimo</source>
+      <translation>Anonymous</translation>
+    </message>
+    <message>
+      <source>Bajando «%1»…</source>
+      <translation>Downloading “%1”…</translation>
+    </message>
+    <message>
+      <source>Bajando…</source>
+      <translation>Downloading…</translation>
+    </message>
+    <message>
+      <source>Carpeta compartida</source>
+      <translation>Shared folder</translation>
+    </message>
+    <message>
+      <source>Confiar</source>
+      <translation>Trust</translation>
+    </message>
+    <message>
+      <source>Contraseña</source>
+      <translation>Password</translation>
+    </message>
+    <message>
+      <source>Contraseña de «%1»</source>
+      <translation>Password for “%1”</translation>
+    </message>
+    <message>
+      <source>Creando…</source>
+      <translation>Creating…</translation>
+    </message>
+    <message>
+      <source>El de tu configuración de SSH</source>
+      <translation>The one in your SSH settings</translation>
+    </message>
+    <message>
+      <source>El servidor no admite FTPS: no quiere cifrar la conexión.</source>
+      <translation>The server does not support FTPS: it will not encrypt the connection.</translation>
+    </message>
+    <message>
+      <source>El servidor no ha aceptado la clave ni la contraseña.</source>
+      <translation>The server accepted neither the key nor the password.</translation>
+    </message>
+    <message>
+      <source>El servidor no lo permite.</source>
+      <translation>The server does not allow it.</translation>
+    </message>
+    <message>
+      <source>El servidor no tiene SFTP activado.</source>
+      <translation>The server does not have SFTP enabled.</translation>
+    </message>
+    <message>
+      <source>Eliminando…</source>
+      <translation>Deleting…</translation>
+    </message>
+    <message>
+      <source>En un servidor no se pueden crear enlaces.</source>
+      <translation>Links cannot be created on a server.</translation>
+    </message>
+    <message>
+      <source>En un servidor se renombra de uno en uno.</source>
+      <translation>On a server, items are renamed one at a time.</translation>
+    </message>
+    <message>
+      <source>Es la primera vez que te conectas a «%1». Antes de seguir, comprueba que la huella de su clave es la que esperas:</source>
+      <translation>This is the first time you connect to “%1”. Before going on, check that its key fingerprint is the one you expect:</translation>
+    </message>
+    <message>
+      <source>Es un enlace a una carpeta: no se copia.</source>
+      <translation>It is a link to a folder: it is not copied.</translation>
+    </message>
+    <message>
+      <source>Escribe un nombre de equipo o una dirección válidos, sin contraseña.</source>
+      <translation>Type a valid computer name or address, without a password.</translation>
+    </message>
+    <message>
+      <source>Ese nombre no vale en el servidor.</source>
+      <translation>That name is not valid on the server.</translation>
+    </message>
+    <message>
+      <source>Eso no se puede hacer con lo de un servidor.</source>
+      <translation>That cannot be done with items on a server.</translation>
+    </message>
+    <message>
+      <source>Frase de paso</source>
+      <translation>Passphrase</translation>
+    </message>
+    <message>
+      <source>Frase de paso de la clave «%1»</source>
+      <translation>Passphrase for the key “%1”</translation>
+    </message>
+    <message>
+      <source>La clave del servidor no es la que había. Puede que se haya reinstalado, o que alguien se esté haciendo pasar por él. Si sabes que ha cambiado, borra su línea de known_hosts.</source>
+      <translation>The server's key is not the one it had. It may have been reinstalled, or someone may be impersonating it. If you know it has changed, delete its line from known_hosts.</translation>
+    </message>
+    <message>
+      <source>La contraseña se pide si hace falta y no se guarda.</source>
+      <translation>The password is asked for if needed and is not saved.</translation>
+    </message>
+    <message>
+      <source>La de entrada</source>
+      <translation>The starting one</translation>
+    </message>
+    <message>
+      <source>Las propiedades de lo que está en un servidor aún no se ven.</source>
+      <translation>Properties of items on a server cannot be shown yet.</translation>
+    </message>
+    <message>
+      <source>Lo de un servidor no se puede destacar ni etiquetar.</source>
+      <translation>Items on a server cannot be starred or tagged.</translation>
+    </message>
+    <message>
+      <source>Luna no se conecta por NFS. Con «Cliente para NFS» activado en las características de Windows, escribe la ruta como \\servidor\carpeta.</source>
+      <translation>Luna does not connect over NFS. With “Client for NFS” turned on in Windows features, type the path as \\server\folder.</translation>
+    </message>
+    <message>
+      <source>Moviendo…</source>
+      <translation>Moving…</translation>
+    </message>
+    <message>
+      <source>No ha llegado entero.</source>
+      <translation>It did not arrive whole.</translation>
+    </message>
+    <message>
+      <source>No se encuentra el equipo «%1».</source>
+      <translation>The computer “%1” cannot be found.</translation>
+    </message>
+    <message>
+      <source>No se encuentra ssh.exe. Actívalo en Windows, en «Características opcionales» &gt; «Cliente OpenSSH».</source>
+      <translation>ssh.exe was not found. Turn it on in Windows, under “Optional features” &gt; “OpenSSH Client”.</translation>
+    </message>
+    <message>
+      <source>No se ha aceptado la clave del servidor.</source>
+      <translation>The server's key was not accepted.</translation>
+    </message>
+    <message>
+      <source>No se pudo copiar</source>
+      <translation>Could not copy</translation>
+    </message>
+    <message>
+      <source>No se pudo eliminar</source>
+      <translation>Could not delete</translation>
+    </message>
+    <message>
+      <source>No se puede sustituir una carpeta por un archivo, ni al revés.</source>
+      <translation>A folder cannot be replaced with a file, or the other way round.</translation>
+    </message>
+    <message>
+      <source>Por FTP la contraseña y los archivos viajan sin cifrar.</source>
+      <translation>Over FTP the password and the files travel unencrypted.</translation>
+    </message>
+    <message>
+      <source>Por FTP no hay terminal: solo por SSH.</source>
+      <translation>There is no terminal over FTP: only over SSH.</translation>
+    </message>
+    <message>
+      <source>Puerto</source>
+      <translation>Port</translation>
+    </message>
+    <message>
+      <source>Renombrando…</source>
+      <translation>Renaming…</translation>
+    </message>
+    <message>
+      <source>Se ha perdido la conexión con el servidor.</source>
+      <translation>The connection to the server was lost.</translation>
+    </message>
+    <message>
+      <source>Servidor</source>
+      <translation>Server</translation>
+    </message>
+    <message>
+      <source>Solo se guarda en memoria, mientras Luna esté abierta.</source>
+      <translation>It is only kept in memory, while Luna is open.</translation>
+    </message>
+    <message>
+      <source>Subiendo…</source>
+      <translation>Uploading…</translation>
+    </message>
+    <message>
+      <source>Usuario</source>
+      <translation>User</translation>
+    </message>
+    <message>
+      <source>Windows no puede comprobar el certificado de «%1» (quizá lo ha firmado el propio servidor). Sigue solo si su huella es la que esperas:</source>
+      <translation>Windows cannot verify the certificate of “%1” (the server may have signed it itself). Go on only if its fingerprint is the one you expect:</translation>
+    </message>
+    <message>
+      <source>Ya existe algo con ese nombre.</source>
+      <translation>Something with that name already exists.</translation>
+    </message>
+    <message>
+      <source>Ya no existe.</source>
+      <translation>It no longer exists.</translation>
+    </message>
+    <message>
+      <source>«%1» copiado a «%2»</source>
+      <translation>“%1” copied to “%2”</translation>
+    </message>
+    <message>
+      <source>«%1» eliminado</source>
+      <translation>“%1” deleted</translation>
+    </message>
+    <message>
+      <source>«%1» es demasiado grande para la vista previa.</source>
+      <translation>“%1” is too large to preview.</translation>
+    </message>
+    <message>
+      <source>«%1» movido a «%2»</source>
+      <translation>“%1” moved to “%2”</translation>
+    </message>
+    <message>
+      <source>«%1» no acepta conexiones en el puerto %2.</source>
+      <translation>“%1” does not accept connections on port %2.</translation>
+    </message>
+    <message>
+      <source>«%1» no puede ir dentro de sí misma.</source>
+      <translation>“%1” cannot go inside itself.</translation>
+    </message>
+    <message>
+      <source>«%1» no responde.</source>
+      <translation>“%1” is not responding.</translation>
+    </message>
+    <message>
+      <source>¿Confiar en este servidor?</source>
+      <translation>Trust this server?</translation>
+    </message>
+    <message>
+      <source>¿Eliminar %1 del servidor? Allí no hay papelera: no se puede deshacer.</source>
+      <translation>Delete %1 from the server? There is no trash there: this cannot be undone.</translation>
+    </message>
+    <message>
+      <source>Abriendo el terminal…</source>
+      <translation>Opening the terminal…</translation>
+    </message>
+    <message>
+      <source>«%1» solo permite transferir archivos (SFTP): no hay terminal.</source>
+      <translation>“%1” only allows file transfers (SFTP): there is no terminal.</translation>
+    </message>
+    <message>
+      <source>«%1» no da un terminal: %2</source>
+      <translation>“%1” does not give a terminal: %2</translation>
     </message>
   </context>
 </TS>

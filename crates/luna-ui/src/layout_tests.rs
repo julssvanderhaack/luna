@@ -85,17 +85,21 @@ pub fn added(with: Vec<(String, Rect)>, without: &[(String, Rect)]) -> Vec<(Stri
 
 /// Luna abierta en `tmp\carpeta`, con los ajustes por defecto guardados en `tmp`.
 pub fn app(tmp: &std::path::Path) -> (LunaApp, egui::Context) {
+    app_with(tmp, vec![(Location::Dir(tmp.join("carpeta")), None)])
+}
+
+/// Luna arrancada con `start` (lugares y, en su caso, archivo a seleccionar: CLI-01).
+pub fn app_with(tmp: &std::path::Path, start: Vec<(Location, Option<std::path::PathBuf>)>) -> (LunaApp, egui::Context) {
     // Las variables son de todo el proceso: de una en una, que las pruebas van a la vez.
     static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     // Nunca los ajustes de verdad.
     std::env::set_var("LUNA_CONFIG_DIR", tmp.join("cfg"));
     std::env::set_var("LUNA_CACHE_DIR", tmp.join("cache"));
-    let dir = tmp.join("carpeta");
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(tmp.join("carpeta")).unwrap();
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());
-    (LunaApp::new(&cc, vec![Location::Dir(dir)]), ctx)
+    (LunaApp::new(&cc, start), ctx)
 }
 
 /// Nada se pisa (salvo un poco en los bordes).
@@ -119,11 +123,12 @@ fn ajustes_a_escala() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     // La primera opción de cada página y sección (ninguna es también el nombre de un botón).
-    let pages: [(usize, u8, &str); 8] = [
+    let pages: [(usize, u8, &str); 9] = [
         (0, 0, "Mostrar archivos ocultos"),
         (1, 0, "Tema"),
         (1, 1, "Tipografía de la interfaz"),
         (1, 2, "Redondez de las esquinas"),
+        (1, 3, "Estilo de la barra"),
         (2, 0, "Mostrar la barra lateral"),
         (3, 0, "Abrir con un solo clic"),
         (4, 0, "Mostrar miniaturas"),
@@ -165,6 +170,26 @@ fn ajustes_a_escala() {
         }
     }
     app.dialog = None;
+}
+
+/// CLI-01 en la ventana: un archivo dado abre su carpeta con él seleccionado.
+#[test]
+fn cli_un_archivo_abre_su_carpeta_seleccionado() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("carpeta");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("elegido.txt");
+    std::fs::write(&file, b"x").unwrap();
+    let (mut app, ctx) = app_with(tmp.path(), vec![(Location::Dir(dir), Some(file.clone()))]);
+    let key = luna_core::places::path_key(&file);
+    for _ in 0..200 {
+        draw(&mut app, &ctx, vec2(900.0, 600.0));
+        if app.pane().selected.contains(&key) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(app.pane().selected.contains(&key), "el archivo dado queda seleccionado: {:?}", app.pane().selected);
 }
 
 #[test]

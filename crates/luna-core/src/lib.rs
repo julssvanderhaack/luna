@@ -7,6 +7,7 @@
 pub mod bg;
 pub mod collate;
 pub mod entry;
+pub mod expiry;
 pub mod format;
 pub mod i18n;
 pub mod ini;
@@ -15,6 +16,7 @@ pub mod mime;
 pub mod names;
 pub mod ops;
 pub mod places;
+pub mod remote;
 pub mod search;
 pub mod settings;
 pub mod undo;

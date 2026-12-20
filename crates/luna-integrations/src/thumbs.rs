@@ -10,7 +10,7 @@ use luna_platform::ImageMode;
 use resvg::tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
 use std::cmp::Ordering;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use ttf_parser::{name_id, Face};
 
 /// Lo que se lee, como mucho, de una portada, y cuántas entradas del comprimido se miran.
@@ -33,11 +33,18 @@ pub fn is_book(mime: &str) -> bool {
 pub fn make(path: &Path, mime: &str, side: u32, local: bool, task: &Task) -> Option<RgbaImage> {
     let class = class_of(mime);
     let special = is_comic(mime) || is_book(mime) || class == FileClass::Font;
+    let root = luna_platform::thumbnail_cache_dir();
     if special && local {
+        if let Some(img) = root.as_deref().and_then(|r| cache_get(r, path, side)) {
+            return Some(img);
+        }
         let made = match class {
             FileClass::Font => font_sample(path, side),
             _ => cover(path, mime, task).and_then(|bytes| picture(&bytes, side)),
         };
+        if let (Some(r), Some(img)) = (root.as_deref(), &made) {
+            cache_put(r, path, side, img);
+        }
         if made.is_some() {
             return made;
         }
@@ -49,11 +56,69 @@ pub fn make(path: &Path, mime: &str, side: u32, local: bool, task: &Task) -> Opt
     if !local || task.is_cancelled() {
         return None;
     }
-    match class {
+    if let Some(img) = root.as_deref().and_then(|r| cache_get(r, path, side)) {
+        return Some(img);
+    }
+    let made = match class {
         FileClass::Image => images::open(path, (side, side)).map(|s| s.image),
         _ if mime == "application/pdf" => luna_platform::pdf_page(path, 0, (side, side)).and_then(|p| from(p.image)),
         _ if office::is_office(mime) => office::thumbnail(path).map(|i| reduced(i.into(), side)),
         _ => None,
+    };
+    if let (Some(r), Some(img)) = (root.as_deref(), &made) {
+        cache_put(r, path, side, img);
+    }
+    made
+}
+
+/// La segunda de modificación, como la clave de la caché (THB-04): si el archivo cambia, cambia el nombre.
+fn mtime_of(path: &Path) -> Option<i64> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => Some(d.as_secs() as i64),
+        Err(e) => Some(-(e.duration().as_secs() as i64)),
+    }
+}
+
+/// El fichero de la caché: md5 de la ruta (sin distinguir mayúsculas, como compara
+/// Windows), la modificación y el lado pedido.
+fn cache_file(root: &Path, path: &Path, mtime: i64, side: u32) -> PathBuf {
+    use md5::Digest as _;
+    let mut h = md5::Md5::new();
+    h.update(luna_core::places::path_key(path).as_bytes());
+    root.join(format!("{:x}_{mtime}_{side}.png", h.finalize()))
+}
+
+/// La miniatura ya hecha, si sigue valiendo para este archivo.
+fn cache_get(root: &Path, path: &Path, side: u32) -> Option<RgbaImage> {
+    let file = cache_file(root, path, mtime_of(path)?, side);
+    let mut r = image::ImageReader::open(&file).ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(256 << 20);
+    r.limits(limits);
+    Some(reduced(r.decode().ok()?, side))
+}
+
+/// Guarda la miniatura recién hecha (temporal y renombrar: nadie ve una a medias).
+fn cache_put(root: &Path, path: &Path, side: u32, img: &RgbaImage) {
+    let Some(mtime) = mtime_of(path) else { return };
+    if std::fs::create_dir_all(root).is_err() {
+        return;
+    }
+    let file = cache_file(root, path, mtime, side);
+    if file.exists() {
+        return;
+    }
+    use image::ImageEncoder as _;
+    let mut buf = Vec::new();
+    let enc = image::codecs::png::PngEncoder::new(&mut buf);
+    if enc.write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8).is_err() {
+        return;
+    }
+    let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+    if std::fs::write(&tmp, &buf).is_ok() {
+        let _ = std::fs::rename(&tmp, &file);
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -188,7 +253,9 @@ fn unescape(s: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 
 /// «Aa» y su nombre, escritos con él, en una tarjeta clara (THB-24).
-fn font_sample(path: &Path, side: u32) -> Option<RgbaImage> {
+/// La muestra de un tipo de letra: sus iniciales grandes y el nombre de la familia (THB-24).
+/// Pública también para la vista previa (PRV), que la enseña a mayor tamaño.
+pub fn font_sample(path: &Path, side: u32) -> Option<RgbaImage> {
     let path = luna_platform::long_path(path);
     if std::fs::metadata(&path).ok()?.len() > FONT {
         return None;
@@ -468,5 +535,23 @@ mod tests {
         assert!(make(&p, "application/vnd.oasis.opendocument.text", 96, true, &Task::default()).is_some());
         let p = zipped(d.path(), "b.cbz", &[("1.png", &png(RED))]);
         assert!(make(&p, "application/vnd.comicbook+zip", 96, false, &Task::default()).is_none());
+    }
+
+    /// La caché guarda y devuelve la misma miniatura; otra modificación, otro nombre.
+    #[test]
+    fn la_cache_guarda_y_devuelve() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("a.txt");
+        std::fs::write(&src, b"hola").unwrap();
+        let root = d.path().join("cache");
+        let mtime = mtime_of(&src).unwrap();
+        assert_ne!(cache_file(&root, &src, mtime, 96), cache_file(&root, &src, mtime + 1, 96));
+        assert_ne!(cache_file(&root, &src, mtime, 96), cache_file(&root, &src, mtime, 48));
+        assert!(cache_get(&root, &src, 96).is_none());
+        let img = RgbaImage::from_pixel(4, 3, image::Rgba([200u8, 10, 30, 255]));
+        cache_put(&root, &src, 96, &img);
+        let got = cache_get(&root, &src, 96).expect("recién guardada");
+        assert_eq!((got.width(), got.height()), (4, 3));
+        assert_eq!(got.get_pixel(1, 1).0, [200, 10, 30, 255]);
     }
 }

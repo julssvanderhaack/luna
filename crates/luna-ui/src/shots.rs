@@ -123,10 +123,14 @@ impl Shot {
             "fotos/", "fotos/playa.jpg", "proyecto/", "proyecto/src/", "proyecto/src/main.rs", "proyecto/Cargo.toml", ".oculta/", "informe.pdf", "notas.md", "main.rs", "app.py", "índice.html",
             "datos.json", "copia.zip", "canción.mp3", "foto.png", "hoja.xlsx", "carta.docx", "instalar.ps1", "Makefile", ".gitignore", "lista de la compra de la semana que viene.txt",
         ];
-        let mut w = Win::new(&files);
+        let w = Win::new(&files);
         for (name, text) in [("notas.md", "# Notas\n\nEl puerto es el 8080\nCambiar el puerto mañana\n"), ("main.rs", "fn main() {\n    let puerto = 8080;\n}\n"), ("app.py", "puerto = 8080\nprint(puerto)\n")] {
             std::fs::write(w.tmp.path().join("carpeta").join(name), text).unwrap();
         }
+        Shot::of(dir, w, theme, size)
+    }
+
+    fn of(dir: &Path, mut w: Win, theme: &str, size: (f32, f32)) -> Shot {
         w.ctx.set_pixels_per_point(SCALE);
         w.canvas = Some(Canvas::default());
         w.size = vec2(size.0, size.1);
@@ -229,7 +233,7 @@ fn capturas() {
             let mut s = Shot::new(&dir, theme, wide);
             s.w.app.kf.home = s.w.tmp.path().join("carpeta");
             let inside = s.w.app.kf.home.join("proyecto");
-            s.w.app.bookmarks.add(&inside);
+            s.w.app.change_bookmarks(|b| b.add(&inside));
             s.w.app.apply(&s.w.ctx.clone(), Action::Jump);
             s.rest();
             s.w.write("r");
@@ -576,7 +580,7 @@ fn capturas() {
             let rights = |args: &[&str]| assert!(luna_platform::hidden_command("icacls").arg(root.join("proyecto")).args(args).output().unwrap().status.success());
             rights(&["/deny", "*S-1-1-0:(RD)"]);
             s.w.app.apply(&s.w.ctx.clone(), Action::Refresh);
-            luna_core::places::set_tag(&mut s.w.app.s, &[root.join("app.py")], Some(3));
+            s.w.app.change_shared_lists(|st| luna_core::places::set_tag(st, &[root.join("app.py")], Some(3)));
             s.w.pick("aventuras.cbz");
             let at = s.find("app.py");
             s.hover(at);
@@ -723,6 +727,47 @@ fn capturas() {
             s.w.app.s.window_buttons = key.to_string();
             s.hover(pos2(680.0, 20.0));
             s.save(&format!("botones-{key}"));
+        }
+    }
+    // Los servidores (L18 y L19), contra el `sftp-server` de Git.
+    let files = ["copias/", "fotos/", "proyectos/", "apuntes.md", "backup.tar.gz", "informe.pdf", "lista.txt", ".bashrc"];
+    if want("L18-servidor") {
+        if let Some((w, _dir)) = crate::remote_tests::server(&files) {
+            use luna_platform::discover::{Announce, Found};
+            let mut s = Shot::of(&dir, w, "Retro 82", (1100.0, 900.0));
+            let found = Found { name: "Luna en Pixel 8".into(), host: "pixel.local".into(), address: Some("192.168.1.20".into()), port: 2222, txt: vec![("user".into(), "ana".into())] };
+            s.w.app.nearby.news(Announce::Up(found), "este");
+            crate::remote_tests::connect(&mut s.w);
+            s.click("apuntes.md");
+            s.save("L18-servidor");
+        }
+    }
+    if want("L18-conectar") {
+        let mut s = Shot::new(&dir, "Retro 82", (1100.0, 760.0));
+        s.w.app.network_command(crate::network::Command::Dialog);
+        s.rest();
+        s.click("SFTP (SSH)");
+        s.rest();
+        s.w.write("servidor.local");
+        s.save("L18-conectar-sftp");
+    }
+    for (name, prompt) in [
+        ("L18-confiar", "The authenticity of host 'equipo' can't be established.\nED25519 key fingerprint is SHA256:q1Yw0b3WQv8hXb4nJm2cT9sKfLr7dEaP5oUiZyVxNkM.\nAre you sure you want to continue connecting (yes/no/[fingerprint])?"),
+        ("L18-contrasena", "prueba@equipo's password:"),
+    ] {
+        if want(name) {
+            if let Some((w, _dir)) = crate::remote_tests::server(&files) {
+                let mut s = Shot::of(&dir, w, "Retro 82", wide);
+                let prompt = prompt.to_owned();
+                s.w.app.servers.connector = std::sync::Arc::new(move |_, mut ask| {
+                    ask(&prompt);
+                    Err(luna_integrations::remote::ConnectError::Cancelled)
+                });
+                s.w.app.connect_server(crate::remote_tests::address(), false);
+                s.w.until("que pregunte", |a| a.dialog.is_some());
+                s.save(name);
+                s.w.press(Key::Escape, Modifiers::NONE);
+            }
         }
     }
 }

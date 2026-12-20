@@ -41,7 +41,13 @@ impl LunaApp {
                 m.sep();
                 group = d.group;
             }
-            if m.item_tip(&d.label, &d.path.to_string_lossy()) {
+            // ICO-24: el icono del sitio, como en la barra lateral, no una carpeta genérica.
+            let dest = d.path.clone();
+            let kf = &self.kf;
+            if m.item_tip_painted(&d.label, &d.path.to_string_lossy(), &move |painter, rect, _fg| {
+                let icon = crate::sidebar::place_icon(&Location::Dir(dest.clone()), kf);
+                crate::lineicons::draw(painter, rect.center(), rect.width(), icon, _fg);
+            }) {
                 acts.push(Action::Transfer { moving, dest: d.path.clone() });
             }
         }
@@ -115,8 +121,7 @@ impl LunaApp {
             self.errors(title, vec![trf("No se puede meter «%1» dentro de sí misma.", &[&name])]);
             return;
         }
-        places::add_transfer_recent(&mut self.s, &dest);
-        self.touch_settings();
+        self.change_shared_lists(|s| places::add_transfer_recent(s, &dest));
         let what = if moving { tr("Moviendo") } else { tr("Copiando") };
         self.set_status(trf("%1 %2 elemento(s) a %3", &[&what, &paths.len().to_string(), &display_name(&Location::Dir(dest.clone()), &self.kf)]));
         self.run_job(JobSpec::new(if moving { JobKind::Move(dest) } else { JobKind::Copy(dest) }, paths));

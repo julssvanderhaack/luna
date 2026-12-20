@@ -17,6 +17,16 @@ impl Ini {
         std::fs::read_to_string(path).map(|s| Ini::parse(&s)).unwrap_or_default()
     }
 
+    /// Como `load`, pero si el fichero existe y no se puede leer, da error: así no se escribe
+    /// por encima lo que no se ha visto (L01).
+    pub fn read(path: &Path) -> std::io::Result<Ini> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(Ini::parse(&text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Ini::default()),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn parse(text: &str) -> Ini {
         let mut ini = Ini::default();
         let mut cur = "General".to_string();

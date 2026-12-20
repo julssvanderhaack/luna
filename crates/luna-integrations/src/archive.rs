@@ -10,6 +10,7 @@
 //!   `..` hacen que se rechace el comprimido entero (ARC-02, Windows).
 
 use crate::exec;
+use crate::links::{self, Left, Links};
 use crate::tarball::{self, Metered, Packing};
 use luna_core::bg::Task;
 use luna_core::i18n::{tr, trf};
@@ -65,8 +66,11 @@ impl Format {
 pub struct Extracted {
     /// La carpeta nueva (o el archivo, si era uno suelto comprimido).
     pub path: PathBuf,
-    /// Cuántas cosas no se pueden guardar en Windows (enlaces, dispositivos).
+    /// Cuántas cosas no se pueden guardar en Windows (enlaces que no se pueden recrear,
+    /// dispositivos).
     pub skipped: usize,
+    /// Cuántos enlaces han salido como una unión, un enlace duro o una copia.
+    pub replaced: usize,
 }
 
 /// Tope de entradas al listar (ARC-03).
@@ -208,22 +212,27 @@ pub(crate) fn safe_relative(raw: &str) -> Result<Option<PathBuf>, String> {
             ".." => return Err(raw.to_string()),
             _ => {}
         }
-        let mut c: String = comp
-            .chars()
-            .map(|ch| if (ch as u32) < 32 || "<>:\"|?*".contains(ch) { '_' } else { ch })
-            .collect();
-        // Windows quita los puntos y espacios finales: se cambian para no perder el nombre.
-        let keep = c.trim_end_matches(['.', ' ']).len();
-        if keep < c.len() {
-            c = format!("{}{}", &c[..keep], "_".repeat(c.len() - keep));
-        }
-        let stem = c.split('.').next().unwrap_or("");
-        if reserved(stem.trim_end()) {
-            c.insert(0, '_');
-        }
-        out.push(c);
+        out.push(safe_name(comp));
     }
     Ok(if out.as_os_str().is_empty() { None } else { Some(out) })
+}
+
+/// Un nombre de una ruta, como se puede guardar en Windows.
+pub(crate) fn safe_name(comp: &str) -> String {
+    let mut c: String = comp
+        .chars()
+        .map(|ch| if (ch as u32) < 32 || "<>:\"|?*".contains(ch) { '_' } else { ch })
+        .collect();
+    // Windows quita los puntos y espacios finales: se cambian para no perder el nombre.
+    let keep = c.trim_end_matches(['.', ' ']).len();
+    if keep < c.len() {
+        c = format!("{}{}", &c[..keep], "_".repeat(c.len() - keep));
+    }
+    let stem = c.split('.').next().unwrap_or("");
+    if reserved(stem.trim_end()) {
+        c.insert(0, '_');
+    }
+    c
 }
 
 /// El nombre de lo que sale: el del comprimido sin su extensión (ARC-22).
@@ -260,14 +269,7 @@ impl<'a> Out<'a> {
             let text = tarball::why(task, &e);
             if task.is_cancelled() { text } else { format!("{}: {text}", rel.display()) }
         };
-        let target = self.dest.join(rel);
-        let parent = target.parent().unwrap_or(self.dest).to_path_buf();
-        fs::create_dir_all(luna_platform::long_path(&parent)).map_err(fail)?;
-        let mut long = luna_platform::long_path(&target);
-        if long.exists() {
-            let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            long = luna_platform::long_path(&parent.join(luna_core::names::unique_name(&parent, &name)));
-        }
+        let long = self.room(rel).map_err(fail)?;
         let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&long).map_err(fail)?;
         loop {
             if task.is_cancelled() {
@@ -283,6 +285,26 @@ impl<'a> Out<'a> {
             let _ = out.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime as u64));
         }
         Ok(long)
+    }
+
+    /// Deja en `rel` otro nombre del archivo `from` (un enlace duro). Devuelve dónde ha quedado, o
+    /// nada si el disco no sabe de eso.
+    pub fn hard_link(&mut self, rel: &Path, from: &Path) -> Option<PathBuf> {
+        let long = self.room(rel).ok()?;
+        fs::hard_link(from, &long).is_ok().then_some(long)
+    }
+
+    /// El sitio de `rel`, con sus carpetas hechas y sin pisar nada.
+    fn room(&self, rel: &Path) -> std::io::Result<PathBuf> {
+        let target = self.dest.join(rel);
+        let parent = target.parent().unwrap_or(self.dest).to_path_buf();
+        fs::create_dir_all(luna_platform::long_path(&parent))?;
+        let long = luna_platform::long_path(&target);
+        if !long.exists() {
+            return Ok(long);
+        }
+        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(luna_platform::long_path(&parent.join(luna_core::names::unique_name(&parent, &name))))
     }
 }
 
@@ -638,15 +660,20 @@ fn error_text(out: &exec::Captured) -> String {
 /// Extrae en una carpeta nueva junto al comprimido (nombre sin repetir). Si algo falla, no queda
 /// nada a medias.
 pub fn extract(path: &Path, task: &Task) -> Result<Extracted, String> {
-    let (k, _) = kind(path).ok_or_else(|| tr("No es un comprimido conocido."))?;
     let parent = path.parent().ok_or_else(|| tr("No es un comprimido conocido."))?;
+    extract_into(path, parent, task)
+}
+
+/// Como [`extract`], pero la carpeta nueva se crea dentro de `parent`.
+pub fn extract_into(path: &Path, parent: &Path, task: &Task) -> Result<Extracted, String> {
+    let (k, _) = kind(path).ok_or_else(|| tr("No es un comprimido conocido."))?;
     let name = out_name(path);
     let (at, res) = if k == Kind::Single {
         // Uno suelto: sale el archivo, sin carpeta.
         let at = parent.join(luna_core::names::unique_name(parent, &name));
         let res = open_tar(path, task).and_then(|r| {
             let mut r = tarball::decoder(r).map_err(|e| tarball::why(task, &e))?;
-            Out::new(parent).file(Path::new(at.file_name().unwrap_or_default()), &mut r, single_time(path), task).map(|_| 0)
+            Out::new(parent).file(Path::new(at.file_name().unwrap_or_default()), &mut r, single_time(path), task).map(|_| Left::default())
         });
         (at, res)
     } else {
@@ -654,17 +681,17 @@ pub fn extract(path: &Path, task: &Task) -> Result<Extracted, String> {
         let res = match k {
             Kind::Zip => extract_zip(path, &dest, task),
             Kind::Tar => open_tar(path, task).and_then(|r| tarball::unpack(r, &dest, task)),
-            _ => extract_external(path, &dest, task).map(|()| 0),
+            _ => extract_external(path, &dest, task),
         };
         (dest, res)
     };
     let long = luna_platform::long_path(&at);
     match res {
-        Ok(skipped) => {
+        Ok(left) => {
             if let Some(m) = web_mark(path) {
                 set_web_mark(&long, &m);
             }
-            Ok(Extracted { path: at, skipped })
+            Ok(Extracted { path: at, skipped: left.skipped, replaced: left.replaced })
         }
         Err(e) => {
             // Lo creado es solo nuestro: no se deja una extracción a medias.
@@ -691,11 +718,11 @@ fn create_unique_dir(parent: &Path, base: &str) -> Result<PathBuf, String> {
     Err(if last.is_empty() { tr("No se pudo crear la carpeta de destino.") } else { last })
 }
 
-fn extract_zip(path: &Path, dest: &Path, task: &Task) -> Result<usize, String> {
+fn extract_zip(path: &Path, dest: &Path, task: &Task) -> Result<Left, String> {
     let mut z = open_zip(path)?;
     // Primera pasada: comprobar todas las rutas antes de escribir nada.
     let mut plan = Vec::with_capacity(z.len());
-    let (mut total, mut skipped) = (0, 0);
+    let (mut total, mut linked) = (0, Vec::new());
     for i in 0..z.len() {
         let f = z.by_index_raw(i).map_err(|e| zip_error(&e))?;
         let rel = safe_relative(&zip_name(f.name_raw())).map_err(|p| dangerous(&p))?;
@@ -703,9 +730,9 @@ fn extract_zip(path: &Path, dest: &Path, task: &Task) -> Result<usize, String> {
             return Err(locked());
         }
         let Some(rel) = rel else { continue };
-        // Los enlaces simbólicos no se recrean (podrían apuntar fuera).
+        // Los enlaces, al final, cuando ya está aquello a lo que llevan.
         if f.is_symlink() {
-            skipped += 1;
+            linked.push((i, rel));
             continue;
         }
         total += f.size();
@@ -731,15 +758,22 @@ fn extract_zip(path: &Path, dest: &Path, task: &Task) -> Result<usize, String> {
                     let dir = e.file_type().is_ok_and(|t| t.is_dir());
                     let _ = if dir { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) };
                 }
-                return extract_external(path, dest, task).map(|()| 0);
+                return extract_external(path, dest, task);
             }
             Err(e) => return Err(zip_error(&e)),
         }
     }
-    Ok(skipped)
+    // Lo que dice un enlace en un zip es su contenido.
+    let mut links = Links::default();
+    for (i, rel) in linked {
+        let mut target = String::new();
+        z.by_index(i).map_err(|e| zip_error(&e))?.take(4096).read_to_string(&mut target).map_err(|e| tarball::why(task, &e))?;
+        links.add(&rel, &target);
+    }
+    Ok(links.create(dest, &luna_platform::symlink))
 }
 
-fn extract_external(path: &Path, dest: &Path, task: &Task) -> Result<(), String> {
+fn extract_external(path: &Path, dest: &Path, task: &Task) -> Result<Left, String> {
     // Se lista antes para rechazar rutas peligrosas (bsdtar y 7-Zip también se protegen,
     // pero no se confía solo en ellos).
     let tool = tool()?;
@@ -759,7 +793,9 @@ fn extract_external(path: &Path, dest: &Path, task: &Task) -> Result<(), String>
             c.current_dir(dest).arg("-xf").arg(path);
         }
     }
-    run_tool(c, task, &tr("Error al extraer"))
+    run_tool(c, task, &tr("Error al extraer"))?;
+    // Los enlaces los ha creado el otro programa: ninguno puede salirse de la carpeta.
+    Ok(Left { skipped: links::prune(dest), replaced: 0 })
 }
 
 /// Ejecuta el programa hasta el final, o hasta que se cancele. 7-Zip va diciendo el porcentaje.
@@ -968,9 +1004,12 @@ fn short_hash(s: &str) -> u64 {
 
 /// Comprime `paths` (todos de la misma carpeta) en `dest`.
 ///
+/// Un enlace a algo que también va dentro se guarda como enlace. Devuelve cuántos se han quedado
+/// fuera: los que llevan a una carpeta de otro sitio o a nada.
+///
 /// Nunca sobrescribe: si `dest` ya existe da error. Se escribe en un temporal junto a `dest` y se
 /// renombra al final, así un fallo o una cancelación no dejan un comprimido a medias.
-pub fn compress(paths: &[PathBuf], dest: &Path, format: Format, task: &Task) -> Result<(), String> {
+pub fn compress(paths: &[PathBuf], dest: &Path, format: Format, task: &Task) -> Result<usize, String> {
     let parent = common_parent(paths)?;
     if dest.exists() {
         return Err(trf("Ya existe «%1».", &[&dest.file_name().unwrap_or_default().to_string_lossy()]));
@@ -979,18 +1018,20 @@ pub fn compress(paths: &[PathBuf], dest: &Path, format: Format, task: &Task) -> 
     // El temporal conserva la extensión: 7-Zip elige el formato por ella.
     let tmp = dest_dir.join(format!(".luna-{}-{:x}.{}", std::process::id(), short_hash(&dest.to_string_lossy()), format.extension()));
     let _ = fs::remove_file(&tmp);
-    let packed = |p: Packing| -> Result<(), String> {
+    let packed = |p: Packing| -> Result<usize, String> {
         task.set_total(tarball::measure(paths, &parent, task)?);
-        tarball::encode(p, create(&tmp)?, |w| tarball::pack(paths, &parent, Some(&tmp), w, task))
+        let mut left = 0;
+        tarball::encode(p, create(&tmp)?, |w| tarball::pack(paths, &parent, Some(&tmp), w, task).map(|n| left = n))?;
+        Ok(left)
     };
     let res = match format {
         Format::Zip => compress_zip(paths, &parent, &tmp, task),
-        Format::SevenZ => compress_7z(paths, &parent, &tmp, task),
+        Format::SevenZ => compress_7z(paths, &parent, &tmp, task).map(|()| 0),
         Format::TarGz => packed(Packing::Gz),
         Format::TarXz => packed(Packing::Xz),
         Format::TarZst => packed(Packing::Zst),
     };
-    let res = res.and_then(|()| luna_platform::rename_noreplace(&tmp, dest).map_err(|e| luna_platform::io_error_text(&e)));
+    let res = res.and_then(|left| luna_platform::rename_noreplace(&tmp, dest).map(|()| left).map_err(|e| luna_platform::io_error_text(&e)));
     if res.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -1022,14 +1063,17 @@ fn to_zip_time(t: std::time::SystemTime) -> zip::DateTime {
     zip::DateTime::try_from(local.naive_local()).unwrap_or_default()
 }
 
-fn compress_zip(paths: &[PathBuf], parent: &Path, tmp: &Path, task: &Task) -> Result<(), String> {
+fn compress_zip(paths: &[PathBuf], parent: &Path, tmp: &Path, task: &Task) -> Result<usize, String> {
     use zip::write::SimpleFileOptions;
     task.set_total(tarball::measure(paths, parent, task)?);
     let mut w = zip::ZipWriter::new(create(tmp)?);
     let mut buf = vec![0u8; 64 * 1024];
-    tarball::walk(paths, parent, Some(tmp), task, |item| {
+    let left = tarball::walk(paths, parent, Some(tmp), task, |item| {
         let name = item.name;
         let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).last_modified_time(to_zip_time(item.modified));
+        if let Some(to) = &item.link {
+            return w.add_symlink(name, to.as_str(), opts).map_err(|e| zip_error(&e));
+        }
         let Some(size) = item.size else { return w.add_directory(format!("{name}/"), opts).map_err(|e| zip_error(&e)) };
         let fail = |e: std::io::Error| if task.is_cancelled() { cancelled() } else { format!("{name}: {}", luna_platform::io_error_text(&e)) };
         let mut src = Metered { inner: fs::File::open(&item.path).map_err(fail)?, task, quiet: false };
@@ -1043,7 +1087,8 @@ fn compress_zip(paths: &[PathBuf], parent: &Path, tmp: &Path, task: &Task) -> Re
         }
     })?;
     let mut inner = w.finish().map_err(|e| zip_error(&e))?;
-    inner.flush().map_err(|e| luna_platform::io_error_text(&e))
+    inner.flush().map_err(|e| luna_platform::io_error_text(&e))?;
+    Ok(left)
 }
 
 #[cfg(test)]

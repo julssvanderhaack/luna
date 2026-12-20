@@ -438,6 +438,7 @@ impl LunaApp {
                 self.reload_soon();
             }
             Ok(None) => {}
+            Err(why) if self.ask_admin_rename(&old, &name, &why) => {}
             Err(why) if closed => self.errors(tr("No se pudo renombrar"), vec![why]),
             Err(why) => self.props[i].refused = why,
         }

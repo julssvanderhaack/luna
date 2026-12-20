@@ -331,7 +331,7 @@ fn encrypt_to(paths: &[PathBuf], name: &str, mode: &Mode, task: &Task) -> Result
     task.set_total(tarball::measure(paths, &parent, task)?);
     let single = (paths.len() == 1 && paths[0].is_file()).then(|| &paths[0]);
     let write = |w: &mut dyn Write| -> Result<(), String> {
-        let Some(file) = single else { return tarball::pack(paths, &parent, Some(&out), w, task) };
+        let Some(file) = single else { return tarball::pack(paths, &parent, Some(&out), w, task).map(|_| ()) };
         let fail = |e: std::io::Error| tarball::why(task, &e);
         let src = std::fs::File::open(luna_platform::long_path(file)).map_err(fail)?;
         std::io::copy(&mut Metered { inner: src, task, quiet: false }, w).map(|_| ()).map_err(fail)

@@ -2,7 +2,7 @@
 //! dividida, modo de vista y terminal), lo que está en marcha, un punto con el estado de la
 //! carpeta y lo seleccionado; y a la derecha, el sitio que queda en el disco.
 
-use crate::app::{Action, Dialog, LunaApp};
+use crate::app::{Action, Dialog, LunaApp, Tone};
 use crate::chores::Load;
 use crate::lineicons::{self, Icon};
 use crate::menus;
@@ -137,10 +137,14 @@ impl LunaApp {
 
         // Verde, al día; amarillo, leyendo o trabajando; rojo, no se puede leer.
         let p = self.pane();
+        // Lo que ha salido bien, en verde; lo que se ha tirado, en naranja.
+        let tone = if self.status.is_some() { self.status_tone } else { Tone::Plain };
         let dot = if p.error.is_some() {
             pal.red
         } else if p.loading || !jobs.is_empty() {
             pal.yellow
+        } else if tone == Tone::Warn {
+            pal.orange
         } else {
             pal.green
         };
@@ -150,7 +154,12 @@ impl LunaApp {
         ui.painter().circle_filled(pos2(x, y), 4.0, dot);
         x += 14.0;
         let (state, detail) = self.state_text(ui.ctx());
-        let (w, _) = line(ui.painter(), pos2(x, y), right - x, &state, lk.bold(1.0), lk.fg);
+        let color = match tone {
+            Tone::Plain => lk.fg,
+            Tone::Good => pal.green,
+            Tone::Warn => pal.orange,
+        };
+        let (w, _) = line(ui.painter(), pos2(x, y), right - x, &state, lk.bold(1.0), color);
         x += w + 18.0;
         if right - x > 40.0 && !detail.is_empty() {
             line(ui.painter(), pos2(x, y), right - x, &detail, lk.font(1.0), lk.muted);

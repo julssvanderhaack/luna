@@ -8,21 +8,28 @@ use crate::menus::{self, Menu};
 use crate::theme::{alpha, ink_on, mix};
 use crate::widgets::{flat_button, line, text_w, Look};
 use crate::winbtn::{self, Btn};
-use egui::{pos2, vec2, Align2, Color32, Id, Popup, Rect, Sense, Ui, Vec2, ViewportCommand};
+use egui::{pos2, vec2, Align2, Color32, Id, Popup, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportCommand};
 use luna_core::i18n::tr;
 use luna_core::Location;
 
 /// Entre una pestaña y la siguiente.
 const TAB_GAP: f32 = 5.0;
 
-/// El alto de la barra de arriba.
-pub fn bar_height(lk: &Look) -> f32 {
-    (lk.size * 2.9).round().max(42.0)
+/// El alto de la barra de arriba (`large`: con los iconos grandes).
+pub fn bar_height(lk: &Look, large: bool) -> f32 {
+    if large { (lk.size * 3.3).round().max(46.0) } else { (lk.size * 2.9).round().max(42.0) }
 }
 
 /// El alto de la fila de las pestañas.
 pub fn tabs_height(lk: &Look) -> f32 {
     (lk.size * 2.7).round()
+}
+
+/// El clic derecho abre el menú de la cabecera (WIN-31).
+fn ask_menu(resp: &Response, acts: &mut Vec<Action>) {
+    if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()) {
+        acts.push(Action::HeaderMenu(at));
+    }
 }
 
 /// La fila de las pestañas cuando no caben todas.
@@ -31,24 +38,47 @@ pub struct TabScroll {
     offset: f32,
     /// La última que se ha llevado a la vista (la identifica su primer panel).
     shown: u64,
+    drag: Option<TabDrag>,
+}
+
+/// La pestaña que se está llevando a otro sitio de la fila (L09).
+#[derive(Clone, Copy)]
+struct TabDrag {
+    /// Su primer panel, que la identifica.
+    pane: u64,
+    /// Por dónde se cogió, desde su borde izquierdo.
+    grab: f32,
+}
+
+/// Dónde empieza cada pestaña si van seguidas.
+fn starts_of(widths: &[f32]) -> Vec<f32> {
+    widths
+        .iter()
+        .scan(0.0, |at, w| {
+            let start = *at;
+            *at += w + TAB_GAP;
+            Some(start)
+        })
+        .collect()
 }
 
 impl LunaApp {
     /// Arrastrar una zona libre de la cabecera mueve la ventana; el doble clic la maximiza.
-    fn title_area(&self, ui: &Ui, r: Rect, id: &str, maximized: bool) {
+    fn title_area(&self, ui: &Ui, r: Rect, id: &str, maximized: bool) -> Response {
         let resp = ui.interact(r, Id::unique(id), Sense::click_and_drag());
         if resp.double_clicked() {
             ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
         } else if resp.drag_started_by(egui::PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
+        resp
     }
 
     pub fn top_bar(&mut self, ui: &mut Ui, bar: Rect, acts: &mut Vec<Action>) {
         let lk = self.look();
         let ctx = ui.ctx().clone();
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        self.title_area(ui, bar, "barra-titulo", maximized);
+        ask_menu(&self.title_area(ui, bar, "barra-titulo", maximized), acts);
         let style = winbtn::Style::from_key(&self.s.window_buttons);
         match winbtn::window_buttons(ui, bar, style, &lk, maximized) {
             Some(Btn::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
@@ -58,57 +88,89 @@ impl LunaApp {
         }
 
         let h = (bar.height() - 10.0).round();
-        let tool_w = (h * 1.2).round();
+        let size = self.s.toolbar_icon_size.clamp(0, 2) as usize;
+        let (icon_w, tool_w) = (lk.size * [1.0, 1.2, 1.5][size], (h * [1.05, 1.2, 1.3][size]).round());
         // El icono de Luna y «Luna ▾»; en una ventana estrecha, sin el nombre.
         let named = bar.width() >= 560.0 * lk.k();
         let logo_w = h + 6.0 + if named { text_w(ui, "Luna", lk.bold(1.08)) + 8.0 } else { 0.0 } + 22.0;
-        let width = |it: &str| match it {
-            "menu" => logo_w,
-            "|" => TAB_GAP,
-            _ => tool_w,
+        let names = [("back", tr("Atrás")), ("forward", tr("Adelante")), ("up", tr("Subir")), ("search", tr("Buscar"))];
+        let name = |it: &str| names.iter().find(|n| n.0 == it).map(|n| n.1.as_str()).unwrap_or_default();
+        let texts_w = names.each_ref().map(|n| text_w(ui, &n.1, lk.font(1.0)));
+        let width = |it: &str, texts: bool| match names.iter().position(|n| n.0 == it) {
+            Some(i) if texts => (icon_w + texts_w[i] + 29.0).round(),
+            Some(_) => tool_w,
+            None if it == "menu" => logo_w,
+            None => TAB_GAP,
         };
+        // Juntos: los botones de un grupo van pegados, en una pastilla.
+        let joined = self.s.toolbar_style == 2;
+        let together = |a: &String, b: &String| !name(a).is_empty() && !name(b).is_empty();
+        let gap = |a: &String, b: &String| if joined && together(a, b) { 0.0 } else { 3.0 };
         let known = ["menu", "|", "back", "forward", "up", "path", "search"];
         let mut items: Vec<String> = self.s.toolbar_layout.iter().filter(|x| known.contains(&x.as_str())).cloned().collect();
-        // La ruta se queda con lo que dejan los demás; si es poco, se van los botones que están
-        // también en otro sitio.
+        // La ruta se queda con lo que dejan los demás; si es poco, se van primero los textos y
+        // luego los botones que están también en otro sitio.
         let (left, right) = (bar.left() + 6.0, bar.right() - style.width() - 8.0);
-        let path_room = |items: &[String]| {
-            let others: f32 = items.iter().filter(|x| *x != "path").map(|x| width(x)).sum();
-            right - left - others - 3.0 * items.len().saturating_sub(1) as f32
+        let path_room = |items: &[String], texts: bool| {
+            let others: f32 = items.iter().filter(|x| *x != "path").map(|x| width(x, texts)).sum();
+            right - left - others - items.windows(2).map(|w| gap(&w[0], &w[1])).sum::<f32>()
         };
+        let enough = 200.0 * lk.k().min(1.5);
+        let texts = self.s.toolbar_style == 1 && bar.width() >= 720.0 * lk.k() && path_room(&items, true) >= enough;
         for extra in ["search", "up", "forward", "back"] {
-            if path_room(&items) < 200.0 * lk.k().min(1.5) {
+            if path_room(&items, texts) < enough {
                 items.retain(|x| x != extra);
             }
         }
-        let path_w = path_room(&items).max(60.0);
+        let path_w = path_room(&items, texts).max(60.0);
+        let mut x = left;
+        let rects: Vec<Rect> = (0..items.len())
+            .map(|i| {
+                let w = if items[i] == "path" { path_w } else { width(&items[i], texts) };
+                let r = Rect::from_min_size(pos2(x, bar.top() + 5.0), vec2(w, h));
+                x += w + items.get(i + 1).map_or(0.0, |next| gap(&items[i], next));
+                r
+            })
+            .collect();
+        if joined {
+            let mut first = 0;
+            for group in items.chunk_by(together) {
+                if !name(&group[0]).is_empty() {
+                    let r = rects[first].union(rects[first + group.len() - 1]);
+                    ui.painter().rect(r, lk.rad(h), lk.surface, Stroke::new(1.0, lk.border), StrokeKind::Outside);
+                }
+                first += group.len();
+            }
+        }
 
         let p = self.pane();
         let (can_back, can_forward, can_up) = (!p.back.is_empty(), !p.fwd.is_empty(), p.loc != Location::Computer);
-        let mut x = left;
-        for it in &items {
-            let w = if it == "path" { path_w } else { width(it) };
-            let r = Rect::from_min_size(pos2(x, bar.top() + 5.0), vec2(w, h));
-            x += w + 3.0;
-            let mut tool = |ui: &mut Ui, icon: Icon, tip: String, enabled: bool, act: Action| {
+        for (it, r) in items.iter().zip(rects) {
+            let mut tool = |ui: &mut Ui, spot: &'static str, icon: Icon, tip: String, enabled: bool, act: Action| {
+                crate::spots::mark(spot, r);
                 let resp = ui.interact(r, Id::unique(("herramienta", icon)), if enabled { Sense::click() } else { Sense::hover() });
                 let hot = enabled && resp.hovered();
                 if hot {
                     ui.painter().rect_filled(r, lk.rad(h), lk.raised);
                 }
                 let color = if !enabled { mix(lk.muted, lk.pal.bg_dark, 0.55) } else if hot { lk.fg } else { mix(lk.fg, lk.muted, 0.35) };
-                lineicons::draw(ui.painter(), r.center(), lk.size * 1.2, icon, color);
+                let at = if texts { pos2(r.left() + 10.0 + icon_w * 0.5, r.center().y) } else { r.center() };
+                lineicons::draw(ui.painter(), at, icon_w, icon, color);
+                if texts {
+                    ui.painter().text(pos2(r.left() + 17.0 + icon_w, r.center().y), Align2::LEFT_CENTER, name(it), lk.font(1.0), color);
+                }
                 if resp.clicked() {
                     acts.push(act);
                 }
+                ask_menu(&resp, acts);
                 resp.on_hover_text(tip);
             };
             match it.as_str() {
                 "menu" => self.logo_button(ui, r, named, acts),
-                "back" => tool(ui, Icon::Left, tr("Atrás (Alt+←)"), can_back, Action::Back),
-                "forward" => tool(ui, Icon::Right, tr("Adelante (Alt+→)"), can_forward, Action::Forward),
-                "up" => tool(ui, Icon::Up, tr("Carpeta superior (Alt+↑)"), can_up, Action::Up),
-                "search" => tool(ui, Icon::Search, tr("Buscar (Ctrl+F)"), true, Action::SidebarSearch),
+                "back" => tool(ui, "botón-atrás", Icon::Left, tr("Atrás (Alt+←)"), can_back, Action::Back),
+                "forward" => tool(ui, "botón-adelante", Icon::Right, tr("Adelante (Alt+→)"), can_forward, Action::Forward),
+                "up" => tool(ui, "botón-subir", Icon::Up, tr("Carpeta superior (Alt+↑)"), can_up, Action::Up),
+                "search" => tool(ui, "botón-buscar", Icon::Search, tr("Buscar (Ctrl+F)"), true, Action::SidebarSearch),
                 "path" => {
                     crate::spots::mark("ruta", r);
                     self.path_bar(ui, r, acts);
@@ -136,6 +198,7 @@ impl LunaApp {
             ui.painter().text(pos2(r.left() + h + 8.0, r.center().y), Align2::LEFT_CENTER, "Luna", lk.bold(1.08), lk.fg);
         }
         lineicons::draw(ui.painter(), pos2(r.right() - 13.0, r.center().y + 1.0), 11.0, Icon::ChevronDown, lk.muted);
+        ask_menu(&resp, acts);
         // Debajo de la barra.
         menus::show(&lk, Popup::menu(&resp).gap(7.0), |m| self.main_menu(m, acts));
         if !open {
@@ -184,12 +247,18 @@ impl LunaApp {
         if m.item(tr("Ir a una carpeta…"), "Ctrl+P") {
             acts.push(Action::Jump);
         }
+        if m.item(tr("Conectar a un servidor…"), "") {
+            acts.push(Action::Network(crate::network::Command::Dialog));
+        }
         for (name, loc) in [(tr("Recientes"), Location::Recent), (tr("Destacados"), Location::Starred), (tr("Ir a la papelera"), Location::Trash)] {
             if m.item(name, "") {
                 acts.push(Action::Go(loc));
             }
         }
         m.sep();
+        if m.item(tr("Barra superior…"), "") {
+            acts.push(Action::HeaderMenu(m.at()));
+        }
         if m.item(tr("Ajustes"), "Ctrl+,") {
             acts.push(Action::Settings);
         }
@@ -227,16 +296,9 @@ impl LunaApp {
         let h = (bar.height() - 8.0).round();
         let y = bar.top() + 4.0;
         let right = bar.right() - 8.0;
-        let names: Vec<String> = self.tabs.iter().map(|t| display_name(&t.panes[t.active].loc, &self.kf)).collect();
-        let widths: Vec<f32> = names.iter().map(|n| (text_w(ui, n, lk.bold(1.0)) + 58.0).clamp(96.0, 260.0)).collect();
-        let starts: Vec<f32> = widths
-            .iter()
-            .scan(0.0, |at, w| {
-                let start = *at;
-                *at += w + TAB_GAP;
-                Some(start)
-            })
-            .collect();
+        let mut names: Vec<String> = self.tabs.iter().map(|t| display_name(&t.panes[t.active].loc, &self.kf)).collect();
+        let mut widths: Vec<f32> = names.iter().map(|n| (text_w(ui, n, lk.bold(1.0)) + 58.0).clamp(96.0, 260.0)).collect();
+        let starts = starts_of(&widths);
         let total = widths.iter().sum::<f32>() + TAB_GAP * widths.len() as f32;
         let overflow = total > (right - bar.left() - 8.0 - h - 6.0).max(60.0);
         let arrow = vec2((h * 0.85).round(), h);
@@ -276,12 +338,61 @@ impl LunaApp {
             let (a, b) = (starts[self.cur_tab], starts[self.cur_tab] + widths[self.cur_tab]);
             st.offset = st.offset.min(a).max(b - clip.width());
         }
-        st.offset = st.offset.clamp(0.0, max);
-        let offset = st.offset;
-        for (i, name) in names.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(clip.left() + starts[i] - offset, y), vec2(widths[i], h));
+        // L09: la arrastrada va con el puntero y las demás le hacen sitio.
+        let mut floating = None;
+        if let Some(d) = st.drag {
+            let (at, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+            let from = self.tabs.iter().position(|t| t.panes[0].id == d.pane);
+            if let (Some(from), Some(at)) = (from, at) {
+                // Junto a un lado, la fila corre.
+                if overflow && down {
+                    let near = 24.0;
+                    st.offset += if at.x < clip.left() + near { -8.0 } else if at.x > clip.right() - near { 8.0 } else { 0.0 };
+                    ui.ctx().request_repaint();
+                }
+                st.offset = st.offset.clamp(0.0, max);
+                let x = (at.x - d.grab).min(clip.right() - widths[from]).max(clip.left());
+                // El hueco, entre las otras, que le queda más cerca: no depende de dónde esté
+                // ahora, así que no va y viene.
+                let want = x - clip.left() + st.offset;
+                let others = widths.iter().enumerate().filter(|(i, _)| *i != from).map(|(_, w)| w + TAB_GAP);
+                let slots = std::iter::once(0.0).chain(others.scan(0.0, |sum, w| {
+                    *sum += w;
+                    Some(*sum)
+                }));
+                let to = slots.enumerate().min_by(|a, b| (a.1 - want).abs().total_cmp(&(b.1 - want).abs())).map_or(from, |s| s.0);
+                if to != from {
+                    let current = self.tabs[self.cur_tab].panes[0].id;
+                    let tab = self.tabs.remove(from);
+                    self.tabs.insert(to, tab);
+                    self.cur_tab = self.tabs.iter().position(|t| t.panes[0].id == current).unwrap_or(0);
+                    let (name, w) = (names.remove(from), widths.remove(from));
+                    names.insert(to, name);
+                    widths.insert(to, w);
+                }
+                if down {
+                    floating = Some((to, x));
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
+            }
+            if !down || from.is_none() {
+                self.tab_scroll.drag = None;
+                self.touch_settings();
+            }
+        }
+        let starts = starts_of(&widths);
+        let offset = self.tab_scroll.offset.clamp(0.0, max);
+        self.tab_scroll.offset = offset;
+        // La que se arrastra, la última: encima de las demás.
+        let order = (0..names.len()).filter(|i| floating.is_none_or(|f| f.0 != *i)).chain(floating.map(|f| f.0));
+        for i in order {
+            let left = floating.filter(|f| f.0 == i).map_or(clip.left() + starts[i] - offset, |f| f.1);
+            let r = Rect::from_min_size(pos2(left, y), vec2(widths[i], h));
             if r.intersects(clip) {
-                self.tab_button(ui, &lk, i, name, r, clip, acts);
+                if let Some(grab) = self.tab_button(ui, &lk, i, &names[i], r, clip, acts) {
+                    self.tab_scroll.drag = Some(TabDrag { pane: self.tabs[i].panes[0].id, grab });
+                    acts.push(Action::SelectTab(i));
+                }
             }
         }
         if !overflow {
@@ -293,15 +404,16 @@ impl LunaApp {
     }
 
     /// Una pestaña: del color de lo que es, con su × si es la de ahora o se pasa por encima.
+    /// Si se empieza a arrastrar, devuelve por dónde se ha cogido.
     #[allow(clippy::too_many_arguments)]
-    fn tab_button(&self, ui: &mut Ui, lk: &Look, i: usize, name: &str, r: Rect, clip: Rect, acts: &mut Vec<Action>) {
+    fn tab_button(&self, ui: &mut Ui, lk: &Look, i: usize, name: &str, r: Rect, clip: Rect, acts: &mut Vec<Action>) -> Option<f32> {
         let pal = &self.pal;
         crate::spots::mark("pestaña", r);
         let t = &self.tabs[i];
         let color = self.tab_color(&t.panes[t.active].loc);
         let active = i == self.cur_tab;
         let id = Id::unique(("pestaña", t.panes[0].id));
-        let resp = ui.interact(r.intersect(clip), id, Sense::click());
+        let resp = ui.interact(r.intersect(clip), id, Sense::click_and_drag());
         // Sobre la × sigue siendo esta la que se señala.
         let over = resp.contains_pointer();
         let (bg, fg) = if active {
@@ -331,6 +443,8 @@ impl LunaApp {
         } else if resp.clicked() {
             acts.push(Action::SelectTab(i));
         }
+        let from = ui.input(|i| i.pointer.press_origin())?;
+        resp.drag_started_by(egui::PointerButton::Primary).then(|| from.x - r.left())
     }
 }
 

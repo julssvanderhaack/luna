@@ -8,6 +8,8 @@ use crate::pane::Pane;
 use crate::topbar::view_modes;
 use luna_core::i18n::{tr, trf};
 use luna_core::places;
+use crate::servers::ServerCommand;
+use luna_core::remote::RemoteLocation;
 use luna_core::undo::Direction;
 use luna_core::view::SortColumn;
 use luna_core::{Entry, Location};
@@ -23,6 +25,7 @@ impl LunaApp {
         let one = sel.len() == 1;
         let dirs = sel.iter().filter(|e| e.is_dir).count();
         match p.loc {
+            Location::Remote(_) => return self.remote_menu(m, p, &sel, &paths, acts),
             Location::Trash => return trash_items(m, acts),
             Location::Computer => return self.drive_menu(m, first, &paths, acts),
             _ => {}
@@ -45,7 +48,7 @@ impl LunaApp {
         if m.item(tr("Copiar"), "Ctrl+C") {
             acts.push(Action::Copy);
         }
-        if one && first.is_dir && m.item_if(luna_platform::clipboard_has_files(), tr("Pegar dentro"), "") {
+        if one && first.is_dir && m.item_if(self.can_paste(), tr("Pegar dentro"), "") {
             acts.push(Action::Paste(Some(first.path.clone())));
         }
         if m.item(tr("Copiar ruta"), "Ctrl+Mayús+C") {
@@ -94,6 +97,100 @@ impl LunaApp {
         }
     }
 
+    /// El menú de lo seleccionado en un servidor: no hay papelera, etiquetas ni lo de Windows.
+    fn remote_menu(&self, m: &mut Menu, p: &Pane, sel: &[&Entry], paths: &[PathBuf], acts: &mut Vec<Action>) {
+        let Some(first) = sel.first() else { return };
+        let one = sel.len() == 1;
+        let dirs = sel.iter().filter(|e| e.is_dir).count();
+        if m.item(tr("Abrir"), "Intro") {
+            acts.push(Action::Open(paths.to_vec()));
+        }
+        if dirs == sel.len() {
+            if m.item(tr("Abrir en pestaña nueva"), "Ctrl+Intro") {
+                acts.extend(paths.iter().map(|d| Action::GoNewTab(Location::Dir(d.clone()))));
+            }
+            if one && m.item(tr("Abrir en el otro panel"), "") {
+                acts.push(Action::GoOther(Location::Dir(first.path.clone())));
+            }
+            if one && self.has_ssh_terminal(&first.path) {
+                self.terminal_items(m, &first.path, ["", ""], acts);
+            }
+        } else if one && m.item(tr("Vista previa"), "Espacio") {
+            acts.push(Action::Preview);
+        }
+        m.sep();
+        if m.item(tr("Cortar"), "Ctrl+X") {
+            acts.push(Action::Cut);
+        }
+        if m.item(tr("Copiar"), "Ctrl+C") {
+            acts.push(Action::Copy);
+        }
+        if one && first.is_dir && m.item_if(self.can_paste(), tr("Pegar dentro"), "") {
+            acts.push(Action::Paste(Some(first.path.clone())));
+        }
+        if m.item(tr("Copiar ruta"), "Ctrl+Mayús+C") {
+            acts.push(Action::CopyPath);
+        }
+        m.sep();
+        m.sub(tr("Mover a"), |m| self.transfer_menu(m, p, true, acts));
+        m.sub(tr("Copiar a"), |m| self.transfer_menu(m, p, false, acts));
+        m.sep();
+        if m.item_if(one, tr("Renombrar…"), "F2") {
+            acts.push(Action::StartRename);
+        }
+        if m.item(tr("Eliminar definitivamente"), "Supr") {
+            acts.push(Action::Delete);
+        }
+        if one && first.is_dir && !self.bookmarks.contains(&first.path) {
+            m.sep();
+            if m.item(tr("Añadir a marcadores"), "") {
+                acts.push(Action::AddBookmark(first.path.clone()));
+            }
+        }
+    }
+
+    /// El de la carpeta de un servidor.
+    fn remote_background(&self, m: &mut Menu, p: &Pane, at: &RemoteLocation, acts: &mut Vec<Action>) {
+        if !at.path.is_empty() {
+            if m.item(tr("Nueva carpeta"), "Ctrl+Mayús+N") {
+                acts.push(Action::NewFolder);
+            }
+            if m.item(tr("Nuevo archivo vacío"), "") {
+                acts.push(Action::NewFile);
+            }
+            if m.item_if(self.can_paste(), tr("Pegar"), "Ctrl+V") {
+                acts.push(Action::Paste(None));
+            }
+            m.sep();
+            let here = at.to_path();
+            if self.has_ssh_terminal(&here) {
+                self.terminal_items(m, &here, ["F4", "Mayús+F4"], acts);
+            }
+            if m.item(tr("Copiar ruta de la carpeta"), "") {
+                acts.push(Action::CopyFolderPath);
+            }
+        }
+        if m.item(tr("Seleccionar todo"), "Ctrl+A") {
+            acts.push(Action::SelectAll);
+        }
+        if m.item(tr("Actualizar"), "F5") {
+            acts.push(Action::Refresh);
+        }
+        m.sep();
+        m.sub(tr("Vista"), |m| view_modes(m, p.mode, acts));
+        self.order_menus(m, p.mode, acts);
+        if m.check(self.s.show_hidden, tr("Mostrar archivos ocultos"), "Ctrl+H") {
+            acts.push(Action::ToggleHidden);
+        }
+        m.sep();
+        if !at.path.is_empty() && !self.bookmarks.contains(&at.to_path()) && m.item(tr("Añadir carpeta a marcadores"), "Ctrl+D") {
+            acts.push(Action::AddBookmark(at.to_path()));
+        }
+        if m.item(tr("Desconectar"), "") {
+            acts.push(Action::Server(ServerCommand::Disconnect(at.server.clone())));
+        }
+    }
+
     /// Descifrar lo que esté cifrado, y cifrar; solo con GnuPG instalado (GPG-01).
     fn crypt_items(&self, m: &mut Menu, sel: &[&Entry], acts: &mut Vec<Action>) {
         if !self.has_gpg {
@@ -118,7 +215,7 @@ impl LunaApp {
         }
         let [dir] = paths else { return };
         if m.item(tr("Abrir en el otro panel"), "") {
-            acts.push(Action::GoOther(dir.clone()));
+            acts.push(Action::GoOther(Location::Dir(dir.clone())));
         }
         self.terminal_items(m, dir, ["", ""], acts);
         if !self.is_network(dir) && m.item(tr("Buscar duplicados…"), "") {
@@ -220,6 +317,9 @@ impl LunaApp {
             }
             return;
         }
+        if let Location::Remote(at) = &p.loc {
+            return self.remote_background(m, p, at, acts);
+        }
         self.undo_items(m, acts);
         m.sep();
         let dir = p.loc.dir();
@@ -230,7 +330,7 @@ impl LunaApp {
             if m.item(tr("Nuevo archivo vacío"), "") {
                 acts.push(Action::NewFile);
             }
-            if m.item_if(luna_platform::clipboard_has_files(), tr("Pegar"), "Ctrl+V") {
+            if m.item_if(self.can_paste(), tr("Pegar"), "Ctrl+V") {
                 acts.push(Action::Paste(None));
             }
             m.sep();

@@ -22,7 +22,8 @@ pub(crate) struct Shared {
     pub ctx: Mutex<Option<egui::Context>>,
     /// Canal hacia el bucle de E/S (escribir, redimensionar, parar).
     pub sender: OnceLock<EventLoopSender>,
-    /// El hijo terminó.
+    /// El hijo terminó, y con qué código.
+    pub status: Mutex<Option<i32>>,
     pub exited: AtomicBool,
     /// Indicadores vistos (OSC 133;A).
     pub prompts: AtomicU64,
@@ -52,6 +53,7 @@ impl Shared {
             ctx: Mutex::new(None),
             sender: OnceLock::new(),
             exited: AtomicBool::new(false),
+            status: Mutex::new(None),
             prompts: AtomicU64::new(0),
             at_prompt: AtomicBool::new(false),
             cwd: Mutex::new(None),
@@ -91,7 +93,12 @@ impl EventListener for Listener {
         let sh = &self.0;
         match event {
             Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => sh.repaint(),
-            Event::Exit | Event::ChildExit(_) => {
+            Event::ChildExit(status) => {
+                *sh.status.lock().unwrap() = status.code();
+                sh.exited.store(true, Ordering::SeqCst);
+                sh.repaint();
+            }
+            Event::Exit => {
                 sh.exited.store(true, Ordering::SeqCst);
                 sh.repaint();
             }
