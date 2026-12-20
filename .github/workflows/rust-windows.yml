@@ -1,0 +1,17 @@
+# Compila y pasa los tests del workspace Rust en Windows.
+name: Rust (Windows)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cargo build --workspace
+      - name: Test
+        run: cargo test --workspace

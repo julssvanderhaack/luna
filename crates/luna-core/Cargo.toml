@@ -1,0 +1,18 @@
+[package]
+name = "luna-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+luna-platform.workspace = true
+chrono.workspace = true
+crossbeam-channel.workspace = true
+unicode-normalization.workspace = true
+notify.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

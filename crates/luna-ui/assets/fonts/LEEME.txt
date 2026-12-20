@@ -1,0 +1,6 @@
+Tipografías incluidas en Luna (las mismas que trae Cid):
+
+- Ubuntu (Ubuntu-Regular.ttf, Ubuntu-Bold.ttf): Ubuntu Font Licence 1.0
+  https://ubuntu.com/legal/font-licence
+- JetBrains Mono (JetBrainsMono-Regular/Bold/Italic.ttf): SIL Open Font License 1.1
+  https://github.com/JetBrains/JetBrainsMono/blob/master/OFL.txt

@@ -1,0 +1,1368 @@
+//! Trabajos con archivos (OPS-01…47): copiar, mover, enlazar, eliminar, papelera,
+//! restaurar, a rutas exactas (deshacer y rehacer), renombrar y crear.
+//!
+//! Cada trabajo corre en su propio hilo (OPS-02) y habla con la interfaz por un canal:
+//! pregunta los conflictos (el hilo espera la respuesta) y avisa al terminar.
+//! El progreso se lee de un estado compartido.
+
+use crate::bg::{Cancel, Waker};
+use crate::i18n::{tr, trf};
+use crate::names::unique_name;
+use crate::places::{is_inside, same_path};
+use crossbeam_channel::{bounded, Sender};
+use luna_platform::{io_error_text, CopyError};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum JobKind {
+    Copy(PathBuf),
+    Move(PathBuf),
+    Link(PathBuf),
+    Delete,
+    Trash,
+    /// Restaurar desde la papelera: las fuentes son las rutas reales en `$Recycle.Bin`.
+    RestoreRecycled,
+    /// Restaurar por ruta original (deshacer «papelera»).
+    RestoreOriginal,
+    EmptyTrash,
+    /// Eliminar definitivamente elementos de la papelera (rutas reales).
+    DeleteRecycled,
+    /// Un destino completo por origen (OPS-11).
+    CopyExact(Vec<PathBuf>),
+    MoveExact(Vec<PathBuf>),
+    /// Renombrar cada origen a su destino (deshacer/rehacer de renombrar).
+    Rename(Vec<PathBuf>),
+    /// Quitar enlaces (deshacer «crear enlace»): solo si siguen siendo enlaces.
+    Unlink,
+    /// Crear vacíos (rehacer «crear»): `true` = carpeta.
+    Create(Vec<bool>),
+}
+
+#[derive(Debug, Clone)]
+pub struct JobSpec {
+    pub kind: JobKind,
+    pub sources: Vec<PathBuf>,
+    /// OPS-24: reemplazar sin preguntar.
+    pub replace_all: bool,
+    /// Lo lanza deshacer/rehacer: no se registra (UND-03).
+    pub from_undo: bool,
+}
+
+impl JobSpec {
+    pub fn new(kind: JobKind, sources: Vec<PathBuf>) -> JobSpec {
+        JobSpec { kind, sources, replace_all: false, from_undo: false }
+    }
+}
+
+/// Progreso compartido (OPS-03, OPS-06).
+#[derive(Debug, Clone, Default)]
+pub struct Progress {
+    pub title: String,
+    pub files_total: u64,
+    pub files_done: u64,
+    pub bytes_total: u64,
+    pub bytes_done: u64,
+    pub counting: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Replace,
+    Skip,
+    KeepBoth,
+    Cancel,
+}
+
+/// Pregunta de conflicto (OPS-23). El trabajo espera la respuesta.
+#[derive(Debug)]
+pub struct ConflictQuestion {
+    pub job: u64,
+    pub name: String,
+    pub new_size: i64,
+    pub new_mtime: i64,
+    pub new_is_dir: bool,
+    pub old_size: i64,
+    pub old_mtime: i64,
+    pub old_is_dir: bool,
+    pub reply: Sender<(Answer, bool)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct JobResult {
+    pub id: u64,
+    pub spec: JobSpec,
+    pub errors: Vec<String>,
+    /// Pares `origen → destino real` de lo terminado del todo (OPS-03).
+    pub pairs: Vec<(PathBuf, PathBuf)>,
+    pub cancelled: bool,
+    /// Las posiciones en `spec.sources` de lo que no se ha podido por falta de permisos (L20).
+    pub denied: Vec<usize>,
+    /// Cuántos de `errors` son por eso.
+    pub denied_errors: usize,
+}
+
+#[derive(Debug)]
+pub enum JobEvent {
+    Conflict(ConflictQuestion),
+    Finished(JobResult),
+}
+
+/// Lo que la interfaz guarda de un trabajo en marcha.
+#[derive(Clone)]
+pub struct JobHandle {
+    pub id: u64,
+    pub cancel: Cancel,
+    pub progress: Arc<Mutex<Progress>>,
+    pub started: Instant,
+    /// Ventana que lo lanzó: solo ella pregunta (FALLO-30).
+    pub owner: u64,
+}
+
+fn quoted(p: &Path) -> String {
+    format!("«{}»", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned()))
+}
+
+/// Título de la lista de trabajos (OPS-04).
+pub fn title(spec: &JobSpec) -> String {
+    let what = if spec.sources.len() == 1 {
+        quoted(&spec.sources[0])
+    } else {
+        trf("%1 elementos", &[&spec.sources.len().to_string()])
+    };
+    match &spec.kind {
+        JobKind::Copy(_) | JobKind::CopyExact(_) => trf("Copiando %1", &[&what]),
+        JobKind::Move(_) | JobKind::MoveExact(_) => trf("Moviendo %1", &[&what]),
+        JobKind::Link(_) => trf("Enlazando %1", &[&what]),
+        JobKind::Delete | JobKind::DeleteRecycled | JobKind::Unlink => trf("Eliminando %1", &[&what]),
+        JobKind::Trash => trf("Moviendo a la papelera %1", &[&what]),
+        JobKind::EmptyTrash => tr("Vaciando la papelera"),
+        JobKind::RestoreRecycled | JobKind::RestoreOriginal => trf("Restaurando %1", &[&what]),
+        JobKind::Rename(_) => trf("Renombrando %1", &[&what]),
+        JobKind::Create(_) => trf("Creando %1", &[&what]),
+    }
+}
+
+/// Lanza un trabajo en su propio hilo.
+pub fn start(spec: JobSpec, owner: u64, events: Sender<JobEvent>, waker: Waker) -> JobHandle {
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let handle = JobHandle {
+        id,
+        cancel: Cancel::default(),
+        progress: Arc::new(Mutex::new(Progress { title: title(&spec), counting: true, ..Default::default() })),
+        started: Instant::now(),
+        owner,
+    };
+    let h = handle.clone();
+    std::thread::Builder::new()
+        .name(format!("trabajo-{id}"))
+        .spawn(move || {
+            let _com = luna_platform::ComGuard::new();
+            let mut job = Job {
+                id,
+                cancel: h.cancel.clone(),
+                progress: h.progress.clone(),
+                events: events.clone(),
+                waker: waker.clone(),
+                errors: Vec::new(),
+                pairs: Vec::new(),
+                sticky: if spec.replace_all { Some(Answer::Replace) } else { None },
+                last_report: 0,
+                denied: Vec::new(),
+                denied_errors: 0,
+            };
+            job.run(&spec);
+            let cancelled = job.cancel.is_cancelled();
+            if cancelled && !job.errors.iter().any(|e| e == &tr("Cancelado.")) {
+                job.errors.push(tr("Cancelado."));
+            }
+            let _ = events.send(JobEvent::Finished(JobResult { id, spec, errors: job.errors, pairs: job.pairs, cancelled, denied: job.denied, denied_errors: job.denied_errors }));
+            waker();
+        })
+        .expect("no se pudo crear el hilo del trabajo");
+    handle
+}
+
+/// Ejecuta un trabajo en el hilo actual, respondiendo a los conflictos con `answer`
+/// (para pruebas y para usos sin interfaz).
+pub fn run_blocking(spec: JobSpec, answer: Answer) -> JobResult {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let waker: Waker = Arc::new(|| {});
+    let h = start(spec, 0, tx, waker);
+    let _ = h;
+    loop {
+        match rx.recv().expect("el trabajo terminó sin avisar") {
+            JobEvent::Conflict(q) => {
+                let _ = q.reply.send((answer, false));
+            }
+            JobEvent::Finished(r) => return r,
+        }
+    }
+}
+
+struct Job {
+    id: u64,
+    cancel: Cancel,
+    progress: Arc<Mutex<Progress>>,
+    events: Sender<JobEvent>,
+    waker: Waker,
+    errors: Vec<String>,
+    pairs: Vec<(PathBuf, PathBuf)>,
+    sticky: Option<Answer>,
+    last_report: u64,
+    denied: Vec<usize>,
+    denied_errors: usize,
+}
+
+enum Resolution {
+    /// Escribir en este destino (que no existe).
+    Write(PathBuf),
+    /// Fusionar carpeta con carpeta.
+    Merge(PathBuf),
+    /// Reemplazar el destino existente al final (FALLO-01).
+    Replace(PathBuf),
+    Skip,
+    Cancel,
+}
+
+/// Resultado de copiar un elemento: si quedó completo y qué se creó (FALLO-04).
+struct Outcome {
+    complete: bool,
+    created: Vec<(PathBuf, PathBuf)>,
+}
+
+fn mtime_of(m: &std::fs::Metadata) -> i64 {
+    m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+fn is_real_dir(m: &std::fs::Metadata) -> bool {
+    m.is_dir() && !m.file_type().is_symlink() && !luna_platform::attrs(m).reparse
+}
+
+/// ¿`dest` es `src` o está dentro? Se compara la identidad real (FALLO-02), no solo el texto.
+fn dest_inside_source(src: &Path, dest_dir: &Path) -> bool {
+    if is_inside(dest_dir, src) {
+        return true;
+    }
+    let Some(sid) = luna_platform::file_id(src, false) else { return false };
+    let mut cur = Some(dest_dir);
+    while let Some(c) = cur {
+        if luna_platform::file_id(c, true) == Some(sid) {
+            return true;
+        }
+        cur = c.parent();
+    }
+    false
+}
+
+fn same_object(a: &Path, b: &Path) -> bool {
+    match (luna_platform::file_id(a, true), luna_platform::file_id(b, true)) {
+        (Some(x), Some(y)) => x == y,
+        _ => same_path(a, b),
+    }
+}
+
+/// Nombre temporal libre junto a `dest`.
+fn temp_beside(dest: &Path) -> PathBuf {
+    let dir = dest.parent().unwrap_or(Path::new("."));
+    let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    for i in 0u32.. {
+        let cand = dir.join(format!(".luna-tmp-{}-{i}-{name}", std::process::id()));
+        if std::fs::symlink_metadata(&cand).is_err() {
+            return cand;
+        }
+    }
+    unreachable!()
+}
+
+/// Borra un árbol sin seguir enlaces; quita el atributo de solo lectura si estorba. Lo que no se
+/// deja no impide seguir con el resto (OPS-30): va a `failed`, con su motivo. `on_file` recibe si cada
+/// cosa se ha ido y dice si se sigue. Devuelve si `p` se ha ido entero.
+fn remove_all(p: &Path, on_file: &mut dyn FnMut(bool) -> bool, failed: &mut Vec<(PathBuf, std::io::Error)>) -> bool {
+    let removed = match std::fs::symlink_metadata(p) {
+        Ok(meta) => {
+            if luna_platform::attrs(&meta).readonly {
+                let _ = luna_platform::set_attrs(p, false, luna_platform::attrs(&meta).hidden);
+            }
+            if is_real_dir(&meta) {
+                let children = std::fs::read_dir(p).map(|rd| rd.flatten().map(|c| c.path()).collect::<Vec<_>>());
+                match children {
+                    Ok(children) => {
+                        let mut whole = true;
+                        for c in children {
+                            let gone = remove_all(&c, on_file, failed);
+                            whole &= gone;
+                            if !on_file(gone) {
+                                return false;
+                            }
+                        }
+                        if !whole {
+                            // Lo que queda dentro ya ha dicho por qué.
+                            return false;
+                        }
+                        std::fs::remove_dir(p)
+                    }
+                    Err(e) => Err(e),
+                }
+            } else if meta.is_dir() {
+                // Enlace o unión a carpeta: se quita el enlace, no lo de dentro.
+                std::fs::remove_dir(p)
+            } else {
+                std::fs::remove_file(p)
+            }
+        }
+        Err(e) => Err(e),
+    };
+    match removed {
+        Ok(()) => true,
+        // Ya no estaba.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            failed.push((p.to_path_buf(), e));
+            false
+        }
+    }
+}
+
+/// Lo mismo cuando basta con saber si ha ido bien; si no, el primer motivo.
+pub fn remove_tree(p: &Path) -> std::io::Result<()> {
+    let mut failed = Vec::new();
+    if remove_all(p, &mut |_| true, &mut failed) {
+        return Ok(());
+    }
+    Err(failed.into_iter().next().map(|f| f.1).unwrap_or_else(|| std::io::ErrorKind::Other.into()))
+}
+
+/// Cuántas cosas hay que borrar para que se vaya `p`: archivos, enlaces y carpetas.
+fn entries(p: &Path, cancel: &Cancel) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(p) else { return 0 };
+    let mut n = 1;
+    if is_real_dir(&meta) {
+        if let Ok(rd) = std::fs::read_dir(p) {
+            for c in rd.flatten() {
+                if cancel.is_cancelled() {
+                    break;
+                }
+                n += entries(&c.path(), cancel);
+            }
+        }
+    }
+    n
+}
+
+/// Recuento previo (OPS-05): archivos (no carpetas) y bytes, sin seguir enlaces.
+fn count(p: &Path, cancel: &Cancel) -> (u64, u64) {
+    let Ok(meta) = std::fs::symlink_metadata(p) else { return (0, 0) };
+    if is_real_dir(&meta) {
+        let mut f = 0;
+        let mut b = 0;
+        if let Ok(rd) = std::fs::read_dir(p) {
+            for c in rd.flatten() {
+                if cancel.is_cancelled() {
+                    break;
+                }
+                let (cf, cb) = count(&c.path(), cancel);
+                f += cf;
+                b += cb;
+            }
+        }
+        (f, b)
+    } else if meta.file_type().is_symlink() {
+        (1, 0)
+    } else {
+        (1, meta.len())
+    }
+}
+
+impl Job {
+    fn report(&mut self, force: bool) {
+        let done = self.progress.lock().map(|p| p.bytes_done).unwrap_or(0);
+        if force || done.saturating_sub(self.last_report) > 4 * 1_048_576 {
+            self.last_report = done;
+            (self.waker)();
+        }
+    }
+
+    /// El origen que no se puede ni mirar: porque ya no está, o porque no dejan.
+    fn unreachable(&mut self, src: &Path, e: &std::io::Error) {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            self.failed(e, trf("No se pudo leer «%1»: %2", &[&src.to_string_lossy(), &io_error_text(e)]));
+        } else {
+            self.errors.push(trf("«%1» ya no existe.", &[&src.to_string_lossy()]));
+        }
+    }
+
+    /// Apunta un error; si es por falta de permisos, se cuenta aparte.
+    fn failed(&mut self, e: &std::io::Error, text: String) {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            self.denied_errors += 1;
+        }
+        self.errors.push(text);
+    }
+
+    /// Si desde `before` ha faltado permiso, es en lo que hay en la posición `i`.
+    fn mark(&mut self, i: usize, before: usize) {
+        if self.denied_errors > before && !self.denied.contains(&i) {
+            self.denied.push(i);
+        }
+    }
+
+    fn tracked(&mut self, i: usize, work: impl FnOnce(&mut Self)) {
+        let before = self.denied_errors;
+        work(self);
+        self.mark(i, before);
+    }
+
+    fn add_files(&mut self, n: u64) {
+        if let Ok(mut p) = self.progress.lock() {
+            p.files_done += n;
+        }
+        self.report(true);
+    }
+
+    fn run(&mut self, spec: &JobSpec) {
+        // Un disco (o un recurso de red) no es un elemento de ninguna carpeta: ni se mueve, ni
+        // se borra, ni se copia entero.
+        if let Some(root) = spec.sources.iter().find(|s| s.file_name().is_none()) {
+            self.errors.push(trf("«%1» es un disco entero: no se puede mover, copiar ni eliminar.", &[&root.to_string_lossy()]));
+            return;
+        }
+        // Recuento previo.
+        let counts = matches!(spec.kind, JobKind::Copy(_) | JobKind::Move(_) | JobKind::Delete | JobKind::CopyExact(_) | JobKind::MoveExact(_));
+        let (mut files, mut bytes) = (0u64, 0u64);
+        if counts {
+            for s in &spec.sources {
+                let (f, b) = count(s, &self.cancel);
+                files += f;
+                bytes += b;
+            }
+        } else {
+            files = spec.sources.len() as u64;
+        }
+        if let Ok(mut p) = self.progress.lock() {
+            p.files_total = files;
+            p.bytes_total = bytes;
+            p.counting = false;
+        }
+        (self.waker)();
+
+        match &spec.kind {
+            JobKind::Copy(dir) => self.transfer_to_dir(&spec.sources, dir, false),
+            JobKind::Move(dir) => self.transfer_to_dir(&spec.sources, dir, true),
+            JobKind::CopyExact(dsts) => self.transfer_exact(&spec.sources, dsts, false),
+            JobKind::MoveExact(dsts) => self.transfer_exact(&spec.sources, dsts, true),
+            JobKind::Link(dir) => self.link(&spec.sources, dir),
+            JobKind::Delete => self.delete(&spec.sources),
+            JobKind::Trash => self.trash(&spec.sources),
+            JobKind::RestoreRecycled => self.restore_recycled(&spec.sources),
+            JobKind::RestoreOriginal => self.restore_original(&spec.sources),
+            JobKind::EmptyTrash => {
+                let items: Vec<PathBuf> = luna_platform::recycle_bin_items().into_iter().map(|i| i.real_path).collect();
+                self.empty_trash(&items);
+                luna_platform::recycle_bin_changed();
+            }
+            JobKind::DeleteRecycled => {
+                for s in &spec.sources {
+                    if self.cancel.is_cancelled() {
+                        break;
+                    }
+                    if let Err(e) = luna_platform::delete_recycled(s) {
+                        self.errors.push(trf("No se pudo eliminar «%1»: %2", &[&s.to_string_lossy(), &io_error_text(&e)]));
+                    }
+                    self.add_files(1);
+                }
+            }
+            JobKind::Rename(dsts) => self.rename_list(&spec.sources, dsts),
+            JobKind::Unlink => self.unlink(&spec.sources),
+            JobKind::Create(dirs) => self.create(&spec.sources, dirs),
+        }
+    }
+
+    // ----- conflictos -----------------------------------------------------
+
+    fn ask(&mut self, src: &Path, src_meta: &std::fs::Metadata, dest: &Path, dest_meta: &std::fs::Metadata) -> Answer {
+        if let Some(a) = self.sticky {
+            return a;
+        }
+        let (tx, rx) = bounded(1);
+        let q = ConflictQuestion {
+            job: self.id,
+            name: dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            new_size: if src_meta.is_dir() { -1 } else { src_meta.len() as i64 },
+            new_mtime: mtime_of(src_meta),
+            new_is_dir: src_meta.is_dir(),
+            old_size: if dest_meta.is_dir() { -1 } else { dest_meta.len() as i64 },
+            old_mtime: mtime_of(dest_meta),
+            old_is_dir: dest_meta.is_dir(),
+            reply: tx,
+        };
+        if self.events.send(JobEvent::Conflict(q)).is_err() {
+            return Answer::Cancel;
+        }
+        (self.waker)();
+        let _ = src;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok((a, all)) => {
+                    if all {
+                        self.sticky = Some(a);
+                    }
+                    return a;
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    if self.cancel.is_cancelled() {
+                        return Answer::Cancel;
+                    }
+                }
+                Err(_) => return Answer::Cancel,
+            }
+        }
+    }
+
+    /// OPS-20: decide qué hacer con `dest`.
+    fn resolve(&mut self, src: &Path, src_meta: &std::fs::Metadata, dest: &Path) -> Resolution {
+        let Ok(dmeta) = std::fs::symlink_metadata(dest) else { return Resolution::Write(dest.to_path_buf()) };
+        // Carpeta sobre carpeta real: se fusiona sin preguntar.
+        if is_real_dir(src_meta) && is_real_dir(&dmeta) {
+            if same_object(src, dest) {
+                self.errors.push(trf("No se puede copiar «%1» dentro de sí misma.", &[&src.to_string_lossy()]));
+                return Resolution::Skip;
+            }
+            return Resolution::Merge(dest.to_path_buf());
+        }
+        // Cambiar solo mayúsculas al mover en la misma carpeta (WIN32-05).
+        if same_object(src, dest) && !same_path(src, dest) {
+            return Resolution::Write(dest.to_path_buf());
+        }
+        match self.ask(src, src_meta, dest, &dmeta) {
+            Answer::Replace => {
+                // FALLO-02 y FALLO-03: nunca reemplazar el propio origen ni lo que lo contiene.
+                if same_object(src, dest) || is_inside(src, dest) {
+                    self.errors.push(trf("No se puede reemplazar «%1» por sí mismo.", &[&dest.to_string_lossy()]));
+                    return Resolution::Skip;
+                }
+                Resolution::Replace(dest.to_path_buf())
+            }
+            Answer::Skip => Resolution::Skip,
+            Answer::KeepBoth => {
+                let dir = dest.parent().unwrap_or(Path::new("."));
+                let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                Resolution::Write(dir.join(unique_name(dir, &name)))
+            }
+            Answer::Cancel => {
+                self.cancel.cancel();
+                Resolution::Cancel
+            }
+        }
+    }
+
+    // ----- copiar y mover ---------------------------------------------------
+
+    fn transfer_to_dir(&mut self, sources: &[PathBuf], dir: &Path, is_move: bool) {
+        for (i, src) in sources.iter().enumerate() {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            let Some(name) = src.file_name() else { continue };
+            let mut dest = dir.join(name);
+            let same_dir = src.parent().map(|p| same_object(p, dir)).unwrap_or(false);
+            if same_dir {
+                if is_move {
+                    continue;
+                }
+                dest = dir.join(unique_name(dir, &name.to_string_lossy()));
+            }
+            if dest_inside_source(src, dir) {
+                self.errors.push(trf("No se puede copiar «%1» dentro de sí misma.", &[&src.to_string_lossy()]));
+                continue;
+            }
+            self.tracked(i, |job| job.transfer_one(src, &dest, is_move));
+        }
+    }
+
+    fn transfer_exact(&mut self, sources: &[PathBuf], dsts: &[PathBuf], is_move: bool) {
+        for (i, (src, dest)) in sources.iter().zip(dsts).enumerate() {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            if dest.as_os_str().is_empty() || same_path(src, dest) {
+                continue;
+            }
+            if let Some(parent) = dest.parent() {
+                if dest_inside_source(src, parent) {
+                    self.errors.push(trf("No se puede copiar «%1» dentro de sí misma.", &[&src.to_string_lossy()]));
+                    continue;
+                }
+                let _ = std::fs::create_dir_all(parent);
+            }
+            self.tracked(i, |job| job.transfer_one(src, dest, is_move));
+        }
+    }
+
+    fn transfer_one(&mut self, src: &Path, dest: &Path, is_move: bool) {
+        let smeta = match std::fs::symlink_metadata(src) {
+            Ok(m) => m,
+            Err(e) => return self.unreachable(src, &e),
+        };
+        let res = self.resolve(src, &smeta, dest);
+        match res {
+            Resolution::Skip | Resolution::Cancel => {
+                self.add_files(count(src, &Cancel::default()).0);
+            }
+            Resolution::Write(d) => {
+                if is_move {
+                    match luna_platform::rename_noreplace(src, &d) {
+                        Ok(()) => {
+                            self.add_files(count(&d, &Cancel::default()).0);
+                            self.pairs.push((src.to_path_buf(), d));
+                            return;
+                        }
+                        Err(e) if luna_platform::is_cross_device(&e) || luna_platform::is_exists_error(&e) => {}
+                        Err(e) => {
+                            self.failed(&e, trf("No se pudo mover «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
+                            return;
+                        }
+                    }
+                }
+                let out = self.copy_tree(src, &d, is_move);
+                self.pairs.extend(out.created);
+            }
+            Resolution::Merge(d) => {
+                let out = self.copy_tree(src, &d, is_move);
+                self.pairs.extend(out.created);
+            }
+            Resolution::Replace(d) => {
+                // FALLO-01: copiar aparte y sustituir al final.
+                let tmp = temp_beside(&d);
+                let moved_fast = is_move && luna_platform::rename_noreplace(src, &tmp).is_ok();
+                let complete = if moved_fast {
+                    true
+                } else {
+                    let out = self.copy_tree(src, &tmp, false);
+                    out.complete
+                };
+                if !complete || self.cancel.is_cancelled() {
+                    if moved_fast {
+                        let _ = luna_platform::rename_noreplace(&tmp, src);
+                    } else {
+                        let _ = remove_tree(&tmp);
+                    }
+                    return;
+                }
+                match self.swap_in(&tmp, &d) {
+                    Ok(()) => {
+                        if is_move && !moved_fast {
+                            self.remove(src, &mut |_| true);
+                        }
+                        if moved_fast {
+                            self.add_files(count(&d, &Cancel::default()).0);
+                        }
+                        self.pairs.push((src.to_path_buf(), d));
+                    }
+                    Err(e) => {
+                        if moved_fast {
+                            let _ = luna_platform::rename_noreplace(&tmp, src);
+                        } else {
+                            let _ = remove_tree(&tmp);
+                        }
+                        self.failed(&e, trf("No se pudo escribir «%1»: %2", &[&d.to_string_lossy(), &io_error_text(&e)]));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Pone `tmp` en el sitio de `dest`. Si algo falla, `dest` sigue intacto.
+    fn swap_in(&mut self, tmp: &Path, dest: &Path) -> std::io::Result<()> {
+        let tmeta = std::fs::symlink_metadata(tmp)?;
+        let dmeta = std::fs::symlink_metadata(dest)?;
+        if !tmeta.is_dir() && !dmeta.is_dir() {
+            if luna_platform::attrs(&dmeta).readonly {
+                let _ = luna_platform::set_attrs(dest, false, luna_platform::attrs(&dmeta).hidden);
+            }
+            return luna_platform::rename_replace(tmp, dest);
+        }
+        let backup = temp_beside(dest);
+        luna_platform::rename_noreplace(dest, &backup)?;
+        if let Err(e) = luna_platform::rename_noreplace(tmp, dest) {
+            let _ = luna_platform::rename_noreplace(&backup, dest);
+            return Err(e);
+        }
+        let _ = remove_tree(&backup);
+        Ok(())
+    }
+
+    /// Copia recursiva (OPS-12…18). Al mover, borra cada origen tras copiarlo entero.
+    fn copy_tree(&mut self, src: &Path, dest: &Path, is_move: bool) -> Outcome {
+        let fail = Outcome { complete: false, created: Vec::new() };
+        if self.cancel.is_cancelled() {
+            return fail;
+        }
+        let meta = match std::fs::symlink_metadata(src) {
+            Ok(m) => m,
+            Err(e) => {
+                self.unreachable(src, &e);
+                return fail;
+            }
+        };
+        if meta.file_type().is_symlink() || (meta.is_dir() && !is_real_dir(&meta)) {
+            // OPS-14: los enlaces se copian como enlaces, con el destino literal.
+            let r = std::fs::read_link(src).and_then(|t| luna_platform::symlink(&t, dest, meta.is_dir()));
+            if let Err(e) = r {
+                self.failed(&e, trf("No se pudo copiar el enlace «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
+                return fail;
+            }
+            self.add_files(1);
+            if is_move {
+                let _ = remove_tree(src);
+            }
+            return Outcome { complete: true, created: vec![(src.to_path_buf(), dest.to_path_buf())] };
+        }
+        if meta.is_dir() {
+            let existed = std::fs::symlink_metadata(dest).is_ok();
+            if !existed {
+                if let Err(e) = std::fs::create_dir(dest) {
+                    self.failed(&e, trf("No se pudo crear «%1»: %2", &[&dest.to_string_lossy(), &io_error_text(&e)]));
+                    return fail;
+                }
+            }
+            let mut complete = true;
+            let mut created = Vec::new();
+            let children: Vec<PathBuf> = match std::fs::read_dir(src) {
+                Ok(rd) => rd.flatten().map(|d| d.path()).collect(),
+                Err(e) => {
+                    self.failed(&e, trf("No se pudo leer «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
+                    return Outcome { complete: false, created: if existed { vec![] } else { vec![(src.to_path_buf(), dest.to_path_buf())] } };
+                }
+            };
+            for child in children {
+                if self.cancel.is_cancelled() {
+                    complete = false;
+                    break;
+                }
+                let name = child.file_name().unwrap_or_default().to_owned();
+                let cdest = dest.join(&name);
+                let Ok(cmeta) = std::fs::symlink_metadata(&child) else { continue };
+                match self.resolve(&child, &cmeta, &cdest) {
+                    Resolution::Write(d) | Resolution::Merge(d) => {
+                        let o = self.copy_tree(&child, &d, is_move);
+                        complete &= o.complete;
+                        created.extend(o.created);
+                    }
+                    Resolution::Replace(d) => {
+                        let tmp = temp_beside(&d);
+                        let o = self.copy_tree(&child, &tmp, false);
+                        if o.complete && !self.cancel.is_cancelled() {
+                            match self.swap_in(&tmp, &d) {
+                                Ok(()) => {
+                                    if is_move {
+                                        let _ = remove_tree(&child);
+                                    }
+                                    created.push((child.clone(), d));
+                                }
+                                Err(e) => {
+                                    let _ = remove_tree(&tmp);
+                                    self.failed(&e, trf("No se pudo escribir «%1»: %2", &[&d.to_string_lossy(), &io_error_text(&e)]));
+                                    complete = false;
+                                }
+                            }
+                        } else {
+                            let _ = remove_tree(&tmp);
+                            complete = false;
+                        }
+                    }
+                    Resolution::Skip | Resolution::Cancel => {
+                        complete = false;
+                        self.add_files(count(&child, &Cancel::default()).0);
+                    }
+                }
+            }
+            let _ = luna_platform::copy_dir_metadata(src, dest);
+            // OPS-13: al mover, la carpeta solo se borra si se movió entera.
+            if is_move && complete {
+                if let Err(e) = std::fs::remove_dir(src) {
+                    self.failed(&e, trf("No se pudo eliminar «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
+                }
+            }
+            // FALLO-04: si se fusionó con una carpeta que ya existía, solo cuenta lo creado.
+            let created = if existed { created } else { vec![(src.to_path_buf(), dest.to_path_buf())] };
+            return Outcome { complete, created: if complete || existed { created } else { Vec::new() } };
+        }
+        // Archivo normal.
+        let progress = self.progress.clone();
+        let cancel = self.cancel.clone();
+        let waker = self.waker.clone();
+        let base = progress.lock().map(|p| p.bytes_done).unwrap_or(0);
+        let mut last_tick = base;
+        let r = luna_platform::copy_file(src, dest, &mut |done, _total| {
+            if let Ok(mut p) = progress.lock() {
+                p.bytes_done = base + done;
+            }
+            if base + done - last_tick > 4 * 1_048_576 {
+                last_tick = base + done;
+                waker();
+            }
+            !cancel.is_cancelled()
+        });
+        match r {
+            Ok(()) => {
+                if let Ok(mut p) = self.progress.lock() {
+                    p.bytes_done = base + meta.len();
+                }
+                self.add_files(1);
+                if is_move {
+                    if !self.remove(src, &mut |_| true) {
+                        return Outcome { complete: false, created: vec![(src.to_path_buf(), dest.to_path_buf())] };
+                    }
+                }
+                Outcome { complete: true, created: vec![(src.to_path_buf(), dest.to_path_buf())] }
+            }
+            Err(CopyError::Cancelled) => {
+                let _ = std::fs::remove_file(dest);
+                fail
+            }
+            Err(CopyError::Exists) => {
+                self.errors.push(trf("Ya existe «%1».", &[&dest.to_string_lossy()]));
+                fail
+            }
+            Err(CopyError::Io(e)) => {
+                if let Ok(mut p) = self.progress.lock() {
+                    p.bytes_done = base + meta.len();
+                }
+                let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.failed(&e, trf("Error copiando «%1»: %2", &[&name, &io_error_text(&e)]));
+                fail
+            }
+        }
+    }
+
+    // ----- eliminar, enlazar, papelera ---------------------------------------
+
+    fn delete(&mut self, sources: &[PathBuf]) {
+        let (progress, cancel, waker) = (self.progress.clone(), self.cancel.clone(), self.waker.clone());
+        let mut n = 0u64;
+        let mut on_file = |_| {
+            n += 1;
+            if let Ok(mut p) = progress.lock() {
+                p.files_done += 1;
+            }
+            if n % 50 == 0 {
+                waker();
+            }
+            !cancel.is_cancelled()
+        };
+        for (i, s) in sources.iter().enumerate() {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            let before = self.denied_errors;
+            if self.remove(s, &mut on_file) {
+                self.pairs.push((s.clone(), PathBuf::new()));
+            }
+            self.mark(i, before);
+            self.add_files(1);
+        }
+    }
+
+    /// Elimina `p` con todo lo de dentro y apunta lo que no se haya dejado. Devuelve si se ha ido
+    /// entero.
+    fn remove(&mut self, p: &Path, on_file: &mut dyn FnMut(bool) -> bool) -> bool {
+        let mut failed = Vec::new();
+        let whole = remove_all(p, on_file, &mut failed);
+        for (p, e) in &failed {
+            self.failed(e, trf("No se pudo eliminar «%1»: %2", &[&p.to_string_lossy(), &io_error_text(e)]));
+        }
+        whole
+    }
+
+    fn link(&mut self, sources: &[PathBuf], dir: &Path) {
+        for s in sources {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            let name = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let link = dir.join(unique_name(dir, &name));
+            let is_dir = s.is_dir();
+            match luna_platform::symlink(s, &link, is_dir) {
+                Ok(()) => self.pairs.push((s.clone(), link)),
+                Err(_) => {
+                    // WIN32-10: sin privilegio para enlaces, un acceso directo.
+                    let lnk = dir.join(unique_name(dir, &format!("{name}.lnk")));
+                    match luna_platform::create_shortcut(s, &lnk) {
+                        Ok(()) => self.pairs.push((s.clone(), lnk)),
+                        Err(e) => self.errors.push(trf("No se pudo crear el enlace a «%1»: %2", &[&s.to_string_lossy(), &io_error_text(&e)])),
+                    }
+                }
+            }
+            self.add_files(1);
+        }
+    }
+
+    /// Borra uno a uno lo que hay en la papelera (L15): se puede parar entre un archivo y
+    /// otro, y lo contado es lo que de verdad se ha ido. `items`: sus rutas reales.
+    fn empty_trash(&mut self, items: &[PathBuf]) {
+        if let Ok(mut p) = self.progress.lock() {
+            p.counting = true;
+        }
+        let total = items.iter().map(|s| entries(s, &self.cancel)).sum();
+        if let Ok(mut p) = self.progress.lock() {
+            (p.files_total, p.files_done, p.counting) = (total, 0, false);
+        }
+        (self.waker)();
+        let (progress, cancel, waker) = (self.progress.clone(), self.cancel.clone(), self.waker.clone());
+        let mut n = 0u64;
+        let mut on_file = |gone: bool| {
+            if gone {
+                n += 1;
+                if let Ok(mut p) = progress.lock() {
+                    p.files_done += 1;
+                }
+                if n % 50 == 0 {
+                    waker();
+                }
+            }
+            !cancel.is_cancelled()
+        };
+        for s in items {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            // A medias (parado, o algo que no se deja) sigue en la papelera, con su `$I`.
+            let gone = self.remove(s, &mut on_file);
+            if gone {
+                luna_platform::forget_recycled(s);
+            }
+            self.add_files(u64::from(gone));
+        }
+    }
+
+    fn trash(&mut self, sources: &[PathBuf]) {
+        for (i, s) in sources.iter().enumerate() {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            match luna_platform::recycle(std::slice::from_ref(s)).pop() {
+                Some(Ok(())) => self.pairs.push((s.clone(), s.clone())),
+                Some(Err(e)) => {
+                    let before = self.denied_errors;
+                    if luna_platform::delete_denied(s) {
+                        self.denied_errors += 1;
+                    }
+                    self.errors.push(trf("No se pudo mover a la papelera «%1»: %2", &[&s.to_string_lossy(), &e]));
+                    self.mark(i, before);
+                }
+                None => {}
+            }
+            self.add_files(1);
+        }
+    }
+
+    fn restore_to(&mut self, real: &Path, original: &Path) {
+        let dir = original.parent().unwrap_or(Path::new("."));
+        let name = original.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let _ = std::fs::create_dir_all(dir);
+        let dest = dir.join(unique_name(dir, &name));
+        match luna_platform::restore_recycled(real, &dest) {
+            Ok(()) => self.pairs.push((original.to_path_buf(), dest)),
+            Err(e) if luna_platform::is_cross_device(&e) => {
+                let out = self.copy_tree(real, &dest, false);
+                if out.complete {
+                    let _ = luna_platform::delete_recycled(real);
+                    self.pairs.push((original.to_path_buf(), dest));
+                }
+            }
+            Err(e) => self.errors.push(trf("No se pudo restaurar «%1»: %2", &[&name, &io_error_text(&e)])),
+        }
+    }
+
+    fn restore_recycled(&mut self, sources: &[PathBuf]) {
+        let items = luna_platform::recycle_bin_items();
+        for s in sources {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            match items.iter().find(|i| same_path(&i.real_path, s)) {
+                Some(i) => self.restore_to(&i.real_path, &i.original),
+                None => self.errors.push(trf("No se sabe de dónde vino «%1».", &[&s.to_string_lossy()])),
+            }
+            self.add_files(1);
+        }
+    }
+
+    fn restore_original(&mut self, sources: &[PathBuf]) {
+        for s in sources {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            match luna_platform::find_recycled(s) {
+                Some(i) => self.restore_to(&i.real_path, s),
+                None => self.errors.push(trf("«%1» ya no está en la papelera.", &[&s.to_string_lossy()])),
+            }
+            self.add_files(1);
+        }
+    }
+
+    fn rename_list(&mut self, sources: &[PathBuf], dsts: &[PathBuf]) {
+        // Por nombres temporales, para que los intercambios funcionen (REN-02).
+        let mut staged: Vec<(usize, PathBuf, PathBuf, PathBuf)> = Vec::new();
+        for (i, (s, d)) in sources.iter().zip(dsts).enumerate() {
+            if same_path(s, d) && s == d {
+                continue;
+            }
+            let tmp = temp_beside(s);
+            match luna_platform::rename_noreplace(s, &tmp) {
+                Ok(()) => staged.push((i, s.clone(), tmp, d.clone())),
+                Err(e) => {
+                    let before = self.denied_errors;
+                    self.failed(&e, trf("No se pudo renombrar «%1»: %2", &[&s.to_string_lossy(), &io_error_text(&e)]));
+                    self.mark(i, before);
+                }
+            }
+        }
+        for (i, s, tmp, d) in staged {
+            let before = self.denied_errors;
+            match luna_platform::rename_noreplace(&tmp, &d) {
+                Ok(()) => self.pairs.push((s, d)),
+                Err(e) => {
+                    let _ = luna_platform::rename_noreplace(&tmp, &s);
+                    if luna_platform::is_exists_error(&e) {
+                        self.errors.push(trf("Ya existe «%1».", &[&d.to_string_lossy()]));
+                    } else {
+                        self.failed(&e, trf("No se pudo renombrar «%1»: %2", &[&s.to_string_lossy(), &io_error_text(&e)]));
+                    }
+                }
+            }
+            self.mark(i, before);
+            self.add_files(1);
+        }
+    }
+
+    fn unlink(&mut self, links: &[PathBuf]) {
+        for l in links {
+            let is_link = std::fs::symlink_metadata(l).map(|m| m.file_type().is_symlink()).unwrap_or(false)
+                || l.extension().map(|e| e.eq_ignore_ascii_case("lnk")).unwrap_or(false);
+            if !is_link {
+                continue;
+            }
+            match remove_tree(l) {
+                Ok(()) => self.pairs.push((PathBuf::new(), l.clone())),
+                Err(e) => self.errors.push(trf("No se pudo quitar el enlace «%1»: %2", &[&l.to_string_lossy(), &io_error_text(&e)])),
+            }
+        }
+    }
+
+    fn create(&mut self, paths: &[PathBuf], dirs: &[bool]) {
+        for (i, (p, is_dir)) in paths.iter().zip(dirs).enumerate() {
+            let r = if *is_dir {
+                std::fs::create_dir(p)
+            } else {
+                std::fs::OpenOptions::new().write(true).create_new(true).open(p).map(|_| ())
+            };
+            match r {
+                Ok(()) => self.pairs.push((PathBuf::new(), p.clone())),
+                Err(e) => {
+                    let before = self.denied_errors;
+                    self.failed(&e, trf("No se pudo crear «%1».", &[&p.to_string_lossy()]));
+                    self.mark(i, before);
+                }
+            }
+        }
+    }
+}
+
+/// Crea una carpeta o un archivo vacío con nombre libre (OPS-33). Devuelve la ruta.
+pub fn create_new(dir: &Path, folder: bool) -> Result<PathBuf, String> {
+    let base = if folder { tr("Nueva carpeta") } else { tr("Archivo nuevo.txt") };
+    let p = dir.join(unique_name(dir, &base));
+    let r = if folder {
+        std::fs::create_dir(&p)
+    } else {
+        std::fs::OpenOptions::new().write(true).create_new(true).open(&p).map(|_| ())
+    };
+    r.map(|_| p).map_err(|_| {
+        if folder {
+            tr("No se pudo crear la carpeta (¿sin permisos?).")
+        } else {
+            tr("No se pudo crear el archivo (¿sin permisos?).")
+        }
+    })
+}
+
+/// Renombrar uno en el sitio (OPS-34, MOD-51). Devuelve la ruta nueva.
+pub fn rename_one(path: &Path, new_name: &str) -> Result<Option<PathBuf>, String> {
+    #[cfg(windows)]
+    let t = new_name.trim();
+    #[cfg(not(windows))]
+    let t = new_name;
+    let old = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if t.is_empty() || t == old {
+        return Ok(None);
+    }
+    crate::names::validate(t).map_err(|e| e.message())?;
+    let dest = path.with_file_name(t);
+    // Cambiar solo mayúsculas es el mismo archivo (WIN32-05).
+    let case_only = cfg!(windows) && t.to_lowercase() == old.to_lowercase();
+    if !case_only && std::fs::symlink_metadata(&dest).is_ok() {
+        return Err(trf("Ya existe «%1».", &[t]));
+    }
+    match luna_platform::rename_noreplace(path, &dest) {
+        Ok(()) => Ok(Some(dest)),
+        Err(e) if luna_platform::is_exists_error(&e) => Err(trf("Ya existe «%1».", &[t])),
+        Err(e) => Err(trf("No se pudo renombrar: %1", &[&io_error_text(&e)])),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(p: &Path, s: &str) {
+        std::fs::write(p, s).unwrap();
+    }
+    fn r(p: &Path) -> String {
+        std::fs::read_to_string(p).unwrap()
+    }
+
+    /// L15: el vaciado va cosa a cosa, cuenta lo que se ha ido y se puede parar. Con una
+    /// papelera de mentira: la de verdad no se toca.
+    #[test]
+    #[cfg(windows)]
+    fn vaciar_cuenta_lo_borrado_y_se_puede_parar() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        let (folder, file) = (d.path().join("$RA"), d.path().join("$RB.txt"));
+        let fill = || {
+            std::fs::create_dir_all(folder.join("dentro")).unwrap();
+            for i in 0..60 {
+                w(&folder.join("dentro").join(format!("{i}.txt")), "x");
+            }
+            for name in ["$IA", "$IB.txt"] {
+                w(&d.path().join(name), "de dónde vino");
+            }
+            w(&file, "x");
+        };
+        let job = |cancel: Cancel, waker: Waker| Job { id: 1, cancel, progress: Default::default(), events: crossbeam_channel::unbounded().0, waker, errors: Vec::new(), pairs: Vec::new(), sticky: None, last_report: 0, denied: Vec::new(), denied_errors: 0 };
+        let items = [folder.clone(), file.clone()];
+        let done = |j: &Job| j.progress.lock().map(|p| (p.files_done, p.files_total)).unwrap();
+
+        // Entero: se va todo, con sus `$I`. Son 60, las dos carpetas y el otro archivo.
+        fill();
+        let mut whole = job(Cancel::default(), std::sync::Arc::new(|| {}));
+        whole.empty_trash(&items);
+        assert_eq!(done(&whole), (63, 63));
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+
+        // Parado a media carpeta (al segundo aviso, que llega a las 50): lo demás se queda,
+        // con su `$I`, y lo contado es lo que falta de menos.
+        fill();
+        let cancel = Cancel::default();
+        let (stop, calls) = (cancel.clone(), std::sync::atomic::AtomicU32::new(0));
+        let mut half = job(cancel, std::sync::Arc::new(move || {
+            if calls.fetch_add(1, Ordering::SeqCst) == 1 {
+                stop.cancel();
+            }
+        }));
+        half.empty_trash(&items);
+        assert_eq!(done(&half), (50, 63));
+        assert_eq!(std::fs::read_dir(folder.join("dentro")).unwrap().count(), 10);
+        assert!(d.path().join("$IA").exists() && file.exists() && d.path().join("$IB.txt").exists());
+        assert!(half.errors.is_empty(), "{:?}", half.errors);
+    }
+
+    #[test]
+    fn ops_10_copia_en_la_misma_carpeta_duplica() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        w(&d.path().join("a.txt"), "x");
+        let res = run_blocking(JobSpec::new(JobKind::Copy(d.path().into()), vec![d.path().join("a.txt")]), Answer::Cancel);
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        assert_eq!(r(&d.path().join("a (copia).txt")), "x");
+    }
+
+    #[test]
+    fn ops_12_fusiona_y_pregunta_por_dentro() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        std::fs::create_dir_all(src.join("c")).unwrap();
+        std::fs::create_dir_all(dst.join("c")).unwrap();
+        w(&src.join("c").join("nuevo"), "n");
+        w(&src.join("c").join("choca"), "nuevo");
+        w(&dst.join("c").join("choca"), "viejo");
+        w(&dst.join("c").join("ya"), "y");
+        let res = run_blocking(JobSpec::new(JobKind::Copy(dst.clone()), vec![src.join("c")]), Answer::Skip);
+        assert_eq!(r(&dst.join("c").join("nuevo")), "n");
+        assert_eq!(r(&dst.join("c").join("choca")), "viejo");
+        // FALLO-04: solo cuenta lo creado, no la carpeta que ya existía.
+        assert_eq!(res.pairs.len(), 1);
+        assert!(res.pairs[0].1.ends_with("nuevo"));
+    }
+
+    #[test]
+    fn fallo_01_reemplazar_no_pierde_el_viejo_si_falla() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        w(&a.join("f.txt"), "nuevo");
+        w(&b.join("f.txt"), "viejo");
+        let res = run_blocking(JobSpec::new(JobKind::Copy(b.clone()), vec![a.join("f.txt")]), Answer::Replace);
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        assert_eq!(r(&b.join("f.txt")), "nuevo");
+        // Sin restos temporales.
+        assert_eq!(std::fs::read_dir(&b).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn fallo_03_no_reemplaza_lo_que_contiene_el_origen() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        let x = d.path().join("x");
+        std::fs::create_dir_all(x.join("d")).unwrap();
+        // Mover el archivo x\d\d a x choca con la carpeta x\d, que lo contiene.
+        w(&x.join("d").join("d"), "importante");
+        let res = run_blocking(JobSpec::new(JobKind::Move(x.clone()), vec![x.join("d").join("d")]), Answer::Replace);
+        assert_eq!(r(&x.join("d").join("d")), "importante");
+        assert_eq!(res.errors.len(), 1, "{:?}", res.errors);
+    }
+
+    #[test]
+    fn ops_10_dentro_de_si_misma() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        let c = d.path().join("c");
+        std::fs::create_dir_all(c.join("sub")).unwrap();
+        let res = run_blocking(JobSpec::new(JobKind::Copy(c.join("sub")), vec![c.clone()]), Answer::Cancel);
+        assert_eq!(res.errors.len(), 1);
+        assert!(res.errors[0].contains("dentro de sí misma"));
+    }
+
+    #[test]
+    fn mover_y_cancelar_conflicto() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        w(&a.join("1"), "1");
+        w(&a.join("2"), "2");
+        w(&b.join("2"), "viejo");
+        let res = run_blocking(JobSpec::new(JobKind::Move(b.clone()), vec![a.join("1"), a.join("2")]), Answer::Cancel);
+        assert!(res.cancelled);
+        assert_eq!(r(&b.join("1")), "1");
+        assert_eq!(r(&b.join("2")), "viejo");
+        assert!(a.join("2").exists());
+    }
+
+    #[test]
+    fn mover_exacto_y_mantener_ambos() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        w(&d.path().join("a"), "a");
+        w(&d.path().join("b"), "b");
+        let res = run_blocking(JobSpec::new(JobKind::MoveExact(vec![d.path().join("sub").join("b")]), vec![d.path().join("a")]), Answer::KeepBoth);
+        assert_eq!(r(&d.path().join("sub").join("b")), "a");
+        assert_eq!(res.pairs.len(), 1);
+    }
+
+    #[test]
+    fn rename_intercambio() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        w(&a, "A");
+        w(&b, "B");
+        let res = run_blocking(JobSpec::new(JobKind::Rename(vec![b.clone(), a.clone()]), vec![a.clone(), b.clone()]), Answer::Cancel);
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        assert_eq!(r(&a), "B");
+        assert_eq!(r(&b), "A");
+    }
+
+    #[test]
+    fn fallo_11_renombrar_no_pisa() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        w(&d.path().join("a"), "A");
+        w(&d.path().join("b"), "B");
+        assert!(rename_one(&d.path().join("a"), "b").is_err());
+        assert_eq!(r(&d.path().join("b")), "B");
+        // Solo mayúsculas (WIN32-05).
+        let p = rename_one(&d.path().join("a"), "A").unwrap().unwrap();
+        assert_eq!(p.file_name().unwrap(), "A");
+        #[cfg(windows)]
+        assert!(rename_one(&d.path().join("A"), "con").is_err());
+        #[cfg(unix)]
+        assert!(rename_one(&d.path().join("A"), "con").is_ok());
+    }
+
+    #[test]
+    fn ops_33_crear() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        let a = create_new(d.path(), true).unwrap();
+        let b = create_new(d.path(), true).unwrap();
+        assert!(a.ends_with("Nueva carpeta"));
+        assert!(b.ends_with("Nueva carpeta (copia)"));
+    }
+
+    #[test]
+    fn eliminar_definitivamente() {
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("c").join("d")).unwrap();
+        w(&d.path().join("c").join("d").join("x"), "x");
+        let res = run_blocking(JobSpec::new(JobKind::Delete, vec![d.path().join("c")]), Answer::Cancel);
+        assert!(res.errors.is_empty());
+        assert!(!d.path().join("c").exists());
+    }
+
+    /// Lo que está en uso no impide que se vaya el resto, y se dice qué ha sido (OPS-30).
+    #[cfg(windows)]
+    #[test]
+    fn eliminar_sigue_con_el_resto() {
+        use std::os::windows::fs::OpenOptionsExt;
+        crate::i18n::init("es");
+        let d = tempfile::tempdir().unwrap();
+        let c = d.path().join("c");
+        for dir in ["", "a", "m", "z"] {
+            std::fs::create_dir_all(c.join(dir)).unwrap();
+            for f in ["1.txt", "2.txt", "3.txt"] {
+                w(&c.join(dir).join(f), "x");
+            }
+        }
+        let other = d.path().join("otro.txt");
+        w(&other, "x");
+        let busy = std::fs::OpenOptions::new().read(true).share_mode(0).open(c.join("m").join("2.txt")).unwrap();
+        let res = run_blocking(JobSpec::new(JobKind::Delete, vec![c.clone(), other.clone()]), Answer::Cancel);
+        assert_eq!(res.errors.len(), 1, "{:?}", res.errors);
+        assert!(res.errors[0].contains(r"c\m\2.txt"), "{:?}", res.errors);
+        let names = |p: &Path| std::fs::read_dir(p).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!((names(&c), names(&c.join("m"))), (vec!["m".to_string()], vec!["2.txt".to_string()]));
+        // Solo cuenta como eliminado lo que se ha ido entero.
+        assert_eq!(res.pairs, vec![(other, PathBuf::new())]);
+        drop(busy);
+        let res = run_blocking(JobSpec::new(JobKind::Delete, vec![c.clone()]), Answer::Cancel);
+        assert!(res.errors.is_empty() && !c.exists());
+    }
+
+    /// Un disco entero se rechaza antes de mirar siquiera lo que tiene. Con una letra sin disco:
+    /// ni fallando esto se tocaría nada.
+    #[test]
+    #[cfg(windows)]
+    fn ni_mover_ni_borrar_un_disco() {
+        crate::i18n::init("es");
+        let root = ('A'..='Z').map(|c| PathBuf::from(format!("{c}:\\"))).find(|p| !p.exists()).expect("una letra libre");
+        let d = tempfile::tempdir().unwrap();
+        for kind in [JobKind::Copy(d.path().into()), JobKind::Move(d.path().into()), JobKind::Trash, JobKind::Delete] {
+            let res = run_blocking(JobSpec::new(kind, vec![root.clone()]), Answer::Cancel);
+            assert!(res.errors.len() == 1 && res.errors[0].contains("es un disco entero"), "{:?}", res.errors);
+            assert!(res.pairs.is_empty());
+        }
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+    }
+}

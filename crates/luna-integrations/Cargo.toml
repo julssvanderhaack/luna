@@ -1,0 +1,45 @@
+[package]
+name = "luna-integrations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+luna-core.workspace = true
+luna-platform.workspace = true
+crossbeam-channel.workspace = true
+chrono.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate", "deflate64", "bzip2", "lzma", "zstd", "chrono"] }
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+bzip2 = "0.6.1"
+liblzma = { version = "0.4.9", features = ["static", "parallel"] }
+zstd = { version = "0.13", default-features = false }
+image = { workspace = true, features = ["tiff", "pnm", "tga", "qoi"] }
+webp = { version = "0.3", default-features = false }
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+lofty = { version = "0.26", default-features = false, features = ["id3v2_compression_support"] }
+kamadak-exif = "0.6"
+# Las mismas que ya trae resvg.
+roxmltree = "0.20"
+ttf-parser = "0.25"
+md-5 = "0.10"
+# El texto de los documentos, para buscar dentro: los PDF (hayro, como Cid), las hojas de
+# cálculo (calamine) y los .doc de antes (cfb).
+hayro-interpret = "0.10"
+calamine = { version = "0.32", features = ["dates"] }
+cfb = "0.10"
+# FTP y FTPS (L18). El TLS, el de Windows.
+suppaftp = { version = "13", features = ["native-tls"] }
+native-tls = "0.2"
+sha2 = "0.10"
+
+[target.'cfg(not(windows))'.dependencies]
+zune-core = "0.5"
+zune-jpeg = "0.5.17"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
