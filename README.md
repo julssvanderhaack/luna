@@ -73,17 +73,45 @@ Cambia la disposición desde los controles de la interfaz para explorar dos carp
 
 ![Vista en columnas](docs/capturas/nuevas/vista-columnas.png)
 
-### Vista previa y terminal
+### Vista previa de archivos
 
-La vista previa permite inspeccionar archivos sin abrir otra aplicación. La terminal integrada permite ejecutar comandos mientras trabajas con tus carpetas.
+1. Abre la carpeta que contiene el archivo y selecciónalo.
+2. Pulsa `Espacio` para abrir la vista previa sin salir de Luna.
+3. Inspecciona el contenido y pulsa `Esc` para cerrar la vista previa y volver a la carpeta.
+
+Puedes previsualizar código y texto, imágenes, PDF y otros formatos compatibles. Algunas vistas necesitan herramientas externas, como se explica en la sección de instalación.
+
+![Vista previa de un archivo de código](docs/capturas/nuevas/previa-retro-texto.png)
+
+![Vista previa de Markdown](docs/capturas/nuevas/previa-retro-markdown.png)
 
 ![Vista previa de un archivo](docs/capturas/nuevas/previa-retro-imagen.png)
 
+### Terminal integrada
+
+Abre la terminal desde el botón de terminal de la interfaz para ejecutar comandos mientras trabajas con tus carpetas.
+
 ![Terminal integrada](docs/capturas/terminal.png)
 
-### Git, conexiones y ajustes
+### Conectarse por SFTP
 
-Luna muestra información de Git y ofrece una interfaz para conexiones remotas. En Ajustes puedes adaptar la apariencia y el comportamiento de la aplicación.
+Necesitas un servidor SSH con SFTP habilitado, acceso de red y el programa `ssh` disponible en el equipo. Ten a mano el nombre o la dirección del servidor y, si corresponde, el usuario y el puerto.
+
+1. En la sección **Red** de la barra lateral, selecciona **Conectar a un servidor…**.
+2. Elige **SFTP (SSH)** e introduce el nombre o la dirección en **Servidor**, por ejemplo `servidor.local`.
+3. Indica el **Usuario** si es necesario. Puedes dejarlo vacío para usar tu configuración de SSH. Introduce el **Puerto** si es distinto del predeterminado y, opcionalmente, una **Carpeta** inicial.
+4. Pulsa **Conectar**. Si SSH solicita confirmar la identidad del servidor, comprueba su huella antes de aceptarla. Introduce la contraseña si se solicita; Luna indica que no la guarda.
+5. Una vez conectado, navega por las carpetas remotas desde Luna. También puedes volver a un servidor desde **Servidores recientes** en el diálogo de conexión.
+
+![Diálogo de conexión SFTP](docs/capturas/nuevas/L18-conectar-sftp.png)
+
+### Buscar archivos
+
+Pulsa `Ctrl+F` para abrir la búsqueda. Puedes buscar por nombre o por contenido y utilizar los filtros disponibles para acotar los resultados. Selecciona un resultado para trabajar con él.
+
+### Git y ajustes
+
+Luna muestra información de Git en los repositorios y ofrece acciones relacionadas con sus archivos. En **Ajustes** puedes adaptar la apariencia y el comportamiento de la aplicación.
 
 ![Integración con Git](docs/capturas/git.png)
 
