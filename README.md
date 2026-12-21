@@ -6,7 +6,7 @@
 
 Luna es un explorador de archivos de escritorio escrito en Rust para Linux y Windows. Reúne navegación por pestañas, varias vistas, operaciones con archivos y herramientas como la vista previa, Git y la terminal integrada.
 
-![Luna en vista de iconos](docs/capturas/iconos.png)
+![Luna en vista de iconos](docs/capturas/nuevas/iconos-retro.png)
 
 ## Características
 
@@ -63,21 +63,21 @@ Selecciona archivos y utiliza el menú contextual o los atajos habituales para c
 | Cortar / copiar / pegar | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` |
 | Ajustes | `Ctrl+,` |
 
-![Vista detallada de archivos](docs/capturas/detallada.png)
+![Vista detallada de archivos](docs/capturas/nuevas/lista-retro.png)
 
 ### Panel dividido y columnas
 
 Cambia la disposición desde los controles de la interfaz para explorar dos carpetas o recorrer una jerarquía en columnas.
 
-![Panel dividido](docs/capturas/dividida.png)
+![Panel dividido](docs/capturas/nuevas/pestañas-dividida.png)
 
-![Vista en columnas](docs/capturas/columnas.png)
+![Vista en columnas](docs/capturas/nuevas/vista-columnas.png)
 
 ### Vista previa y terminal
 
 La vista previa permite inspeccionar archivos sin abrir otra aplicación. La terminal integrada permite ejecutar comandos mientras trabajas con tus carpetas.
 
-![Vista previa de un archivo](docs/capturas/vista-previa.png)
+![Vista previa de un archivo](docs/capturas/nuevas/previa-retro-imagen.png)
 
 ![Terminal integrada](docs/capturas/terminal.png)
 
@@ -87,7 +87,7 @@ Luna muestra información de Git y ofrece una interfaz para conexiones remotas. 
 
 ![Integración con Git](docs/capturas/git.png)
 
-![Ajustes de Luna](docs/capturas/ajustes.png)
+![Ajustes de Luna](docs/capturas/nuevas/ajustes-ventana.png)
 
 Hay más imágenes en [docs/capturas](docs/capturas).
 
