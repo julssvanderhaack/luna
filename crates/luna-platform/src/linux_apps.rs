@@ -941,11 +941,37 @@ fn with_default(text: &str, mime: &str, id: &str) -> String {
     out.join("\n") + "\n"
 }
 
-fn set_default(file: &Path, mime: &str, id: &str) -> std::io::Result<()> {
-    let bad = |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, what.to_string());
-    if mime.is_empty() || id.is_empty() || [mime, id].iter().any(|s| s.contains(['\n', '\r', '=', ';', '['])) {
-        return Err(bad("not a type and an application id"));
+/// Lo contrario de `with_default`: quita `id` y deja las que hubiera detrás.
+fn without_default(text: &str, mime: &str, id: &str) -> String {
+    let mut in_defaults = false;
+    let mut out = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            in_defaults = t == "[Default Applications]";
+        } else if let Some((key, ids)) = t.split_once('=').filter(|(k, _)| in_defaults && k.trim() == mime) {
+            let left: Vec<String> = list(ids).into_iter().filter(|other| other != id).collect();
+            if !left.is_empty() {
+                out.push_str(&format!("{}={};\n", key.trim(), left.join(";")));
+            }
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
     }
+    out
+}
+
+fn set_default(file: &Path, mime: &str, id: &str) -> std::io::Result<()> {
+    if mime.is_empty() || id.is_empty() || [mime, id].iter().any(|s| s.contains(['\n', '\r', '=', ';', '['])) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a type and an application id"));
+    }
+    change_list(file, |text| with_default(text, mime, id))
+}
+
+/// Cambia un `mimeapps.list` de una vez, aunque sea un enlace.
+fn change_list(file: &Path, change: impl FnOnce(&str) -> String) -> std::io::Result<()> {
+    let bad = |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, what.to_string());
     let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_owned());
     let before = match std::fs::read(&target) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -956,7 +982,7 @@ fn set_default(file: &Path, mime: &str, id: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let name = target.file_name().ok_or_else(|| bad("no name"))?.to_string_lossy();
     let temp = dir.join(format!(".{name}.luna-{}", std::process::id()));
-    std::fs::write(&temp, with_default(&before, mime, id))?;
+    std::fs::write(&temp, change(&before))?;
     std::fs::rename(&temp, &target).inspect_err(|_| {
         let _ = std::fs::remove_file(&temp);
     })
@@ -1028,6 +1054,151 @@ pub(crate) fn open_with_dialog(path: &Path, change: bool, done: impl FnOnce() + 
         }
         done();
     });
+}
+
+// ---------------------------------------------------------------------------
+// Luna como explorador de archivos predeterminado
+
+const LUNA: &str = "luna.desktop";
+const FOLDER: &str = "inode/directory";
+/// El lanzador que pone la instalación, con `Exec=luna`.
+const LAUNCHER: &str = include_str!("../../../packaging/linux/luna.desktop");
+const ICON: &[u8] = include_bytes!("../../luna-ui/assets/luna-256.png");
+/// Lo que lleva un archivo que ha escrito Luna para este usuario: solo esos se quitan.
+const OWN: &str = "X-Luna-Own=true";
+
+/// Un programa en `Exec`: entre comillas y sin que nada de su ruta signifique otra cosa.
+fn exec_word(program: &Path) -> String {
+    let mut out = String::from("\"");
+    for c in program.to_string_lossy().chars() {
+        match c {
+            '"' | '`' | '$' => out.extend(['\\', '\\', c]),
+            '\\' => out.push_str("\\\\\\\\"),
+            '%' => out.push_str("%%"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn launcher_for(exe: &Path) -> String {
+    let exe = exec_word(exe);
+    let own = format!("[Desktop Entry]\n{OWN}");
+    LAUNCHER.replacen("[Desktop Entry]", &own, 1).lines().map(|l| match l.strip_prefix("Exec=luna") {
+        Some(rest) => format!("Exec={exe}{rest}\n"),
+        None => format!("{l}\n"),
+    }).collect()
+}
+
+/// La orden del servicio, que el bus lee como un intérprete.
+fn service_for(exe: &Path) -> String {
+    let exe = exe.to_string_lossy().replace('\'', r"'\''").replace('\\', r"\\");
+    format!("# {OWN}\n[D-BUS Service]\nName={}\nExec='{exe}' {}\n", crate::file_manager1::NAME, crate::default_manager::SERVICE)
+}
+
+fn is_own(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|t| t.lines().any(|l| l.trim_start_matches("# ") == OWN))
+}
+
+/// El programa que abre un `.desktop`.
+fn launches(env: &XdgEnv, file: &Path) -> Option<PathBuf> {
+    let entry = parse_desktop(&std::fs::read_to_string(file).ok()?, "")?;
+    let app = App { exec: entry.exec, ..Default::default() };
+    let program = PathBuf::from(expand_exec(&app, &[])?.into_iter().next()?);
+    let program = if program.is_absolute() { program } else { env.find_program(&program.to_string_lossy())? };
+    Some(std::fs::canonicalize(&program).unwrap_or(program))
+}
+
+impl XdgEnv {
+    /// Donde puede estar el `.desktop` de una aplicación, por orden.
+    fn launchers<'a>(&self, id: &'a str) -> impl Iterator<Item = PathBuf> + use<'a> {
+        self.app_data_dirs().into_iter().map(move |d| d.join("applications").join(id)).filter(|p| p.is_file())
+    }
+
+    /// Los archivos del usuario que mandan en con qué se abren las carpetas.
+    fn folder_lists(&self) -> Vec<PathBuf> {
+        let config = self.config_home();
+        let by_desktop = self.desktops().into_iter().map(|d| config.join(format!("{}-mimeapps.list", d.to_lowercase())));
+        by_desktop.filter(|f| Associations::read(std::slice::from_ref(f)).defaults.contains_key(FOLDER)).chain([self.user_mimeapps()]).collect()
+    }
+
+    fn installed(&self, exe: &Path) -> bool {
+        let own = self.data_home();
+        self.launchers(LUNA).filter(|f| !f.starts_with(&own)).any(|f| launches(self, &f).as_deref() == Some(exe))
+    }
+
+    fn default_manager(&self, exe: &Path) -> crate::default_manager::DefaultManager {
+        let lists = Associations::read(&self.mimeapp_files());
+        let first = lists.defaults.get(FOLDER).and_then(|ids| ids.iter().find(|id| self.launchers(id).next().is_some()));
+        let opens = first.filter(|id| *id == LUNA).and_then(|id| launches(self, &self.launchers(id).next()?));
+        crate::default_manager::DefaultManager {
+            folders: opens.as_deref() == Some(exe),
+            win_e: false,
+            other: opens.filter(|p| p != exe && p.is_file()),
+            installed: self.installed(exe),
+        }
+    }
+
+    fn set_default_manager(&self, exe: &Path, on: bool) -> std::io::Result<()> {
+        let data = self.data_home();
+        let launcher = data.join("applications").join(LUNA);
+        let icon = data.join("icons/hicolor/256x256/apps/luna.png");
+        let service = data.join("dbus-1/services").join(format!("{}.service", crate::file_manager1::NAME));
+        let write = |file: &Path, what: &[u8]| {
+            std::fs::create_dir_all(file.parent().unwrap_or(&data))?;
+            std::fs::write(file, what)
+        };
+        let mine = is_own(&launcher);
+        if on {
+            if self.installed(exe) {
+                // Basta con el lanzador de todos: el de una copia suelta lo taparía.
+                if mine {
+                    let _ = (std::fs::remove_file(&launcher), std::fs::remove_file(&icon));
+                }
+            } else if mine || !launcher.exists() {
+                write(&icon, ICON)?;
+                write(&launcher, launcher_for(exe).as_bytes())?;
+            }
+            // Uno que haya puesto el usuario se respeta.
+            if is_own(&service) || !service.exists() {
+                write(&service, service_for(exe).as_bytes())?;
+            }
+            for file in self.folder_lists() {
+                set_default(&file, FOLDER, LUNA)?;
+            }
+            return Ok(());
+        }
+        for file in self.folder_lists().iter().filter(|f| f.is_file()) {
+            change_list(file, |text| without_default(text, FOLDER, LUNA))?;
+        }
+        if is_own(&service) {
+            std::fs::remove_file(&service)?;
+        }
+        if mine {
+            let _ = std::fs::remove_file(&icon);
+            std::fs::remove_file(&launcher)?;
+        }
+        Ok(())
+    }
+}
+
+fn own_exe() -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(std::env::current_exe()?)
+}
+
+pub(crate) fn default_manager() -> crate::default_manager::DefaultManager {
+    XdgEnv::from_process().zip(own_exe().ok()).map(|(env, exe)| env.default_manager(&exe)).unwrap_or_default()
+}
+
+pub(crate) fn set_default_manager(on: bool) -> Result<(), String> {
+    let env = XdgEnv::from_process().ok_or("No se encuentra el entorno de escritorio.")?;
+    own_exe().and_then(|exe| env.set_default_manager(&exe, on)).map_err(|e| crate::io_error_text(&e))?;
+    crate::file_manager1::reload();
+    if let Some(tool) = env.find_program("update-desktop-database") {
+        let _ = Command::new(tool).arg("-q").arg(env.data_home().join("applications")).stdin(Stdio::null()).status();
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1126,6 +1297,84 @@ mod tests {
         let chain = mime_chain(&env, &f);
         assert!(chain.starts_with(&["application/x-uno".to_string()]));
         assert!(chain.contains(&"text/plain".to_string()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Un escritorio de mentira con Nautilus puesto para las carpetas.
+    fn desk(name: &str) -> (PathBuf, XdgEnv, PathBuf) {
+        let root = temp(name);
+        let (data, config, system) = (root.join("data"), root.join("config"), root.join("usr"));
+        std::fs::create_dir_all(system.join("applications")).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(system.join("applications/nautilus.desktop"), "[Desktop Entry]\nType=Application\nName=Archivos\nExec=nautilus %U\nMimeType=inode/directory;\n").unwrap();
+        // Una ruta con todo lo que `Exec` entiende de otra manera.
+        let bin = root.join("con espacios $y 100% \"raro\"");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("luna");
+        std::fs::write(&exe, "").unwrap();
+        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let env = XdgEnv {
+            home: root.join("home"),
+            data_home: Some(data),
+            data_dirs: Some(system.into_os_string()),
+            config_home: Some(config),
+            config_dirs: Some(root.join("none").into_os_string()),
+            current_desktop: Some("Prueba".into()),
+            path: Some(OsString::from("/luna/nada")),
+            flatpak_system: None,
+        };
+        (root, env, std::fs::canonicalize(exe).unwrap())
+    }
+
+    #[test]
+    fn predeterminada_y_como_estaba() {
+        let (root, env, exe) = desk("manager");
+        let list = env.user_mimeapps();
+        let before = "[Default Applications]\ntext/plain=ed.desktop;\ninode/directory=nautilus.desktop;\n";
+        std::fs::write(&list, before).unwrap();
+        assert_eq!(env.default_manager(&exe), Default::default());
+        for _ in 0..2 {
+            env.set_default_manager(&exe, true).unwrap();
+            let now = env.default_manager(&exe);
+            assert!(now.folders && !now.installed && now.other.is_none(), "{now:?}");
+            assert!(std::fs::read_to_string(&list).unwrap().contains("inode/directory=luna.desktop;nautilus.desktop;"));
+        }
+        // Se abre con esa ruta tal cual, y sin perder la carpeta.
+        let text = std::fs::read_to_string(env.data_home().join("applications/luna.desktop")).unwrap();
+        let app = App { exec: parse_desktop(&text, "").unwrap().exec, ..Default::default() };
+        assert_eq!(expand_exec(&app, &[PathBuf::from("/a b")]).unwrap(), [exe.clone().into_os_string(), "file:///a%20b".into()]);
+        assert!(text.contains("--new-window") && !text.contains("Exec=luna"));
+        // Para otra copia, manda esta.
+        assert_eq!(env.default_manager(Path::new("/opt/luna")).other, Some(exe.clone()));
+        env.set_default_manager(&exe, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), before);
+        assert_eq!(env.default_manager(&exe), Default::default());
+        let left: Vec<_> = ["applications", "dbus-1/services", "icons/hicolor/256x256/apps"].iter().flat_map(|d| std::fs::read_dir(env.data_home().join(d)).unwrap()).collect();
+        assert!(left.is_empty(), "{left:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn predeterminada_ya_instalada() {
+        let (root, env, exe) = desk("installed");
+        env.set_default_manager(&exe, true).unwrap();
+        // Se instala después: el lanzador de todos sustituye al que se había puesto.
+        std::fs::write(root.join("usr/applications/luna.desktop"), launcher_for(&exe).replace(OWN, "")).unwrap();
+        // El de ese escritorio manda sobre el general.
+        std::fs::write(env.config_home().join("prueba-mimeapps.list"), "[Default Applications]\ninode/directory=nautilus.desktop\n").unwrap();
+        assert!(!env.default_manager(&exe).folders);
+        env.set_default_manager(&exe, true).unwrap();
+        let now = env.default_manager(&exe);
+        assert!(now.folders && now.installed);
+        assert!(!env.data_home().join("applications/luna.desktop").exists());
+        // Un servicio que no es de Luna no se toca.
+        let service = env.data_home().join("dbus-1/services/org.freedesktop.FileManager1.service");
+        assert!(is_own(&service));
+        std::fs::write(&service, "[D-BUS Service]\nExec=otro\n").unwrap();
+        env.set_default_manager(&exe, true).unwrap();
+        env.set_default_manager(&exe, false).unwrap();
+        assert!(std::fs::read_to_string(&service).unwrap().contains("otro"));
+        assert!(root.join("usr/applications/luna.desktop").exists() && !env.default_manager(&exe).folders);
         let _ = std::fs::remove_dir_all(root);
     }
 }

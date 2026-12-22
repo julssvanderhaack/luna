@@ -53,6 +53,9 @@ pub const INDEX: &[(u8, u8, &str)] = &[
     (2, 0, "Este equipo"),
     (2, 0, "Tamaño de los iconos"),
     (2, 0, "Espaciado"),
+    (3, 0, "Abrir las carpetas y las unidades con Luna"),
+    (3, 0, "Abrir Luna con Win+E"),
+    (3, 0, "Abrir en una pestaña de la ventana que ya está abierta"),
     (3, 0, "Abrir con un solo clic"),
     (3, 0, "Clic central en una carpeta: pestaña nueva"),
     (3, 0, "Preguntar antes de mover a la papelera"),
@@ -97,6 +100,7 @@ pub fn search(query: &str) -> Vec<(u8, u8, &'static str)> {
     INDEX
         .iter()
         .copied()
+        .filter(|e| cfg!(windows) || e.2 != "Abrir Luna con Win+E")
         .filter(|(page, sec, text)| {
             let mut hay = format!("{text} {} {}", tr(text), tr(PAGES[*page as usize]));
             if *page == 1 {
@@ -383,7 +387,7 @@ impl LunaApp {
                             0 => self.page_view(ui, &mut rows),
                             1 => self.appearance_page(ui, &mut rows, acts),
                             2 => self.page_sidebar(ui, &mut rows),
-                            3 => self.page_behavior(ui, &mut rows),
+                            3 => self.page_behavior(ui, &mut rows, acts),
                             4 => self.page_thumbs(ui, &mut rows),
                             _ => self.page_terminal(ui, &mut rows),
                         }
@@ -420,6 +424,7 @@ impl LunaApp {
             self.close_drops();
             self.settings_query.clear();
             self.settings_flash = None;
+            self.default_manager = None;
         }
         !close
     }
@@ -517,8 +522,35 @@ impl LunaApp {
         });
     }
 
-    fn page_behavior(&mut self, ui: &mut Ui, rows: &mut Rows) {
+    /// Luna como explorador predeterminado: lo elige cada usuario, y se hace al momento.
+    fn default_manager_rows(&mut self, ui: &mut Ui, rows: &mut Rows, acts: &mut Vec<Action>) {
+        // Las pruebas no miran lo que tenga puesto quien las pasa.
+        let read = if cfg!(test) { Default::default } else { luna_platform::default_manager::default_manager };
+        let now = self.default_manager.get_or_insert_with(read);
+        let mut folders = now.folders;
+        if rows.check(ui, "Explorador predeterminado", "Abrir las carpetas y las unidades con Luna", &mut folders) {
+            acts.push(Action::DefaultManager(folders));
+        }
+        #[cfg(windows)]
+        {
+            let mut keys = now.win_e;
+            if rows.check(ui, "", "Abrir Luna con Win+E", &mut keys) {
+                acts.push(Action::WinE(keys));
+            }
+        }
+        if let Some(other) = &now.other {
+            rows.note(ui, &luna_core::i18n::trf("Ahora las abre otra copia de Luna: %1", &[&other.to_string_lossy()]));
+        } else if (now.folders || now.win_e) && !now.installed {
+            rows.note(ui, "Esta copia de Luna no está instalada: si la mueves o la borras, tendrás que volver a marcarlo.");
+        } else {
+            rows.note(ui, "Solo cambia para tu usuario. Al desmarcarlo vuelve el que había.");
+        }
+    }
+
+    fn page_behavior(&mut self, ui: &mut Ui, rows: &mut Rows, acts: &mut Vec<Action>) {
+        self.default_manager_rows(ui, rows, acts);
         let s = &mut self.s;
+        rows.check(ui, "Desde otros programas", "Abrir en una pestaña de la ventana que ya está abierta", &mut s.single_window);
         rows.check(ui, "Abrir", "Abrir con un solo clic", &mut s.single_click);
         rows.check(ui, "", "Clic central en una carpeta: pestaña nueva", &mut s.middle_click_new_tab);
         rows.check(ui, "Preguntar", "Preguntar antes de mover a la papelera", &mut s.confirm_trash);

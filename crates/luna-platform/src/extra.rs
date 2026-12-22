@@ -106,8 +106,8 @@ pub fn in_use_by(path: &Path) -> Vec<String> {
 }
 
 /// Lista de accesos de la barra de tareas: carpetas frecuentes y «Ventana nueva» (WIN32-30).
-/// Cada carpeta lanza el ejecutable actual con la carpeta como único argumento; «Ventana nueva»
-/// lo lanza sin argumentos.
+/// Cada carpeta lanza el ejecutable actual con la carpeta como único argumento; «Ventana nueva»,
+/// con `--new-window`.
 pub fn update_jump_list(folders: &[PathBuf]) {
     imp::update_jump_list(folders);
 }
@@ -942,7 +942,7 @@ pub(crate) mod imp {
 
             // Tareas
             if let Ok(tasks) = CoCreateInstance::<_, IObjectCollection>(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER) {
-                if let Some(link) = make_link(&exe, "", "Ventana nueva", "Abre otra ventana de Luna", None) {
+                if let Some(link) = make_link(&exe, "--new-window", "Ventana nueva", "Abre otra ventana de Luna", None) {
                     let _ = tasks.AddObject(&link);
                 }
                 if let Ok(arr) = tasks.cast::<IObjectArray>() {

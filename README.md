@@ -19,11 +19,29 @@ Luna es un explorador de archivos de escritorio escrito en Rust para Linux y Win
 
 La disponibilidad de algunas integraciones depende del sistema operativo y de las herramientas instaladas. Consulta la [guía de Linux](docs/LINUX.md) y el [estado de Windows](docs/TODO.md) para conocer los detalles y las limitaciones.
 
-## Descarga
+## Instalación
 
-En la [última versión](https://github.com/julssvanderhaack/luna/releases/latest) hay un zip para Linux y otro para Windows, los dos de 64 bits. Descomprímelo y ejecuta `luna` o `luna.exe`. El de Linux necesita una distribución con glibc 2.35 o posterior (Ubuntu 22.04, Debian 12, Fedora 36…). El de Windows no está firmado, así que Windows puede pedir confirmación la primera vez.
+En la [última versión](https://github.com/julssvanderhaack/luna/releases/latest) están los programas para Linux y Windows, los dos de 64 bits.
 
-## Instalación y ejecución desde el código fuente
+**Windows.** Ejecuta el instalador, `luna-<versión>-windows-x86_64-setup.exe`. Luna queda en *Archivos de programa* para todos los usuarios, con su acceso en el menú Inicio, y se quita desde **Configuración › Aplicaciones**. No está firmado, así que Windows puede pedir confirmación. Si no quieres instalarla, descomprime el zip y ejecuta `luna.exe`.
+
+**Linux.** Descomprime el zip y ejecuta `luna`. Necesita una distribución con glibc 2.35 o posterior (Ubuntu 22.04, Debian 12, Fedora 36…). Para instalarla con su icono y su lanzador, compílala como se explica más abajo y ejecuta:
+
+```sh
+sudo packaging/linux/install.sh
+```
+
+La deja en `/usr/local`; con `--uninstall` se quita.
+
+## Luna como explorador predeterminado
+
+Instalar Luna no cambia con qué se abren las carpetas. Cada usuario lo elige en **Ajustes › Comportamiento**, con **Abrir las carpetas y las unidades con Luna**. Al desmarcarlo vuelve lo que había.
+
+- Lo que se abre desde otros programas va a una pestaña de la última ventana de Luna usada. Se puede cambiar en la misma página, y `Ctrl+N` abre siempre otra ventana.
+- **Windows**: `Win+E` se elige aparte. En las versiones recientes de Windows 11, Luna se ejecuta un momento y sin ventana al iniciar sesión para que el Explorador no se lo quede. El Panel de control y las demás carpetas especiales los sigue abriendo el Explorador, igual que el escritorio y los diálogos de abrir y guardar. Windows no tiene una opción oficial para cambiar de explorador, así que algunos programas pueden seguir abriendo el suyo con «Mostrar en la carpeta».
+- **Linux**: Luna atiende también a «Mostrar en la carpeta» de los navegadores (`org.freedesktop.FileManager1`), salvo mientras otro explorador en marcha tenga ocupado ese servicio.
+
+## Compilación y ejecución desde el código fuente
 
 Necesitas Git y una instalación reciente de Rust con Cargo. En Linux necesitas además una sesión gráfica Wayland o X11 y las bibliotecas de desarrollo que requiera la interfaz. En Windows utiliza la herramienta de Rust compatible con MSVC.
 
@@ -39,10 +57,16 @@ Ejecuta `target/release/luna` en Linux o `target\release\luna.exe` en Windows. D
 cargo run -p luna
 ```
 
-Puedes pasar rutas como argumentos: cada una se abre en una pestaña; si la ruta apunta a un archivo, Luna abre su carpeta y lo selecciona. También admite rutas `file://`, `--help` y `--version`.
+Puedes pasar rutas como argumentos: cada una se abre en una pestaña; si la ruta apunta a un archivo, Luna abre su carpeta y lo selecciona. También admite rutas `file://`, `--new-window` (en una ventana aparte), `--select` (enseña cada elemento seleccionado en su carpeta), `--help` y `--version`.
 
 ```sh
 cargo run -p luna -- /ruta/a/una/carpeta
+```
+
+Para crear el instalador de Windows necesitas además [Inno Setup](https://jrsoftware.org/isinfo.php) 6 o posterior; lo deja en `target\installer`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 ```
 
 En Linux, algunas vistas previas requieren programas externos: Poppler (`pdfinfo` y `pdftoppm`) para PDF, `ffprobe` y `ffmpeg` para contenido multimedia, LibreOffice para documentos de oficina y `mpv` para fragmentos de audio. Sin ellos, la función correspondiente no estará disponible. Encontrarás otras dependencias opcionales en la [guía de Linux](docs/LINUX.md).

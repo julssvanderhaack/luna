@@ -54,6 +54,10 @@ pub enum Msg {
     System(SystemChange),
     /// La caducidad ha eliminado algo de la papelera (L14).
     Expired,
+    /// Alguien ha abierto Luna otra vez: lo que quería ver, en pestañas de esta ventana.
+    // En las pruebas no se escucha a otras.
+    #[cfg_attr(test, allow(dead_code))]
+    Arrived(Vec<crate::Start>),
 }
 
 /// Cuánto se espera tras un aviso de Windows antes de mirar: llegan varios seguidos, y una
@@ -143,6 +147,11 @@ pub enum Action {
     WindowsProperties(Vec<PathBuf>),
     /// Las mismas, por la hoja «Seguridad».
     WindowsSecurity(PathBuf),
+    /// Que Luna abra las carpetas del sistema, o que deje de hacerlo.
+    DefaultManager(bool),
+    /// Que Luna se abra con `Win+E`, o que deje de hacerlo.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    WinE(bool),
     OpenWith(PathBuf),
     RunAsAdmin(PathBuf),
     /// Terminal aparte (Windows Terminal u otra orden), Mayús+F4.
@@ -442,6 +451,10 @@ pub struct LunaApp {
     pub wsl: Vec<PathBuf>,
     pub waker: Waker,
     win_id: u64,
+    /// Con qué se abren las carpetas del sistema, mientras se ve en Ajustes.
+    pub default_manager: Option<luna_platform::default_manager::DefaultManager>,
+    /// Si la ventana estaba delante en el último fotograma.
+    pub(crate) in_front: bool,
     pub drop_zones: Vec<DropZone>,
     /// Lo de un servidor que se está arrastrando: Windows no sabe llevarlo (no está en el disco).
     pub file_drag: Option<Vec<PathBuf>>,
@@ -728,7 +741,7 @@ fn appearance_fonts(settings: &Settings, desktop: bool) -> (String, String) {
 }
 
 impl LunaApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: Vec<(Location, Option<PathBuf>)>) -> LunaApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, start: Vec<crate::Start>) -> LunaApp {
         let ctx = cc.egui_ctx.clone();
         let kf = luna_platform::known_folders();
         let cfg_dir = kf.config.clone();
@@ -867,6 +880,8 @@ impl LunaApp {
             wsl: luna_platform::wsl_distros(),
             waker,
             win_id: std::process::id() as u64,
+            default_manager: None,
+            in_front: false,
             drop_zones: Vec::new(),
             file_drag: None,
             #[cfg(all(target_os = "linux", not(test)))]
@@ -924,18 +939,12 @@ impl LunaApp {
         if let Some(layout) = session {
             app.add_layout(layout);
         } else if start.is_empty() && app.s.restore_session {
-            start = app.s.session_tabs.iter().filter_map(|u| Location::parse(u)).filter(|l| !matches!(l, Location::Remote(_))).filter(|l| l.dir().map(|d| d.is_dir()).unwrap_or(true)).map(|l| (l, None)).collect();
+            start = app.s.session_tabs.iter().filter_map(|u| Location::parse(u)).filter(|l| !matches!(l, Location::Remote(_))).filter(|l| l.dir().map(|d| d.is_dir()).unwrap_or(true)).map(|l| (l, Vec::new())).collect();
         }
         if start.is_empty() && !restored {
-            start.push((Location::Dir(app.kf.home.clone()), None));
+            start.push((Location::Dir(app.kf.home.clone()), Vec::new()));
         }
-        // CLI-01: un archivo dado abre su carpeta con él seleccionado, en su pestaña.
-        for (loc, select) in start {
-            app.add_tab(loc);
-            if let Some(file) = select {
-                app.pane_mut().pending_select = vec![file];
-            }
-        }
+        app.open_tabs(start);
         if !restored {
             app.cur_tab = 0;
             if app.s.session_split {
@@ -945,7 +954,50 @@ impl LunaApp {
         app.refresh_drives();
         #[cfg(not(test))]
         app.refresh_network();
+        // Lo último: quien llame ya encuentra la ventana entera.
+        #[cfg(not(test))]
+        {
+            let (tx, waker) = (app.tx.clone(), app.waker.clone());
+            luna_platform::instance::listen(move |words| {
+                let _ = tx.send(Msg::Arrived(crate::from_words(words)));
+                luna_platform::instance::bring_to_front();
+                waker();
+            });
+            luna_platform::instance::window_active();
+        }
         app
+    }
+
+    /// CLI-01: una pestaña para cada lugar; un archivo dado abre su carpeta con él seleccionado.
+    fn open_tabs(&mut self, start: Vec<crate::Start>) {
+        for (loc, select) in start {
+            self.add_tab(loc);
+            self.pane_mut().pending_select = select;
+        }
+    }
+
+    /// Lo que se ha abierto desde fuera con esta ventana ya abierta. Sin nada concreto que abrir
+    /// (el icono de Luna, `Win+E`), la carpeta personal.
+    pub(crate) fn arrived(&mut self, ctx: &egui::Context, mut start: Vec<crate::Start>) {
+        if start.is_empty() {
+            start.push((Location::Dir(self.kf.home.clone()), Vec::new()));
+        }
+        self.open_tabs(start);
+        // En Windows ya se ha puesto delante sola.
+        if !cfg!(windows) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+        }
+    }
+
+    /// Cambia algo de con qué se abren las carpetas y lo vuelve a mirar.
+    fn change_default(&mut self, change: impl FnOnce() -> Result<(), String>) {
+        let r = change();
+        self.default_manager = None;
+        if let Err(m) = r {
+            self.errors(tr("No se pudo cambiar el explorador predeterminado"), vec![m]);
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -1381,6 +1433,7 @@ impl LunaApp {
                 Msg::Apps(ext) => self.ow_cache.borrow_mut().retain(|(kind, _), _| *kind != ext),
                 Msg::Status(s) => self.set_status(s),
                 Msg::System(change) => self.system_changed(change, true),
+                Msg::Arrived(start) => self.arrived(ctx, start),
                 Msg::Expired => {
                     self.system_changed(SystemChange::Drives, false);
                     self.reload_soon();
@@ -2493,7 +2546,7 @@ impl LunaApp {
         }
         // En las pruebas no se abre ningún diálogo ni programa de Windows: solo se apunta.
         #[cfg(test)]
-        if matches!(a, Action::WindowsProperties(_) | Action::WindowsSecurity(_) | Action::OpenWith(_) | Action::DefaultApp(_) | Action::OpenWithApp(..)) {
+        if matches!(a, Action::WindowsProperties(_) | Action::WindowsSecurity(_) | Action::OpenWith(_) | Action::DefaultApp(_) | Action::OpenWithApp(..) | Action::DefaultManager(_) | Action::WinE(_)) {
             return self.asked.push(a);
         }
         // Una acción anterior ha podido cambiar de pestaña.
@@ -2575,7 +2628,7 @@ impl LunaApp {
             }
             Action::NewWindow => {
                 if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).arg(&self.kf.home).spawn();
+                    let _ = std::process::Command::new(exe).arg("--new-window").arg(&self.kf.home).spawn();
                 }
             }
             Action::CloseTab(i) => {
@@ -2785,6 +2838,8 @@ impl LunaApp {
                 }
             }
             Action::WindowsSecurity(p) => luna_platform::show_security(&p),
+            Action::DefaultManager(on) => self.change_default(|| luna_platform::default_manager::set_default_manager(on, &tr("Abrir en Luna"))),
+            Action::WinE(on) => self.change_default(|| luna_platform::default_manager::set_win_e(on)),
             Action::OpenWith(p) => self.pick_app(&p, false),
             Action::DefaultApp(p) => self.pick_app(&p, true),
             Action::RunAsAdmin(p) => {

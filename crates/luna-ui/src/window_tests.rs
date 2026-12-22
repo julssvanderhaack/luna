@@ -384,3 +384,30 @@ fn el_pie_de_los_atajos() {
     let y = |t: &str| seen.iter().find(|(s, _)| s == t).unwrap_or_else(|| panic!("no se ve «{t}»")).1.center().y;
     assert!((y("Esc: cerrar") - y("Cerrar")).abs() < 2.0, "{} y {}", y("Esc: cerrar"), y("Cerrar"));
 }
+
+/// Luna como explorador predeterminado, en Ajustes: se marca y se desmarca, y se dice lo que pasa.
+#[test]
+fn explorador_predeterminado() {
+    use luna_platform::default_manager::DefaultManager;
+    let folders = "Abrir las carpetas y las unidades con Luna";
+    let mut w = Win::new(&["a.txt"]);
+    w.app.dialog = Some(Dialog::Settings);
+    w.app.settings_tab = 3;
+    w.send(vec![]);
+    assert!(w.sees("Solo cambia para tu usuario. Al desmarcarlo vuelve el que había."));
+    w.pick(folders);
+    assert!(matches!(w.app.asked[..], [Action::DefaultManager(true)]), "{:?}", w.app.asked);
+    // Puesto con una copia suelta, avisa de que no se mueva; instalada, no hace falta.
+    w.app.default_manager = Some(DefaultManager { folders: true, ..Default::default() });
+    assert!(w.sees("Esta copia de Luna no está instalada: si la mueves o la borras, tendrás que volver a marcarlo."));
+    w.app.default_manager = Some(DefaultManager { folders: true, installed: true, ..Default::default() });
+    assert!(w.sees("Solo cambia para tu usuario. Al desmarcarlo vuelve el que había."));
+    w.pick(folders);
+    assert!(matches!(w.app.asked[..], [_, Action::DefaultManager(false)]), "{:?}", w.app.asked);
+    w.app.default_manager = Some(DefaultManager { other: Some("/otra/luna".into()), ..Default::default() });
+    assert!(w.sees("Ahora las abre otra copia de Luna: /otra/luna"));
+    assert_eq!(w.sees("Abrir Luna con Win+E"), cfg!(windows));
+    // Al cerrar Ajustes se olvida: la próxima vez se vuelve a mirar.
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(w.app.dialog.is_none() && w.app.default_manager.is_none());
+}

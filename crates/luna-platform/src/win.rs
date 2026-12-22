@@ -211,6 +211,28 @@ pub fn known_folders() -> KnownFolders {
     }
 }
 
+/// La ruta completa de algo que existe, como la enseña el Explorador: sin `\\?\` (el Shell no lo
+/// entiende: ni papelera, ni miniaturas, ni arrastre), con los nombres enteros en vez de los de
+/// 8.3, y sin seguir los enlaces ni las unidades de red.
+pub fn full_path(p: &Path) -> io::Result<PathBuf> {
+    let path = plain_path(std::path::absolute(plain_path(p.to_path_buf()))?);
+    std::fs::symlink_metadata(&path)?;
+    let w = wide(long_path(&path));
+    let mut buf = vec![0u16; 1024];
+    let mut n = unsafe { GetLongPathNameW(pcw(&w), Some(&mut buf)) } as usize;
+    if n > buf.len() {
+        buf = vec![0u16; n];
+        n = unsafe { GetLongPathNameW(pcw(&w), Some(&mut buf)) } as usize;
+    }
+    let path = if n == 0 || n > buf.len() { path } else { plain_path(OsString::from_wide(&buf[..n]).into()) };
+    // `c:\` y `C:\` son la misma unidad: siempre en mayúscula.
+    let mut units: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if let [letter @ 0x61..=0x7a, 0x3a, ..] = &mut units[..] {
+        *letter -= 0x20;
+    }
+    Ok(OsString::from_wide(&units).into())
+}
+
 /// Unidades presentes. Puede tardar con unidades de red caídas: llamar fuera del hilo de la interfaz.
 pub fn drives() -> Vec<Drive> {
     let mask = unsafe { GetLogicalDrives() };

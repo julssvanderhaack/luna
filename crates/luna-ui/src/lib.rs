@@ -88,6 +88,7 @@ mod window_tests;
 mod winbtn;
 
 use luna_core::Location;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// El argumento que hace de Luna el auxiliar de administrador.
@@ -98,10 +99,33 @@ pub fn admin_helper(args: &[String]) -> i32 {
     admin::helper(args)
 }
 
-/// Abre la ventana. `args`: carpetas, archivos o lugares a abrir, cada uno en una pestaña
-/// (CLI-01…04): un archivo abre su carpeta con él seleccionado.
-pub fn run(args: Vec<String>) -> eframe::Result<()> {
-    let start: Vec<(Location, Option<PathBuf>)> = args.iter().filter_map(|a| start_place(a)).collect();
+/// Lo que se abre en una pestaña: el lugar y lo que se selecciona en él.
+pub(crate) type Start = (Location, Vec<PathBuf>);
+
+/// Las opciones de la línea de órdenes.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Options {
+    /// En una ventana aparte, aunque ya haya una.
+    pub new_window: bool,
+    /// Enseñar cada cosa en su carpeta, también las carpetas («Mostrar en la carpeta»).
+    pub select: bool,
+}
+
+/// Abre la ventana o, si ya hay una, se lo da a ella. `args`: carpetas, archivos o lugares a
+/// abrir, cada uno en una pestaña (CLI-01…04): un archivo abre su carpeta con él seleccionado.
+pub fn run(args: Vec<String>, options: Options) -> eframe::Result<()> {
+    luna_platform::default_manager::free_win_e();
+    let start = if options.select { shown_places(&args) } else { args.iter().filter_map(|a| start_place(a)).collect() };
+    let kf = luna_platform::known_folders();
+    // El turno se suelta con la ventana ya lista: varias carpetas abiertas a la vez van a la misma.
+    let turn = (!options.new_window && luna_core::Settings::load(&kf.config).0.single_window).then(luna_platform::instance::opening);
+    if turn.is_some() && luna_platform::instance::hand_over(&to_words(&start)) {
+        return Ok(());
+    }
+    // La carpeta desde la que se abre Luna no se queda en uso: Windows no dejaría borrarla ni
+    // expulsar su unidad mientras la ventana siguiera abierta.
+    let _ = std::env::set_current_dir(&kf.home);
+    luna_platform::instance::mark_running();
     let viewport = egui::ViewportBuilder::default()
         .with_title("Luna")
         .with_inner_size([1100.0, 700.0])
@@ -116,30 +140,100 @@ pub fn run(args: Vec<String>) -> eframe::Result<()> {
     luna_platform::set_app_user_model_id();
     // Ctrl+C, Ctrl+X, Ctrl+V y Mayús+Supr llegan como teclas; para el texto, `clipboard_keys`.
     let options = eframe::NativeOptions { viewport, clipboard_shortcuts: false, ..Default::default() };
-    eframe::run_native("Luna", options, Box::new(move |cc| Ok(Box::new(app::LunaApp::new(cc, start)))))
+    eframe::run_native("Luna", options, Box::new(move |cc| {
+        let app = app::LunaApp::new(cc, start);
+        drop(turn);
+        Ok(Box::new(app))
+    }))
+}
+
+/// Lo que hay que abrir, para dárselo a otra ventana: de cada lugar, qué es, cuál es, cuántos
+/// seleccionar y cuáles.
+fn to_words(start: &[Start]) -> Vec<OsString> {
+    let mut out = Vec::new();
+    for (loc, select) in start {
+        match loc {
+            Location::Dir(p) => out.extend(["dir".into(), p.clone().into_os_string()]),
+            other => out.extend(["uri".into(), other.uri().into()]),
+        }
+        out.push(select.len().to_string().into());
+        out.extend(select.iter().map(|p| p.clone().into_os_string()));
+    }
+    out
+}
+
+/// Al revés. Lo que no se entienda se deja fuera.
+pub(crate) fn from_words(words: Vec<OsString>) -> Vec<Start> {
+    let mut words = words.into_iter();
+    let mut out = Vec::new();
+    while let (Some(kind), Some(place), Some(n)) = (words.next(), words.next(), words.next()) {
+        let n = n.to_str().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let select: Vec<PathBuf> = words.by_ref().take(n).map(PathBuf::from).collect();
+        let loc = if kind == "dir" { Some(Location::Dir(place.into())) } else { place.to_str().and_then(Location::parse) };
+        out.extend(loc.map(|loc| (loc, select)));
+    }
+    out
 }
 
 /// CLI-01: lo que abre un argumento: su lugar y, si es un archivo, el archivo a seleccionar
 /// en su carpeta. `file://` es una ruta; una relativa, desde la carpeta actual; lo que no
 /// está se deja fuera. El archivo no se resuelve: un acceso directo se selecciona como tal.
-fn start_place(arg: &str) -> Option<(Location, Option<PathBuf>)> {
+fn start_place(arg: &str) -> Option<Start> {
     if arg.starts_with('-') {
         return None;
     }
+    let arg = &*whole(arg);
     if let Some(loc) = Location::parse(arg) {
         if !matches!(loc, Location::Dir(_)) {
-            return Some((loc, None));
+            return Some((loc, Vec::new()));
         }
     }
     let path = file_url_to_path(arg).unwrap_or_else(|| PathBuf::from(arg));
     if std::fs::metadata(&path).ok()?.is_dir() {
-        let dir = std::fs::canonicalize(&path).ok()?;
-        return Some((Location::Dir(dir), None));
+        return Some((Location::Dir(luna_platform::full_path(&path).ok()?), Vec::new()));
     }
-    let name = path.file_name()?.to_owned();
+    let (dir, file) = in_its_folder(&path)?;
+    Some((Location::Dir(dir), vec![file]))
+}
+
+/// La carpeta en la que está algo y dónde está dentro de ella.
+fn in_its_folder(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let name = path.file_name()?;
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let dir = std::fs::canonicalize(parent).ok()?;
-    Some((Location::Dir(dir.clone()), Some(dir.join(name))))
+    let dir = luna_platform::full_path(parent).ok()?;
+    let file = dir.join(name);
+    Some((dir, file))
+}
+
+/// `--select`: cada cosa, seleccionada en su carpeta; las de la misma, juntas en una pestaña.
+fn shown_places(args: &[String]) -> Vec<Start> {
+    let mut out: Vec<Start> = Vec::new();
+    for arg in args {
+        let whole = whole(arg);
+        let path = file_url_to_path(&whole).unwrap_or_else(|| PathBuf::from(&*whole));
+        let found = std::fs::symlink_metadata(&path).ok().and_then(|_| in_its_folder(&path));
+        // Una unidad no está en ninguna carpeta: se abre, igual que un lugar de Luna.
+        let Some((dir, file)) = found else {
+            out.extend(start_place(arg));
+            continue;
+        };
+        let loc = Location::Dir(dir);
+        match out.iter_mut().find(|(l, _)| *l == loc) {
+            Some((_, select)) => select.push(file),
+            None => out.push((loc, vec![file])),
+        }
+    }
+    out
+}
+
+/// Una unidad entre comillas, `"C:\"`, llega como `C:"`: para Windows, esa barra escapa la
+/// comilla. Como ninguna ruta puede llevar una, se sabe lo que era. Si detrás había un espacio
+/// (PowerShell lo pone), viene también.
+fn whole(arg: &str) -> std::borrow::Cow<'_, str> {
+    match arg.trim_end().strip_suffix('"') {
+        Some(rest) if cfg!(windows) => format!("{rest}\\").into(),
+        _ => arg.into(),
+    }
 }
 
 /// `file:///C:/Mis%20fotos` → `C:/Mis fotos`. Lo que no es `file://`, `None`.
@@ -195,12 +289,47 @@ mod tests {
         let file = sub.join("f.txt");
         std::fs::write(&file, b"x").unwrap();
 
-        let canon = std::fs::canonicalize(&sub).unwrap();
-        assert_eq!(start_place(&file.to_string_lossy()), Some((Location::Dir(canon.clone()), Some(canon.join("f.txt")))));
-        assert_eq!(start_place(&sub.to_string_lossy()), Some((Location::Dir(canon), None)));
+        let canon = luna_platform::full_path(&sub).unwrap();
+        assert_eq!(start_place(&file.to_string_lossy()), Some((Location::Dir(canon.clone()), vec![canon.join("f.txt")])));
+        assert_eq!(start_place(&sub.to_string_lossy()), Some((Location::Dir(canon.clone()), vec![])));
         assert!(start_place(&dir.join("nope").to_string_lossy()).is_none());
         assert!(start_place("--version").is_none());
-        assert_eq!(start_place("trash:///"), Some((Location::Trash, None)));
+        assert_eq!(start_place("trash:///"), Some((Location::Trash, vec![])));
+        // «Mostrar en la carpeta»: también una carpeta se enseña en la suya, y las de la misma, juntas.
+        let up = luna_platform::full_path(&dir).unwrap();
+        std::fs::write(sub.join("g.txt"), b"x").unwrap();
+        let args = [file.clone(), sub.clone(), sub.join("g.txt"), dir.join("nope")].map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(shown_places(&args), [
+            (Location::Dir(canon.clone()), vec![canon.join("f.txt"), canon.join("g.txt")]),
+            (Location::Dir(up.clone()), vec![up.join("sub")]),
+        ]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lo_que_va_a_otra_ventana_llega_igual() {
+        let start: Vec<Start> = vec![
+            (Location::Dir("/con espacios/ñ".into()), vec!["/con espacios/ñ/a".into(), "/con espacios/ñ/b".into()]),
+            (Location::Trash, vec![]),
+            (Location::Dir("trash:///".into()), vec![]),
+        ];
+        assert_eq!(from_words(to_words(&start)), start);
+        assert!(from_words(to_words(&[])).is_empty());
+        assert!(from_words(vec!["dir".into()]).is_empty());
+    }
+
+    /// Lo que da el Explorador llega con una ruta que entiende el Shell.
+    #[test]
+    #[cfg(windows)]
+    fn rutas_para_el_shell() {
+        let drive = std::env::var("SystemDrive").unwrap();
+        let root = Some((Location::Dir(format!("{drive}\\").into()), vec![]));
+        for arg in [format!("{drive}\""), format!("{drive}\" "), format!("{drive}\\"), format!("{}\\", drive.to_lowercase()), format!(r"\\?\{drive}\")] {
+            assert_eq!(start_place(&arg), root, "{arg}");
+        }
+        let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let (loc, select) = start_place(&format!(r"\\?\{}\notepad.exe", windows.display())).unwrap();
+        assert!(luna_core::places::same_path(loc.dir().unwrap(), &windows), "{loc:?}");
+        assert!(luna_core::places::same_path(&select[0], &windows.join("notepad.exe")), "{select:?}");
     }
 }

@@ -59,6 +59,11 @@ pub fn known_folders() -> KnownFolders {
     KnownFolders { desktop: user_dir("DESKTOP"), documents: user_dir("DOCUMENTS"), downloads: user_dir("DOWNLOAD"), music: user_dir("MUSIC"), pictures: user_dir("PICTURES"), videos: user_dir("VIDEOS"), home, config, cache }
 }
 
+/// La ruta de verdad de algo que existe.
+pub fn full_path(p: &Path) -> io::Result<PathBuf> {
+    std::fs::canonicalize(p)
+}
+
 pub fn drives() -> Vec<Drive> {
     #[cfg(target_os = "linux")]
     {

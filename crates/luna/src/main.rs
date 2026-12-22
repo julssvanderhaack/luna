@@ -24,21 +24,36 @@ fn main() {
     // CLI-01…04: cada carpeta o archivo abre una pestaña (un archivo, su carpeta con él
     // seleccionado); `file://` es una ruta; las demás opciones se dejan fuera.
     let mut args: Vec<String> = Vec::new();
+    let mut options = luna_ui::Options::default();
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--version" | "-V" => {
-                println!("luna {}", env!("CARGO_PKG_VERSION"));
+                println!("luna {}", luna_core::version());
                 return;
             }
             "--help" | "-h" => {
-                println!("luna [CARPETA|ARCHIVO…]\n\n  --version   la versión\n  --help      esta ayuda");
+                println!("luna [CARPETA|ARCHIVO…]\n\n  --new-window  en una ventana aparte, aunque ya haya una\n  --select      enseña cada elemento en su carpeta, seleccionado\n  --version     la versión\n  --help        esta ayuda");
+                return;
+            }
+            "--new-window" => options.new_window = true,
+            "--select" => options.select = true,
+            // Lo lanza el desinstalador, con permiso de administrador.
+            luna_platform::default_manager::FORGET_USERS => return luna_platform::default_manager::forget_users(),
+            // Al iniciar sesión, si `Win+E` abre Luna.
+            luna_platform::default_manager::FREE_WIN_E => return luna_platform::default_manager::wait_to_free_win_e(),
+            #[cfg(target_os = "linux")]
+            luna_platform::default_manager::SERVICE => {
+                if let Err(e) = luna_platform::file_manager1::serve() {
+                    eprintln!("luna: {e}");
+                    std::process::exit(1);
+                }
                 return;
             }
             other if other.starts_with('-') => {}
             _ => args.push(arg),
         }
     }
-    if let Err(e) = luna_ui::run(args) {
+    if let Err(e) = luna_ui::run(args, options) {
         luna_platform::message_box("Luna", &format!("No se pudo abrir la ventana: {e}"));
         std::process::exit(1);
     }

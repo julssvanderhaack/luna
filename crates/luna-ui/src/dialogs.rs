@@ -289,7 +289,7 @@ impl LunaApp {
                             ui.add(egui::Image::new(egui::load::SizedTexture::new(logo, egui::Vec2::splat(110.0))));
                             ui.add_space(10.0);
                             centered(ui, "Luna.", lk.bold(1.5), lk.fg);
-                            centered(ui, &trf("Versión %1", &[env!("CARGO_PKG_VERSION")]), lk.font(1.0), lk.muted);
+                            centered(ui, &trf("Versión %1", &[&luna_core::version()]), lk.font(1.0), lk.muted);
                             ui.add_space(4.0);
                             centered(ui, &tr("Explorador de archivos ligero hecho en Rust."), lk.font(1.0), lk.fg);
                             centered(ui, &trf("Autores: %1", &["Julio Albisua, Jennifer Albisua"]), lk.font(1.0), lk.fg);

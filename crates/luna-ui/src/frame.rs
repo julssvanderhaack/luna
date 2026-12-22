@@ -38,6 +38,12 @@ impl eframe::App for LunaApp {
         #[cfg(test)]
         crate::spots::clear();
         self.pump(&ctx);
+        // La última ventana usada es la que recibe lo que se abra desde fuera.
+        let front = ctx.input(|i| i.focused);
+        if std::mem::replace(&mut self.in_front, front) != front && front && !cfg!(test) {
+            luna_platform::instance::window_active();
+            luna_platform::default_manager::free_win_e();
+        }
         let mut acts: Vec<Action> = std::mem::take(&mut self.gesture.acts);
         self.drop_zones.clear();
         self.bookmark_zones.clear();

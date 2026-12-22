@@ -67,6 +67,8 @@ pub struct Settings {
     pub confirm_trash: bool,
     pub confirm_delete: bool,
     pub middle_click_new_tab: bool,
+    /// Lo que se abre desde fuera va a una pestaña de la ventana que ya hay.
+    pub single_window: bool,
     pub smooth_scroll: bool,
     pub wheel_speed: i64,
     pub touch_speed: i64,
@@ -395,6 +397,7 @@ impl Settings {
             confirm_trash: i.get_bool("behavior/confirmTrash", false),
             confirm_delete: i.get_bool("behavior/confirmDelete", true),
             middle_click_new_tab: i.get_bool("behavior/middleClickNewTab", true),
+            single_window: i.get_bool("behavior/singleWindow", true),
             smooth_scroll: i.get_bool("behavior/smoothScroll", true),
             wheel_speed: i.get_int("behavior/wheelSpeed", 100, 25, 500),
             touch_speed: i.get_int("behavior/touchSpeed", 250, 25, 500),
@@ -470,6 +473,7 @@ impl Settings {
         i.set_bool("behavior/confirmTrash", self.confirm_trash);
         i.set_bool("behavior/confirmDelete", self.confirm_delete);
         i.set_bool("behavior/middleClickNewTab", self.middle_click_new_tab);
+        i.set_bool("behavior/singleWindow", self.single_window);
         i.set_bool("behavior/smoothScroll", self.smooth_scroll);
         i.set_int("behavior/wheelSpeed", self.wheel_speed);
         i.set_int("behavior/touchSpeed", self.touch_speed);

@@ -85,11 +85,11 @@ pub fn added(with: Vec<(String, Rect)>, without: &[(String, Rect)]) -> Vec<(Stri
 
 /// Luna abierta en `tmp\carpeta`, con los ajustes por defecto guardados en `tmp`.
 pub fn app(tmp: &std::path::Path) -> (LunaApp, egui::Context) {
-    app_with(tmp, vec![(Location::Dir(tmp.join("carpeta")), None)])
+    app_with(tmp, vec![(Location::Dir(tmp.join("carpeta")), vec![])])
 }
 
 /// Luna arrancada con `start` (lugares y, en su caso, archivo a seleccionar: CLI-01).
-pub fn app_with(tmp: &std::path::Path, start: Vec<(Location, Option<std::path::PathBuf>)>) -> (LunaApp, egui::Context) {
+pub fn app_with(tmp: &std::path::Path, start: Vec<crate::Start>) -> (LunaApp, egui::Context) {
     // Las variables son de todo el proceso: de una en una, que las pruebas van a la vez.
     static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -130,7 +130,7 @@ fn ajustes_a_escala() {
         (1, 2, "Redondez de las esquinas"),
         (1, 3, "Estilo de la barra"),
         (2, 0, "Mostrar la barra lateral"),
-        (3, 0, "Abrir con un solo clic"),
+        (3, 0, "Abrir las carpetas y las unidades con Luna"),
         (4, 0, "Mostrar miniaturas"),
         (5, 0, "Intérprete"),
     ];
@@ -180,7 +180,7 @@ fn cli_un_archivo_abre_su_carpeta_seleccionado() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("elegido.txt");
     std::fs::write(&file, b"x").unwrap();
-    let (mut app, ctx) = app_with(tmp.path(), vec![(Location::Dir(dir), Some(file.clone()))]);
+    let (mut app, ctx) = app_with(tmp.path(), vec![(Location::Dir(dir), vec![file.clone()])]);
     let key = luna_core::places::path_key(&file);
     for _ in 0..200 {
         draw(&mut app, &ctx, vec2(900.0, 600.0));

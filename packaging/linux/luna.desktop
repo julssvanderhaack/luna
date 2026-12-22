@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Luna
+GenericName=File Manager
+GenericName[es]=Explorador de archivos
+Comment=Browse and organize your files
+Comment[es]=Explora y ordena tus archivos
+Exec=luna %U
+Icon=luna
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+StartupWMClass=luna
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Name[es]=Ventana nueva
+Exec=luna --new-window

@@ -49,6 +49,30 @@ y, donde no aplica, la entrada se oculta en vez de romperse.
   para fuentes, portadas y PDF/oficina que genera Luna; las del shell
   siguen siendo del shell. Modelo: `luna-media::cache`.
 
+- [x] **Explorador predeterminado**, a elección de cada usuario en Ajustes ›
+  Comportamiento: carpetas y unidades por un lado y `Win+E` por otro
+  (`luna-platform::default_manager`). Solo escribe en el registro del usuario
+  y al quitarlo deja lo que había.
+  Windows 11 (visto en la 26200.10253) ya no mira esa acción al pulsar
+  `Win+E`: avisa a una ventana que el Explorador apunta en
+  `Explorer\SessionInfo\<sesión>\DirectLaunchHandlers` unos segundos después
+  de iniciar sesión. Si se quita ese dato vuelve a mirarla, así que Luna lo
+  quita al abrirse y, sin ventana, al iniciar sesión (`--free-win-e`).
+- [x] **Una sola ventana**: lo que se abre desde fuera va a una pestaña de la
+  última ventana usada (`luna-platform::instance`); `Ctrl+N` y
+  `--new-window` abren otra.
+- [x] **Instalador** en Archivos de programa (`packaging/windows`).
+- [x] Las rutas de la línea de órdenes llegan como las entiende el Shell: sin
+  `\\?\`, con el que fallaban la papelera, las miniaturas y el arrastre.
+
+## Por hacer en Windows
+
+- [ ] Pegar y soltar archivos virtuales (adjuntos de Outlook, por ejemplo).
+- [ ] Móviles y cámaras por USB (MTP).
+- [ ] Vídeo en la vista previa sin instalar `ffmpeg`.
+- [ ] Diseños de ajuste de Windows 11 en el botón de maximizar.
+- [ ] Menú «Nuevo» con las plantillas de cada programa.
+
 ## Por traer de `luna-rust`
 
 - [ ] **Tests de ventana estilo `egui_kittest` por flujo**: ya hay de

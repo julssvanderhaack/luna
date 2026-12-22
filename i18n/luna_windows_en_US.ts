@@ -2160,5 +2160,45 @@ You are asked only once for each repository.</translation>
       <source>Medir lo que ocupan las carpetas en las vistas de lista</source>
       <translation>Measure the space folders take up in list views</translation>
     </message>
+    <message>
+      <source>Explorador predeterminado</source>
+      <translation>Default file manager</translation>
+    </message>
+    <message>
+      <source>Abrir las carpetas y las unidades con Luna</source>
+      <translation>Open folders and drives with Luna</translation>
+    </message>
+    <message>
+      <source>Abrir Luna con Win+E</source>
+      <translation>Open Luna with Win+E</translation>
+    </message>
+    <message>
+      <source>Ahora las abre otra copia de Luna: %1</source>
+      <translation>Another copy of Luna opens them now: %1</translation>
+    </message>
+    <message>
+      <source>Esta copia de Luna no está instalada: si la mueves o la borras, tendrás que volver a marcarlo.</source>
+      <translation>This copy of Luna is not installed: if you move or delete it, you will have to tick this again.</translation>
+    </message>
+    <message>
+      <source>Solo cambia para tu usuario. Al desmarcarlo vuelve el que había.</source>
+      <translation>This only changes your user account. Untick it to go back to the previous one.</translation>
+    </message>
+    <message>
+      <source>Desde otros programas</source>
+      <translation>From other programs</translation>
+    </message>
+    <message>
+      <source>Abrir en una pestaña de la ventana que ya está abierta</source>
+      <translation>Open in a tab of the window that is already open</translation>
+    </message>
+    <message>
+      <source>No se pudo cambiar el explorador predeterminado</source>
+      <translation>Could not change the default file manager</translation>
+    </message>
+    <message>
+      <source>Abrir en Luna</source>
+      <translation>Open in Luna</translation>
+    </message>
   </context>
 </TS>

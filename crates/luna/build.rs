@@ -1,6 +1,6 @@
-//! Incrusta en `luna.exe` el icono de Luna (`assets/luna.ico`, generado desde `luna.png` con
-//! `cargo run -p luna-ui --example luna_ico -- crates/luna/assets/luna.ico`) y la información
-//! de versión que enseñan el Explorador y el Administrador de tareas.
+//! Incrusta en `luna.exe` el icono de Luna y la información de versión que enseñan el Explorador y
+//! el Administrador de tareas. El icono, como el de Linux, se genera desde `luna.png`:
+//! `cargo run -p luna-ui --example luna_ico -- crates/luna/assets/luna.ico crates/luna-ui/assets/luna-256.png`
 
 use std::path::PathBuf;
 
@@ -12,15 +12,16 @@ fn main() {
     }
     let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let ico = dir.join("assets").join("luna.ico");
-    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
+    // Como en `luna_core::version`.
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into()).replace('+', ".");
     let mut n = version.split(['.', '-']).map(|x| x.parse::<u16>().unwrap_or(0));
-    let (a, b, c) = (n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0));
+    let [a, b, c, d] = std::array::from_fn(|_| n.next().unwrap_or(0));
     let rc = format!(
         r#"1 ICON "{ico}"
 
 1 VERSIONINFO
-FILEVERSION {a},{b},{c},0
-PRODUCTVERSION {a},{b},{c},0
+FILEVERSION {a},{b},{c},{d}
+PRODUCTVERSION {a},{b},{c},{d}
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN

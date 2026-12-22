@@ -26,3 +26,8 @@ pub mod watch;
 pub use entry::{Entry, ListError};
 pub use places::Location;
 pub use settings::Settings;
+
+/// La versión, como se enseña. Cargo solo admite tres números: el cuarto va detrás de un `+`.
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").replace('+', ".")
+}

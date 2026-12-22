@@ -29,7 +29,11 @@ pub use network::*;
 pub use perms::*;
 pub use system::*;
 pub use wsl::*;
+pub mod default_manager;
 pub mod discover;
+#[cfg(target_os = "linux")]
+pub mod file_manager1;
+pub mod instance;
 mod elevate;
 pub use elevate::*;
 
@@ -189,6 +193,17 @@ pub fn io_error_text(e: &std::io::Error) -> String {
     match s.rfind(" (os error") {
         Some(i) => s[..i].trim_end_matches('.').to_string(),
         None => s,
+    }
+}
+
+/// Una ruta de Windows como se escribe, sin el `\\?\` con que la dan algunas funciones y que el
+/// Shell no entiende. Las que solo existen con él se dejan.
+pub fn plain_path(p: PathBuf) -> PathBuf {
+    let text = p.to_string_lossy().into_owned();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.get(1..2) == Some(":") => rest.into(),
+        Some(rest) => rest.strip_prefix(r"UNC\").map_or(p, |rest| format!(r"\\{rest}").into()),
+        None => p,
     }
 }
 

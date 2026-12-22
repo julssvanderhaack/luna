@@ -256,7 +256,7 @@ fn la_sesion_vuelve_al_arrancar() {
     w.app.save_settings();
     w.app.s.session_split = false;
     w.app.save_settings();
-    let again = app_with(w.tmp.path(), vec![(Location::Dir(w.path("tres")), None)]).0;
+    let again = app_with(w.tmp.path(), vec![(Location::Dir(w.path("tres")), vec![])]).0;
     assert_eq!(dirs(&again), [["tres"]]);
 }
 

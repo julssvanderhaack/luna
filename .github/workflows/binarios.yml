@@ -1,8 +1,11 @@
-# Compila los zip de Linux y Windows de una versión ya etiquetada. Quedan como artefactos del
-# flujo, para probarlos antes de adjuntarlos a la release.
+# Al subir una etiqueta (v0.9.3.1), compila los programas de Linux y Windows y publica la release
+# con las notas de `docs/releases/<etiqueta>.md`. Lanzado a mano no publica nada: quedan como
+# artefactos del flujo, para probarlos.
 name: Binarios
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
@@ -13,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  TAG: ${{ inputs.tag }}
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   linux:
@@ -34,7 +37,7 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ env.TAG }}
       - name: Compilar
         env:
           # Cada distribución trae un OpenSSL distinto: va dentro. Con las rutas, porque
@@ -48,7 +51,7 @@ jobs:
           name="luna-${TAG#v}-linux-x86_64"
           mkdir -p "out/$name"
           cp target/release/luna LICENSE README.md "out/$name/"
-          "out/$name/luna" --version
+          "out/$name/luna" --version | tee /dev/stderr | grep -Fx "luna ${TAG#v}"
           ldd "out/$name/luna"
           if ldd "out/$name/luna" | grep -E 'libssl|libcrypto|not found'; then exit 1; fi
           cd out && zip -r "$name.zip" "$name" && sha256sum "$name.zip" > "$name.zip.sha256"
@@ -64,22 +67,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
-      - name: Compilar
-        env:
-          # Sin depender del runtime de Visual C++.
-          RUSTFLAGS: -C target-feature=+crt-static
-        run: cargo build --release --locked -p luna
+          ref: ${{ env.TAG }}
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --yes --no-progress }
+      - name: Compilar y crear el instalador
+        shell: powershell
+        run: packaging\windows\build.ps1
       - name: Empaquetar
         shell: bash
         run: |
           name="luna-${TAG#v}-windows-x86_64"
           mkdir -p "out/$name"
-          cp target/release/luna.exe LICENSE README.md "out/$name/"
-          "out/$name/luna.exe" --version
-          cd out && 7z a -tzip "$name.zip" "$name" && sha256sum "$name.zip" | sed 's/ \*/  /' > "$name.zip.sha256"
+          cp target/x86_64-pc-windows-msvc/release/luna.exe LICENSE README.md "out/$name/"
+          # Lleva la versión del programa en el nombre: si no es la de la etiqueta, no está.
+          cp "target/installer/$name-setup.exe" out/
+          cd out && 7z a -tzip "$name.zip" "$name"
+          for f in "$name.zip" "$name-setup.exe"; do sha256sum "$f" | sed 's/ \*/  /' > "$f.sha256"; done
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: out/*.zip*
+          path: |
+            out/*.zip*
+            out/*.exe*
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" out/* --verify-tag --title "Luna ${TAG#v}" --notes-file "docs/releases/$TAG.md"

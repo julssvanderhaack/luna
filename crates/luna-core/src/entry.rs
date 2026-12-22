@@ -2,6 +2,7 @@
 
 use crate::collate::{sort_key, SortKey};
 use crate::mime;
+use luna_platform::plain_path as plain;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -39,16 +40,6 @@ pub struct Entry {
     pub original: Option<PathBuf>,
     /// Clave de orden del nombre (MOD-41).
     pub key: SortKey,
-}
-
-/// Adónde lleva un enlace, como se escribe: Windows lo da con un `\\?\` delante.
-fn plain(p: PathBuf) -> PathBuf {
-    let text = p.to_string_lossy().into_owned();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if rest.get(1..2) == Some(":") => rest.into(),
-        Some(rest) => rest.strip_prefix(r"UNC\").map_or(p, |rest| format!(r"\\{rest}").into()),
-        None => p,
-    }
 }
 
 impl Entry {

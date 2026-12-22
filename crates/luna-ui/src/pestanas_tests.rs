@@ -194,3 +194,18 @@ fn el_ancho_de_los_paneles() {
     let (x, y) = widths(&w);
     assert!((x - y).abs() <= 2.0, "{x} y {y}");
 }
+
+/// Lo que se abre desde fuera llega a esta ventana: una pestaña más, delante y con lo suyo elegido.
+#[test]
+fn lo_de_fuera_va_a_una_pestana() {
+    let mut w = Win::new(&["una/", "una/a.txt", "una/b.txt", "una/c.txt"]);
+    let (una, ctx) = (w.path("una"), w.ctx.clone());
+    w.app.arrived(&ctx, vec![(Location::Dir(una.clone()), vec![una.join("a.txt"), una.join("c.txt")])]);
+    w.until("lo elegido", |a| a.pane().selection().len() == 2);
+    assert_eq!((order(&w), w.app.cur_tab), (vec!["carpeta".into(), "una".to_string()], 1));
+    assert_eq!(w.chosen(), ["a.txt", "c.txt"]);
+    // Sin nada concreto, la carpeta personal.
+    w.app.arrived(&ctx, vec![]);
+    assert_eq!((w.app.tabs.len(), w.app.cur_tab), (3, 2));
+    assert_eq!(w.app.pane().loc, Location::Dir(w.app.kf.home.clone()));
+}
