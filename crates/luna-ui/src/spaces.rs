@@ -303,10 +303,16 @@ mod tests {
             assert!((bars[2] / bars[1] - 4.0).abs() < 0.1, "vista {mode}: {bars:?}");
             let want = format::size(4_000_000, w.app.s.size_iec);
             assert!(w.sees(&want), "vista {mode}: no se ve {want}");
-            // Ya medido, en reposo no pide más fotogramas.
-            w.until("los ajustes guardados", |a| a.settings_changed.is_none());
-            w.pause();
-            assert!(w.repaint_in > Duration::from_millis(200), "vista {mode}: {:?}", w.repaint_in);
+            // Ya medido, se queda en reposo (cuando acabe de guardar los ajustes y de leer iconos).
+            let start = Instant::now();
+            loop {
+                w.pause();
+                if w.repaint_in > Duration::from_secs(1) {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(10), "vista {mode}: sigue pidiendo fotogramas, {:?}", w.repaint_in);
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
     }
 
