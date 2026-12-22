@@ -19,6 +19,10 @@ Luna es un explorador de archivos de escritorio escrito en Rust para Linux y Win
 
 La disponibilidad de algunas integraciones depende del sistema operativo y de las herramientas instaladas. Consulta la [guía de Linux](docs/LINUX.md) y el [estado de Windows](docs/TODO.md) para conocer los detalles y las limitaciones.
 
+## Descarga
+
+En la [última versión](https://github.com/julssvanderhaack/luna/releases/latest) hay un zip para Linux y otro para Windows, los dos de 64 bits. Descomprímelo y ejecuta `luna` o `luna.exe`. El de Linux necesita una distribución con glibc 2.35 o posterior (Ubuntu 22.04, Debian 12, Fedora 36…). El de Windows no está firmado, así que Windows puede pedir confirmación la primera vez.
+
 ## Instalación y ejecución desde el código fuente
 
 Necesitas Git y una instalación reciente de Rust con Cargo. En Linux necesitas además una sesión gráfica Wayland o X11 y las bibliotecas de desarrollo que requiera la interfaz. En Windows utiliza la herramienta de Rust compatible con MSVC.

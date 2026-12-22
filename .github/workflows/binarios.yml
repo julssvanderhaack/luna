@@ -37,8 +37,11 @@ jobs:
           ref: ${{ inputs.tag }}
       - name: Compilar
         env:
-          # Cada distribución trae un OpenSSL distinto: va dentro.
+          # Cada distribución trae un OpenSSL distinto: va dentro. Con las rutas, porque
+          # pkg-config no enlaza así las bibliotecas del sistema.
           OPENSSL_STATIC: "1"
+          OPENSSL_LIB_DIR: /usr/lib/x86_64-linux-gnu
+          OPENSSL_INCLUDE_DIR: /usr/include
         run: cargo build --release --locked -p luna
       - name: Empaquetar
         run: |
