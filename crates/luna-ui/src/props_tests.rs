@@ -378,7 +378,12 @@ fn la_barra_dice_lo_que_mide_y_lo_que_dura() {
     let mut w = Win::new(&["canción.wav", "foto 1.png", "foto 2.png", "nota.txt", "vacía/"]);
     wav(&w.path("canción.wav"), 3);
     for (n, side) in [("foto 1.png", 40), ("foto 2.png", 25)] {
-        image::RgbImage::from_pixel(side, 30, image::Rgb([1, 2, 3])).save(w.path(n)).unwrap();
+        // Windows no deja escribir mientras Luna lo lee para su miniatura: se espera a que acabe.
+        let start = std::time::Instant::now();
+        while let Err(e) = image::RgbImage::from_pixel(side, 30, image::Rgb([1, 2, 3])).save(w.path(n)) {
+            assert!(start.elapsed().as_secs() < 10, "{n}: {e}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
     w.app.apply(&w.ctx.clone(), Action::Refresh);
     w.finish();
