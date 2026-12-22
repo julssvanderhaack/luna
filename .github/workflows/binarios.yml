@@ -1,0 +1,82 @@
+# Compila los zip de Linux y Windows de una versión ya etiquetada. Quedan como artefactos del
+# flujo, para probarlos antes de adjuntarlos a la release.
+name: Binarios
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Etiqueta que se compila (v0.9.3)
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    # Una glibc de 2022, para que sirva en más distribuciones.
+    container: ubuntu:22.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Dependencias
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential pkg-config \
+            libssl-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev zip
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Compilar
+        env:
+          # Cada distribución trae un OpenSSL distinto: va dentro.
+          OPENSSL_STATIC: "1"
+        run: cargo build --release --locked -p luna
+      - name: Empaquetar
+        run: |
+          name="luna-${TAG#v}-linux-x86_64"
+          mkdir -p "out/$name"
+          cp target/release/luna LICENSE README.md "out/$name/"
+          "out/$name/luna" --version
+          ldd "out/$name/luna"
+          if ldd "out/$name/luna" | grep -E 'libssl|libcrypto|not found'; then exit 1; fi
+          cd out && zip -r "$name.zip" "$name" && sha256sum "$name.zip" > "$name.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/*.zip*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Compilar
+        env:
+          # Sin depender del runtime de Visual C++.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked -p luna
+      - name: Empaquetar
+        shell: bash
+        run: |
+          name="luna-${TAG#v}-windows-x86_64"
+          mkdir -p "out/$name"
+          cp target/release/luna.exe LICENSE README.md "out/$name/"
+          "out/$name/luna.exe" --version
+          cd out && 7z a -tzip "$name.zip" "$name" && sha256sum "$name.zip" | sed 's/ \*/  /' > "$name.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*.zip*
+          if-no-files-found: error
