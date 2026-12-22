@@ -715,7 +715,7 @@ mod tests {
         assert_eq!(g[10..], [("Tasa de bits total", "1.4 Mb/s"), ("Comentario", "De prueba")]);
         assert_eq!(of(&r, "Audio"), [("Códec", "PCM"), ("Canales", "2 (estéreo)"), ("Frecuencia de muestreo", "44.1 kHz"), ("Tasa de bits", "1.4 Mb/s"), ("Profundidad", "16 bits")]);
         assert_eq!(r.len(), 2);
-        let s: Vec<String> = summary(&p, "audio/x-wav").into_iter().map(|(a, b)| format!("{a}: {b}")).collect();
+        let s: Vec<String> = preview_info(&p).0.into_iter().map(|(a, b)| format!("{a}: {b}")).collect();
         assert_eq!(s.join(" | "), "Título: Una | Artista: Nadie | Álbum: Ninguno | Duración: 0:03 | Códec: PCM | Canales: 2 (estéreo) | Frecuencia de muestreo: 44.1 kHz | Tasa de bits: 1.4 Mb/s");
         assert_eq!(brief(&p, "audio/x-wav").unwrap(), "1.4 Mb/s · 0:03");
     }
