@@ -1,5 +1,5 @@
-//! Genera el icono del ejecutable a partir de `luna.png`:
-//! `cargo run -p luna-ui --example luna_ico -- <salida.ico> [vista.png]`.
+//! Genera a partir de `luna.png` el icono del ejecutable y el de Linux (256 px):
+//! `cargo run -p luna-ui --example luna_ico -- <salida.ico> [icono.png]`.
 
 fn main() {
     let mut args = std::env::args().skip(1);
