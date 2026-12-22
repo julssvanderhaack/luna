@@ -1085,12 +1085,14 @@ mod pty_tests {
         let dir = tempfile::tempdir().unwrap();
         let sub = dir.path().join("it's a dir");
         std::fs::create_dir(&sub).unwrap();
+        // La carpeta temporal puede venir con nombre corto (`RUNNER~1`) y el shell da el largo.
+        let sub_real = sub.canonicalize().unwrap();
         let mut t = Terminal::new(dir.path(), "").unwrap();
         assert!(wait(&t, |t| t.shared.prompts.load(Ordering::SeqCst) > 0), "{}", t.text());
         assert!(t.is_idle());
         t.follow(&sub);
         assert!(
-            wait(&t, |t| t.shared.cwd.lock().unwrap().as_deref() == Some(sub.as_path())),
+            wait(&t, |t| t.shared.cwd.lock().unwrap().as_ref().and_then(|c| c.canonicalize().ok()).as_ref() == Some(&sub_real)),
             "{}",
             t.text()
         );

@@ -731,7 +731,11 @@ impl LunaApp {
         let cfg_dir = kf.config.clone();
         let _ = std::fs::create_dir_all(&cfg_dir);
         let (s, ini) = Settings::load(&cfg_dir);
+        #[cfg(not(test))]
         luna_core::i18n::init(&luna_core::i18n::choose(&s.language, &luna_platform::ui_languages()));
+        // Las pruebas buscan los textos en español, sea cual sea el idioma del sistema.
+        #[cfg(test)]
+        luna_core::i18n::init("es");
         let look = luna_platform::system_look();
         // Tema (THM-16: después del idioma) y tipografías, como en Cid.
         let themes = crate::themes::all(&cfg_dir);
