@@ -14,7 +14,7 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use wayland_client::backend::{Backend, ObjectId};
+use wayland_client::backend::{Backend, ObjectId, ReadEventsGuard, WaylandError};
 use wayland_client::protocol::{
     wl_buffer::WlBuffer,
     wl_compositor::WlCompositor,
@@ -147,13 +147,49 @@ struct State {
     hover: Option<Hover>,
     transfers: Vec<Transfer>,
     source_finished: bool,
+    bell: Arc<UnixStream>,
 }
 
 pub struct DragWindow {
     driver: Arc<Mutex<Driver>>,
     events: Receiver<(Vec<DroppedPaths>, bool)>,
     stop: Arc<AtomicBool>,
+    bell: Arc<UnixStream>,
     worker: Option<JoinHandle<()>>,
+}
+
+/// Despierta al hilo del arrastre. Si ya hay avisos sin recoger, no hace falta otro.
+fn ring(bell: &UnixStream) {
+    let _ = (&*bell).write(&[1]);
+}
+
+/// Duerme hasta que llegue algo del compositor o se le avise. La conexión es de la ventana y
+/// winit lee también de ella: libwayland reparte lo leído entre las colas de cada uno, siempre
+/// que quien haya anunciado que va a leer lo haga o se retire. `false`: se ha cortado.
+fn wait(guard: ReadEventsGuard, woken: &UnixStream) -> bool {
+    use rustix::event::{poll, PollFd, PollFlags};
+    use rustix::io::Errno;
+    let got = {
+        let socket = guard.connection_fd();
+        let mut fds = [PollFd::new(&socket, PollFlags::IN), PollFd::new(woken, PollFlags::IN)];
+        match poll(&mut fds, None) {
+            Ok(_) => fds.map(|fd| fd.revents()),
+            Err(Errno::INTR) => return true,
+            Err(_) => return false,
+        }
+    };
+    if !got[1].is_empty() {
+        while (&*woken).read(&mut [0; 64]).is_ok_and(|n| n > 0) {}
+    }
+    if got[0].is_empty() {
+        return true;
+    }
+    match guard.read() {
+        Ok(_) => true,
+        // Lo ha leído otro.
+        Err(WaylandError::Io(e)) => e.kind() == std::io::ErrorKind::WouldBlock,
+        Err(_) => false,
+    }
 }
 
 impl DragWindow {
@@ -161,7 +197,11 @@ impl DragWindow {
         window: Arc<winit::window::Window>,
         wake: impl Fn() + Send + 'static,
     ) -> Option<Self> {
-        let driver = Arc::new(Mutex::new(Driver::new(window)?));
+        let (bell, woken) = UnixStream::pair().ok()?;
+        bell.set_nonblocking(true).ok()?;
+        woken.set_nonblocking(true).ok()?;
+        let bell = Arc::new(bell);
+        let driver = Arc::new(Mutex::new(Driver::new(window, bell.clone())?));
         let stop = Arc::new(AtomicBool::new(false));
         let (driver_ref, stop_ref) = (driver.clone(), stop.clone());
         let (tx, events) = mpsc::channel();
@@ -173,6 +213,9 @@ impl DragWindow {
                         break;
                     };
                     let (drops, finished) = driver.poll();
+                    // Desde aquí nadie lee del socket sin que este hilo lo sepa; si no se puede,
+                    // ya hay sucesos esperando.
+                    let guard = driver.connection.prepare_read();
                     drop(driver);
                     if finished || !drops.is_empty() {
                         if tx.send((drops, finished)).is_err() {
@@ -180,7 +223,9 @@ impl DragWindow {
                         }
                         wake();
                     }
-                    thread::park_timeout(Duration::from_millis(25));
+                    if guard.is_some_and(|guard| !wait(guard, &woken)) {
+                        break;
+                    }
                 }
             })
             .ok()?;
@@ -188,14 +233,19 @@ impl DragWindow {
             driver,
             events,
             stop,
+            bell,
             worker: Some(worker),
         })
     }
 
     pub fn start(&mut self, paths: &[PathBuf], folder: bool, color: [u8; 3]) -> bool {
-        self.driver
+        let started = self
+            .driver
             .lock()
-            .is_ok_and(|mut driver| driver.start(paths, folder, color))
+            .is_ok_and(|mut driver| driver.start(paths, folder, color));
+        // Lo que se haya despachado al empezar lo cuenta el hilo.
+        ring(&self.bell);
+        started
     }
 
     pub fn events(&self) -> impl Iterator<Item = (Vec<DroppedPaths>, bool)> + '_ {
@@ -207,7 +257,7 @@ impl Drop for DragWindow {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(worker) = self.worker.take() {
-            worker.thread().unpark();
+            ring(&self.bell);
             let _ = worker.join();
         }
     }
@@ -222,7 +272,7 @@ struct Driver {
 
 impl Driver {
     /// Se conecta a la ventana existente para que el arrastre use el serial del botón pulsado.
-    pub fn new(window: Arc<winit::window::Window>) -> Option<Self> {
+    pub fn new(window: Arc<winit::window::Window>, bell: Arc<UnixStream>) -> Option<Self> {
         let RawDisplayHandle::Wayland(display) = window.display_handle().ok()?.as_raw() else {
             return None;
         };
@@ -252,6 +302,7 @@ impl Driver {
             hover: None,
             transfers: Vec::new(),
             source_finished: false,
+            bell,
         };
         let mut drag = Self {
             connection,
@@ -302,7 +353,6 @@ impl Driver {
     }
 
     fn poll(&mut self) -> (Vec<DroppedPaths>, bool) {
-        // winit lee del socket compartido; aquí solo despachamos nuestra cola.
         let _ = self.queue.dispatch_pending(&mut self.state);
         let mut drops = Vec::new();
         self.state.transfers.retain_mut(|transfer| {
@@ -553,6 +603,7 @@ impl Dispatch<WlDataDevice, ()> for State {
                 hover.offer.proxy.receive(URI_LIST.into(), write.as_fd());
                 drop(write);
                 let (tx, data) = mpsc::channel();
+                let bell = state.bell.clone();
                 std::thread::spawn(move || {
                     let _ = read.set_read_timeout(Some(Duration::from_secs(3)));
                     let mut text = String::new();
@@ -563,6 +614,7 @@ impl Dispatch<WlDataDevice, ()> for State {
                         .filter(|&n| n as u64 <= PAYLOAD_LIMIT)
                         .map(|_| parse_uris(&text));
                     let _ = tx.send(paths);
+                    ring(&bell);
                 });
                 state.transfers.push(Transfer { hover, data });
             }

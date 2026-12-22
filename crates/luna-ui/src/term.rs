@@ -1,11 +1,14 @@
 //! El terminal integrado (TER, WIN-70…74, WIN32-28/29), como el de Cid: una cabecera con una
 //! ficha por sesión y el terminal de borde a borde. Las carpetas de Windows tienen una, con el
 //! intérprete de Ajustes, y cada distribución de WSL la suya: la carpeta decide cuál se ve.
+//! Cada pestaña tiene los suyos, y se acaban con ella.
 
+use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use egui::{pos2, vec2, Align2, CursorIcon, Id, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
+use egui::{pos2, vec2, Align2, CursorIcon, Id, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 use luna_core::i18n::tr;
 use luna_core::places::same_path;
 use luna_core::remote::{Protocol, RemoteLocation};
@@ -18,11 +21,46 @@ use crate::lineicons::Icon;
 use crate::theme::mix;
 use crate::widgets::{flat_button, text_w};
 
+/// Un terminal y la pestaña de la que es.
+pub struct Session {
+    id: u64,
+    tab: u64,
+    term: Terminal,
+}
+
+impl Deref for Session {
+    type Target = Terminal;
+
+    fn deref(&self) -> &Terminal {
+        &self.term
+    }
+}
+
+impl DerefMut for Session {
+    fn deref_mut(&mut self) -> &mut Terminal {
+        &mut self.term
+    }
+}
+
+/// Cómo se dejó el panel en una pestaña que no se ve.
+#[derive(Default)]
+struct Kept {
+    open: bool,
+    shown: Option<u64>,
+    active: Option<PathBuf>,
+    dir: Option<PathBuf>,
+}
+
 /// Los terminales abiertos. Se crean la primera vez que se ven; ocultarlos no los cierra.
 pub struct Terminals {
-    pub all: Vec<Terminal>,
+    pub all: Vec<Session>,
+    last: u64,
+    /// La pestaña que se ve (0, ninguna aún) y cómo está el panel en las demás.
+    tab: u64,
+    kept: HashMap<u64, Kept>,
     /// Cuál se ve, si el panel está a la vista.
     pub at: usize,
+    /// En la pestaña de ahora.
     pub open: bool,
     /// La carpeta del panel activo, la última vez que se miró: se le sigue cuando cambia
     /// (WIN-72).
@@ -33,39 +71,101 @@ pub struct Terminals {
     pub click: Option<(PathBuf, Instant)>,
     /// Dónde se pintó (para soltar archivos encima, TER-12).
     pub rect: Rect,
+    /// El menú de copiar y pegar, si está abierto: dónde y si ya lo estaba (TER-22).
+    pub menu: Option<(Pos2, bool)>,
 }
 
 impl Default for Terminals {
     fn default() -> Self {
-        Terminals { all: Vec::new(), at: 0, open: false, active: None, dir: None, click: None, rect: Rect::NOTHING }
+        Terminals { all: Vec::new(), last: 0, tab: 0, kept: HashMap::new(), at: 0, open: false, active: None, dir: None, click: None, rect: Rect::NOTHING, menu: None }
     }
 }
 
 impl Terminals {
     /// El que está a la vista.
     pub fn shown(&mut self) -> Option<&mut Terminal> {
-        self.all.get_mut(self.at).filter(|_| self.open)
+        self.all.get_mut(self.at).filter(|t| self.open && t.tab == self.tab).map(|t| &mut t.term)
     }
 
     /// Las teclas son suyas.
     pub fn has_focus(&self) -> bool {
-        self.open && self.all.get(self.at).is_some_and(|t| t.has_focus())
+        self.open && self.all.get(self.at).is_some_and(|t| t.tab == self.tab && t.has_focus())
+    }
+
+    /// Se ve esa pestaña: su panel está como se dejó.
+    pub fn enter(&mut self, tab: u64) {
+        if tab == self.tab {
+            return;
+        }
+        let new = self.kept.remove(&tab).unwrap_or_default();
+        let shown = self.all.get_mut(self.at).filter(|t| t.tab == self.tab).map(|t| {
+            // Si tenía las teclas, al volver no las toma por sorpresa.
+            t.leave();
+            t.id
+        });
+        if self.tab != 0 {
+            let old = Kept { open: self.open, shown, active: self.active.take(), dir: self.dir.take() };
+            self.kept.insert(self.tab, old);
+        }
+        self.tab = tab;
+        self.at = self.all.iter().position(|t| t.tab == tab && new.shown.is_none_or(|id| t.id == id)).unwrap_or(usize::MAX);
+        (self.open, self.active, self.dir) = (new.open, new.active, new.dir);
+        (self.click, self.menu) = (None, None);
+    }
+
+    /// ¿Tiene el panel a la vista esa pestaña?
+    pub fn is_open(&self, tab: u64) -> bool {
+        if tab == self.tab { self.open } else { self.kept.get(&tab).is_some_and(|k| k.open) }
+    }
+
+    /// Que esa pestaña lo tenga cuando se vea.
+    pub fn want(&mut self, tab: u64) {
+        self.kept.entry(tab).or_default().open = true;
+    }
+
+    /// ¿Se cortaría algo al cerrar esa pestaña?
+    pub fn is_busy(&self, tab: u64) -> bool {
+        self.all.iter().any(|t| t.tab == tab && t.is_busy())
+    }
+
+    /// Se ha cerrado esa pestaña, y con ella sus terminales.
+    pub fn forget(&mut self, tab: u64) {
+        let shown = self.all.get(self.at).map(|t| t.id);
+        self.all.retain(|t| t.tab != tab);
+        self.at = self.all.iter().position(|t| Some(t.id) == shown).unwrap_or(usize::MAX);
+        self.kept.remove(&tab);
+        if self.tab == tab {
+            self.hide();
+            (self.tab, self.active, self.dir) = (0, None, None);
+        }
+    }
+
+    fn add(&mut self, term: Terminal) {
+        self.last += 1;
+        self.all.push(Session { id: self.last, tab: self.tab, term });
+        self.at = self.all.len() - 1;
     }
 
     /// Lo oculta: los intérpretes siguen vivos y el foco vuelve a los archivos (WIN-71).
     pub fn hide(&mut self) {
         self.open = false;
         self.click = None;
+        self.menu = None;
     }
 
     /// Cierra uno. Si era el que se veía, queda el de al lado; sin ninguno, se quita el panel.
     fn close(&mut self, i: usize) {
         self.all.remove(i);
-        if self.at > i || self.at == self.all.len() {
-            self.at = self.at.saturating_sub(1);
+        if self.at > i {
+            self.at -= 1;
+        } else if self.at == i {
+            // El siguiente de la misma pestaña o, si no, el anterior.
+            let mine = |j: &usize| self.all[*j].tab == self.tab;
+            self.at = (i..self.all.len()).find(mine).or_else(|| (0..i).rev().find(mine)).unwrap_or(usize::MAX);
         }
         self.click = None;
-        if self.all.is_empty() {
+        self.menu = None;
+        if !self.all.iter().any(|t| t.tab == self.tab) {
             self.hide();
             self.dir = None;
         }
@@ -144,6 +244,7 @@ impl LunaApp {
     /// Muestra el terminal que toca a `dir` (o a la carpeta activa, o a la personal) y le da el
     /// foco (WIN-70/71).
     pub fn show_terminal(&mut self, dir: Option<PathBuf>) {
+        self.terms.enter(self.tab().id());
         self.terms.active = self.terminal_target();
         // En una carpeta de un servidor SFTP, el que se pide es el suyo.
         let server = match &self.pane().loc {
@@ -159,8 +260,9 @@ impl LunaApp {
 
     /// Deja a mano el terminal que toca a `dir` y lo lleva allí; si no está abierto, lo abre.
     pub(crate) fn send_terminal(&mut self, dir: &Path) -> bool {
+        self.terms.enter(self.tab().id());
         self.terms.dir = Some(dir.to_path_buf());
-        if let Some(i) = self.terms.all.iter().position(|t| t.serves(dir)) {
+        if let Some(i) = self.terms.all.iter().position(|t| t.tab == self.terms.tab && t.serves(dir)) {
             self.terms.at = i;
             self.terms.all[i].follow(dir);
             return true;
@@ -175,8 +277,7 @@ impl LunaApp {
         let opened = Terminal::new(dir, &self.s.terminal_shell);
         match opened {
             Ok(t) => {
-                self.terms.all.push(t);
-                self.terms.at = self.terms.all.len() - 1;
+                self.terms.add(t);
                 true
             }
             Err(why) => {
@@ -211,8 +312,7 @@ impl LunaApp {
         let opened = Terminal::ssh(&at.to_path(), title, &luna_integrations::remote::ssh::program(), &ssh_arguments(&at));
         match opened {
             Ok(t) => {
-                self.terms.all.push(t);
-                self.terms.at = self.terms.all.len() - 1;
+                self.terms.add(t);
                 true
             }
             Err(why) => {
@@ -241,6 +341,7 @@ impl LunaApp {
         if outside {
             return self.external_ssh(at);
         }
+        self.terms.enter(self.tab().id());
         self.terms.active = self.terminal_target();
         self.terms.open = self.send_terminal(&at.to_path()) || self.terms.open;
         if let Some(t) = self.terms.shown() {
@@ -250,6 +351,13 @@ impl LunaApp {
 
     /// Los archivos y, debajo, el terminal si está a la vista (TER-01/02, WIN-70).
     pub(crate) fn terminal_split(&mut self, main: Rect) -> (Rect, Rect) {
+        // Una pestaña recuperada con el terminal a la vista lo abre al verse, sin quitarles las
+        // teclas a los archivos.
+        if self.terms.open && self.terms.shown().is_none() {
+            self.terms.active = self.terminal_target();
+            let dir = self.terms.active.clone().unwrap_or_else(|| self.kf.home.clone());
+            self.terms.open = self.send_terminal(&dir);
+        }
         if self.terms.shown().is_none() {
             return (main, Rect::from_min_max(main.left_bottom(), main.max));
         }
@@ -290,7 +398,7 @@ impl LunaApp {
         let (mut pick, mut close) = (None, None);
         let font = lk.font(0.95);
         let mut x = head.left() + 8.0;
-        for (i, t) in self.terms.all.iter().enumerate() {
+        for (i, t) in self.terms.all.iter().enumerate().filter(|(_, t)| t.tab == self.terms.tab) {
             let on = i == self.terms.at;
             if !on && t.has_exited() {
                 close = Some(i);
@@ -330,6 +438,7 @@ impl LunaApp {
         let mut child = ui.new_child(UiBuilder::new().max_rect(body).id_salt("terminal"));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         let at = self.terms.at;
+        let mut went = None;
         if let Some(t) = self.terms.shown() {
             // Los colores ANSI del tema (como el terminal de Cid).
             t.set_theme_colors(pal.ansi, pal.ansi.map(|_| pal.accent));
@@ -341,15 +450,66 @@ impl LunaApp {
                         close = Some(at);
                         self.errors(tr("No se pudo abrir el terminal"), vec![why]);
                     }
-                    TermEvent::Cwd(_) => {}
+                    TermEvent::Cwd(dir) => went = Some(dir),
+                    // Clic derecho: se abre el menú de copiar y pegar (TER-22).
+                    TermEvent::ContextMenu(pos) => self.terms.menu = Some((pos, false)),
                 }
             }
+        }
+        if let Some(dir) = went.filter(|_| self.s.terminal_leads) {
+            self.follow_terminal(dir);
+        }
+        // Con unos archivos encima, que se vea que se pueden soltar aquí (TER-12).
+        let dragging = self.file_drag.is_some() || ui.input(|i| !i.raw.hovered_files.is_empty());
+        if dragging && ui.input(|i| i.pointer.latest_pos()).is_some_and(|at| body.contains(at)) {
+            ui.painter().rect_stroke(body.shrink(1.0), 0.0, Stroke::new(2.0, lk.accent), egui::StrokeKind::Inside);
+        }
+        // El menú de copiar y pegar, mientras esté abierto (TER-22).
+        if let Some((at_menu, shown)) = self.terms.menu {
+            let has = self.terms.shown().is_some_and(|t| t.has_selection());
+            let ctx = child.ctx().clone();
+            let open = crate::menus::at(&lk, &ctx, Id::unique("terminal-menú"), at_menu, !shown, |m| {
+                if m.item_if(has, tr("Copiar"), "Ctrl+Mayús+C") {
+                    if let Some(t) = self.terms.shown() {
+                        t.copy_selection(&ctx);
+                        // El clic en el menú le quita el foco al terminal: se le devuelve.
+                        t.focus();
+                    }
+                }
+                if m.item(tr("Pegar"), "Ctrl+Mayús+V") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    // Sin foco, el pegado que llega en el fotograma siguiente se perdería.
+                    if let Some(t) = self.terms.shown() {
+                        t.focus();
+                    }
+                }
+            });
+            self.terms.menu = open.then_some((at_menu, true));
         }
         self.terms.rect = body;
         if let Some(i) = close {
             self.terms.close(i);
         } else if hidden {
             self.terms.hide();
+        }
+    }
+
+    /// En el terminal se ha ido a otra carpeta: el panel activo va detrás. El de un servidor se
+    /// queda donde está.
+    fn follow_terminal(&mut self, dir: PathBuf) {
+        let here = match &self.pane().loc {
+            Location::Remote(_) => return,
+            loc => loc.dir().is_some_and(|d| same_dir(d, &dir)),
+        };
+        if !dir.is_dir() {
+            return;
+        }
+        // Ya está allí: que no se le mande.
+        self.terms.active = Some(dir.clone());
+        self.terms.dir = Some(dir.clone());
+        if !here {
+            let (tab, pane) = (self.cur_tab, self.tab().active);
+            self.navigate(tab, pane, Location::Dir(dir));
         }
     }
 
@@ -499,5 +659,26 @@ mod tests {
         assert_eq!(w.app.terms.dir.as_deref(), Some(other.as_path()));
         assert!(same_dir(Path::new(r"\\wsl$\a\X"), Path::new(r"\\wsl.localhost\A\X")) && !same_dir(Path::new(r"\\wsl$\a\X"), Path::new(r"\\wsl$\a\x")));
         assert!(same_dir(Path::new(r"C:\X"), Path::new(r"c:\x")));
+    }
+
+    /// El clic derecho en el terminal abre el menú de copiar y pegar (TER-22).
+    #[test]
+    #[cfg(windows)]
+    fn el_clic_derecho_abre_el_menu_de_copiar_y_pegar() {
+        let mut w = Win::new(&["a.txt"]);
+        w.app.s.terminal_shell = "cmd.exe".into();
+        w.press(Key::F4, Modifiers::NONE);
+        w.send(vec![]);
+        // El hueco del terminal: el clic derecho abre el menú con «Copiar» y «Pegar».
+        let at = w.app.terms.rect.center();
+        let menu = w.click_with(at, egui::PointerButton::Secondary);
+        assert!(menu.iter().any(|(s, _)| s == "Copiar"), "no está «Copiar»: {menu:?}");
+        assert!(menu.iter().any(|(s, _)| s == "Pegar"), "no está «Pegar»: {menu:?}");
+        // Elegir «Pegar» lo cierra, pide el portapapeles y devuelve el foco al terminal.
+        let pegar = menu.iter().find(|(s, _)| s == "Pegar").unwrap().1.center();
+        w.click(pegar);
+        assert!(!w.sees("Pegar"), "el menú sigue abierto");
+        assert!(w.commands.contains(&egui::ViewportCommand::RequestPaste), "no pide pegar: {:?}", w.commands);
+        assert!(w.app.terms.shown().is_some_and(|t| t.has_focus()), "el terminal no recupera el foco");
     }
 }

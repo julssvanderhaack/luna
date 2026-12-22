@@ -248,7 +248,16 @@ pub(crate) fn has_children(pid: u32) -> bool {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn has_children(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).is_ok_and(|s| !s.trim().is_empty())
+    // El grupo de un proceso y el que tiene el terminal en primer plano (proc(5)).
+    let groups = |pid: &str| -> Option<(i32, i32)> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let mut fields = stat[stat.rfind(')')? + 1..].split_whitespace();
+        Some((fields.nth(2)?.parse().ok()?, fields.nth(2)?.parse().ok()?))
+    };
+    let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap_or_default();
+    let Some((shell, front)) = groups(&pid.to_string()) else { return !children.trim().is_empty() };
+    // Lo que se ha dejado con `&` va en su propio grupo: no impide dar órdenes.
+    front != shell || children.split_whitespace().any(|c| groups(c).is_some_and(|(g, _)| g == shell))
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -269,5 +278,23 @@ pub(crate) fn kill(pid: u32) {
     }
 }
 
-#[cfg(unix)]
-pub(crate) fn kill(_pid: u32) {}
+#[cfg(target_os = "linux")]
+pub(crate) fn close_shell(fd: std::os::fd::OwnedFd) {
+    use rustix::event::{poll, PollFd, PollFlags};
+    use rustix::process::{pidfd_send_signal, Signal};
+    // El descriptor identifica al hijo original aunque se reutilice su PID.
+    if pidfd_send_signal(&fd, Signal::HUP).is_err() {
+        return;
+    }
+    let mut child = [PollFd::new(&fd, PollFlags::IN)];
+    let start = std::time::Instant::now();
+    loop {
+        let left = std::time::Duration::from_secs(1).saturating_sub(start.elapsed());
+        match poll(&mut child, Some(&left.try_into().unwrap())) {
+            Err(rustix::io::Errno::INTR) if !left.is_zero() => continue,
+            Ok(0) => { let _ = pidfd_send_signal(&fd, Signal::KILL); }
+            _ => {}
+        }
+        break;
+    }
+}

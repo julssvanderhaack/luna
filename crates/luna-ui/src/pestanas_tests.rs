@@ -12,12 +12,12 @@ fn name(loc: &Location) -> String {
 }
 
 /// Las carpetas de las pestañas, en su orden.
-fn order(w: &Win) -> Vec<String> {
+pub fn order(w: &Win) -> Vec<String> {
     w.app.tabs.iter().map(|t| name(&t.panes[0].loc)).collect()
 }
 
 /// Con una pestaña detrás por cada carpeta.
-fn with_tabs(files: &[&str], tabs: &[&str]) -> Win {
+pub fn with_tabs(files: &[&str], tabs: &[&str]) -> Win {
     let mut w = Win::new(files);
     for t in tabs {
         let to = Location::Dir(w.path(t));
@@ -33,7 +33,7 @@ fn button(pos: Pos2, pressed: bool) -> Event {
 }
 
 /// Coge lo que hay en `from` y lo lleva hasta `to`, sin soltar.
-fn drag(w: &mut Win, from: Pos2, to: Pos2) {
+pub fn drag(w: &mut Win, from: Pos2, to: Pos2) {
     w.send(vec![Event::PointerMoved(from)]);
     w.send(vec![button(from, true)]);
     w.send(vec![Event::PointerMoved(from + (to - from) * 0.5)]);
@@ -42,7 +42,7 @@ fn drag(w: &mut Win, from: Pos2, to: Pos2) {
     w.send(vec![]);
 }
 
-fn release(w: &mut Win, at: Pos2) {
+pub fn release(w: &mut Win, at: Pos2) {
     w.send(vec![button(at, false)]);
     w.send(vec![]);
     w.send(vec![]);

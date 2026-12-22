@@ -29,6 +29,20 @@ enum Row {
     Items(usize, usize),
 }
 
+pub(crate) struct IconLayout {
+    geometry: (usize, usize, f32, f32, bool),
+    rows: Vec<(f32, f32, Row)>,
+    total: f32,
+}
+
+impl IconLayout {
+    fn intersecting(&self, top: f32, bottom: f32) -> &[(f32, f32, Row)] {
+        let start = self.rows.partition_point(|(y, h, _)| y + h < top);
+        let end = self.rows.partition_point(|(y, _, _)| *y <= bottom);
+        &self.rows[start..end.max(start)]
+    }
+}
+
 /// Cómo está un elemento en su vista.
 #[derive(Clone, Copy)]
 pub(crate) struct State {
@@ -388,33 +402,40 @@ impl LunaApp {
         // Filas (con encabezados de grupo si se agrupa).
         let grouping = self.s.group_by != 0;
         let head_h = (lk.size * 2.6).round();
-        let mut rows: Vec<(f32, f32, Row)> = Vec::new();
-        let mut y = 6.0;
-        let mut i = 0;
         let n = p.visible.len();
-        while i < n {
-            let mut j = i;
-            if grouping {
-                let g = &p.visible[i].1;
-                while j < n && p.visible[j].1.order == g.order && p.visible[j].1.label == g.label {
-                    j += 1;
+        let geometry = (cols, n, cell.y, head_h, grouping);
+        // arrange invalida las filas cuando cambian los elementos o sus grupos.
+        let layout = p.icon_layout.take().filter(|l| l.geometry == geometry).unwrap_or_else(|| {
+            let mut rows: Vec<(f32, f32, Row)> = Vec::new();
+            let mut y = 6.0;
+            let mut i = 0;
+            while i < n {
+                let mut j = i;
+                if grouping {
+                    let g = &p.visible[i].1;
+                    while j < n && p.visible[j].1.order == g.order && p.visible[j].1.label == g.label {
+                        j += 1;
+                    }
+                    rows.push((y, head_h, Row::Header(g.label.clone(), j - i)));
+                    y += head_h;
+                } else {
+                    j = n;
                 }
-                rows.push((y, head_h, Row::Header(g.label.clone(), j - i)));
-                y += head_h;
-            } else {
-                j = n;
+                let mut k = i;
+                while k < j {
+                    let e = (k + cols).min(j);
+                    rows.push((y, cell.y, Row::Items(k, e)));
+                    y += cell.y;
+                    k = e;
+                }
+                i = j;
             }
-            let mut k = i;
-            while k < j {
-                let e = (k + cols).min(j);
-                rows.push((y, cell.y, Row::Items(k, e)));
-                y += cell.y;
-                k = e;
-            }
-            i = j;
-        }
-        let total = y + 12.0;
-        p.rows = rows.iter().filter_map(|(.., r)| if let Row::Items(a, b) = r { Some((*a, *b)) } else { None }).collect();
+            p.rows.clear();
+            p.rows.extend(rows.iter().filter_map(|(.., r)| if let Row::Items(a, b) = r { Some((*a, *b)) } else { None }));
+            IconLayout { geometry, rows, total: y + 12.0 }
+        });
+        let rows = &layout.rows;
+        let total = layout.total;
         let from = p.begin(1, ui.available_height(), total, |pos| {
             let row = rows.iter().find(|(.., r)| matches!(r, Row::Items(a, b) if (*a..*b).contains(&pos)));
             (row.map_or(0.0, |r| r.0), cell.y)
@@ -427,11 +448,8 @@ impl LunaApp {
             let at = |col: usize, y: f32| Rect::from_min_size(origin + vec2(margin + col as f32 * cell.x, y), cell);
             if let Some(band) = p.band_at(ui, 0, 1) {
                 let mut hits = Vec::new();
-                for (y, h, row) in &rows {
+                for (y, _, row) in layout.intersecting(band.top() - origin.y, band.bottom() - origin.y) {
                     let Row::Items(a, b) = row else { continue };
-                    if origin.y + y > band.bottom() || origin.y + y + h < band.top() {
-                        continue;
-                    }
                     for pos in *a..*b {
                         let cell = at(pos - a, *y);
                         if !cell.intersects(band) {
@@ -446,16 +464,18 @@ impl LunaApp {
                 }
                 p.band_pick(hits);
             }
-            // Dónde está el encabezado de la fila que viene, si es la primera de su grupo.
-            let mut head = None;
-            for (ry, rh, row) in &rows {
-                let visible = *ry + *rh >= vp.min.y && *ry <= vp.max.y;
+            // Las flechas pueden llevar a una celda fuera de la zona pintada.
+            if let Some(pos) = cur {
+                if let Some(i) = rows.iter().position(|(.., row)| matches!(row, Row::Items(a, b) if (*a..*b).contains(&pos))) {
+                    if let (y, _, Row::Items(a, _)) = &rows[i] {
+                        let top = if i > 0 && matches!(rows[i - 1].2, Row::Header(..)) { rows[i - 1].0 } else { *y };
+                        ui.scroll_to_rect(at(pos - a, *y).with_min_y(origin.y + top), None);
+                    }
+                }
+            }
+            for (ry, rh, row) in layout.intersecting(vp.min.y, vp.max.y) {
                 match row {
                     Row::Header(label, count) => {
-                        head = Some(origin.y + ry);
-                        if !visible {
-                            continue;
-                        }
                         let r = Rect::from_min_size(origin + vec2(margin, *ry), vec2(cols as f32 * cell.x, *rh));
                         let painter = ui.painter();
                         let x = r.left() + 6.0;
@@ -465,21 +485,16 @@ impl LunaApp {
                         painter.hline(x + w + 10.0..=r.right(), r.center().y, Stroke::new(1.0, lk.border));
                     }
                     Row::Items(a, b) => {
-                        let head = head.take();
                         for pos in *a..*b {
                             let cell = at(pos - a, *ry);
-                            if cur == Some(pos) {
-                                ui.scroll_to_rect(cell.with_min_y(head.unwrap_or(cell.top())), None);
-                            }
-                            if visible {
-                                p.drawn.push((pos, cell));
-                                self.icon_cell(ui, p, idx, pos, cell, &grid, acts);
-                            }
+                            p.drawn.push((pos, cell));
+                            self.icon_cell(ui, p, idx, pos, cell, &grid, acts);
                         }
                     }
                 }
             }
         });
+        p.icon_layout = Some(layout);
         p.offset = out.state.clamped_offset().y;
     }
 
@@ -487,45 +502,45 @@ impl LunaApp {
     fn icon_cell(&mut self, ui: &mut Ui, p: &mut Pane, idx: usize, pos: usize, cell: Rect, grid: &Grid, acts: &mut Vec<Action>) {
         let lk = self.look();
         let active = self.tabs[self.cur_tab].active == idx;
-        let e = p.entries[p.visible[pos].0].clone();
+        let e = &p.entries[p.visible[pos].0];
         let key = path_key(&e.path);
-        let mut st = State::of(ui, p, &e, &key);
-        let color = self.name_color(p, active, &e, &key, st);
-        let name = icon_name(ui, &e, cell.width(), grid, color);
+        let mut st = State::of(ui, p, e, &key);
+        let color = self.name_color(p, active, e, &key, st);
+        let name = icon_name(ui, e, cell.width(), grid, color);
         // El elemento es solo lo que se pinta: lo de alrededor es hueco (PAN-16).
         let back = grid.back(cell, name.size());
-        let resp = Self::tip(ui.interact(back, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), &e);
+        let resp = Self::tip(ui.interact(back, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), e);
         st.hot = resp.hovered();
         let (art, top) = (grid.art(cell), grid.name_top(cell));
         let tag = places::tag_of(&self.s, &e.path);
         if let Some((small, ..)) = &grid.detail {
             // En una tarjeta, es el dibujo el que dice si está elegida.
             self.draw_back(ui, back, State { sel: false, hot: false, ..st }, 7.0);
-            let drawn = self.draw_tile(ui, &e, art, st);
+            let drawn = self.draw_tile(ui, e, art, st);
             if let Some(n) = tag {
                 tag_dot(ui.painter(), drawn, 0.16, self.pal.tag(n), lk.surface);
             }
             if !st.renaming {
-                let mut job = LayoutJob::simple_singleline(self.tile_detail(&e), small.clone(), lk.muted);
+                let mut job = LayoutJob::simple_singleline(self.tile_detail(e), small.clone(), lk.muted);
                 job.wrap = TextWrapping::truncate_at_width(back.width() - 8.0);
                 let g = ui.painter().layout_job(job);
                 ui.painter().galley(pos2(cell.center().x - g.size().x * 0.5, top + name.size().y + 2.0), g, lk.muted);
             }
         } else {
             self.draw_back(ui, back, st, 7.0);
-            self.draw_icon(ui, &e, art, st.dim);
+            self.draw_icon(ui, e, art, st.dim);
             if let Some(n) = tag {
                 tag_dot(ui.painter(), art, 0.18, self.pal.tag(n), lk.surface);
             }
+        }
+        if e.is_dir && p.loc != Location::Trash {
+            self.drop_zones.push(DropZone { rect: back, to: Location::Dir(e.path.clone()) });
         }
         if st.renaming {
             let h = (name_font(ui, false).size * 1.3 + 8.0).round();
             self.rename_field(ui, p, idx, Rect::from_min_size(pos2(cell.left() + 2.0, top), vec2(cell.width() - 4.0, h)), acts);
         } else {
             ui.painter().galley(pos2(cell.center().x, top), name, color);
-        }
-        if e.is_dir && p.loc != Location::Trash {
-            self.drop_zones.push(DropZone { rect: back, to: Location::Dir(e.path.clone()) });
         }
         self.item_response(ui, p, idx, pos, &resp, back, acts);
         self.view_menu(p, Some(&key), &resp, back.center(), |app, m| app.item_menu(m, p, acts));
@@ -553,36 +568,38 @@ impl LunaApp {
             ui.set_height(ui.available_height());
             let origin = ui.max_rect().min + vec2(6.0, 6.0);
             let at = |pos: usize| Rect::from_min_size(origin + vec2((pos / per_col) as f32 * cell_w, (pos % per_col) as f32 * cell_h), vec2(cell_w - 4.0, cell_h));
+            let columns = |left: f32, right: f32| {
+                let first = (left / cell_w).floor() as usize;
+                let last = (right / cell_w).floor() as usize;
+                first.saturating_mul(per_col).min(n)..last.saturating_add(1).saturating_mul(per_col).min(n)
+            };
             if let Some(band) = p.band_at(ui, 0, 0) {
-                let hits = (0..n).filter(|pos| at(*pos).intersects(band)).filter_map(|pos| p.key_at(pos)).collect();
+                let hits = columns(band.left() - origin.x, band.right() - origin.x)
+                    .filter(|pos| at(*pos).intersects(band)).filter_map(|pos| p.key_at(pos)).collect();
                 p.band_pick(hits);
             }
-            for pos in 0..n {
-                let x = (pos / per_col) as f32 * cell_w;
+            if let Some(pos) = cur {
+                ui.scroll_to_rect(at(pos), None);
+            }
+            for pos in columns(vp.min.x - 6.0, vp.max.x - 6.0) {
                 let cell = at(pos);
-                if cur == Some(pos) {
-                    ui.scroll_to_rect(cell, None);
-                }
-                if x + cell_w < vp.min.x || x > vp.max.x {
-                    continue;
-                }
                 p.drawn.push((pos, cell));
-                let e = p.entries[p.visible[pos].0].clone();
+                let e = &p.entries[p.visible[pos].0];
                 let key = path_key(&e.path);
-                let resp = Self::tip(ui.interact(cell, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), &e);
-                let st = State { hot: resp.hovered(), ..State::of(ui, p, &e, &key) };
+                let resp = Self::tip(ui.interact(cell, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), e);
+                let st = State { hot: resp.hovered(), ..State::of(ui, p, e, &key) };
                 self.draw_back(ui, cell, st, 6.0);
                 let icon = Rect::from_center_size(pos2(cell.left() + 6.0 + px * 0.5, cell.center().y), Vec2::splat(px));
-                self.draw_icon(ui, &e, icon, st.dim);
+                self.draw_icon(ui, e, icon, st.dim);
                 let name = Rect::from_min_max(pos2(icon.right() + 8.0, cell.top()), pos2(cell.right() - 6.0, cell.bottom()));
                 let mut end = name.right();
+                if e.is_dir && p.loc != Location::Trash {
+                    self.drop_zones.push(DropZone { rect: cell, to: Location::Dir(e.path.clone()) });
+                }
                 if st.renaming {
                     self.rename_field(ui, p, idx, edit_rect(name), acts);
                 } else {
-                    end = self.draw_name(ui, p, name, &e, &key, st, active);
-                }
-                if e.is_dir && p.loc != Location::Trash {
-                    self.drop_zones.push(DropZone { rect: cell, to: Location::Dir(e.path.clone()) });
+                    end = self.draw_name(ui, p, name, e, &key, st, active);
                 }
                 self.item_response(ui, p, idx, pos, &resp, grab(icon, end), acts);
                 self.view_menu(p, Some(&key), &resp, under(icon), |app, m| app.item_menu(m, p, acts));

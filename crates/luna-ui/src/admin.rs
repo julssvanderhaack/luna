@@ -312,6 +312,9 @@ fn job(mut spec: JobSpec, user: &str, stop: &dyn Fn() -> bool, say: &mut dyn FnM
             }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                 if let Ok(p) = handle.progress.lock() {
+                    if let Some(file) = &p.transfer {
+                        say(format!("transfer {} {} {}", u8::from(file.moving), hex(&file.source), hex(&file.destination)));
+                    }
                     say(format!("progress {} {} {} {}", p.bytes_done, p.bytes_total, p.files_done, p.files_total));
                 }
             }
@@ -330,6 +333,12 @@ impl Report {
         let mut words = value.split(' ');
         let mut word = || words.next().unwrap_or("");
         match key {
+            "transfer" => {
+                let moving = word() == "1";
+                if let (Some(a), Some(b)) = (unhex(word()), unhex(word())) {
+                    task.set_transfer(luna_core::bg::TransferFile { source: a.into(), destination: b.into(), moving });
+                }
+            }
             "progress" => {
                 let n: Vec<u64> = (0..4).map(|_| word().parse().unwrap_or(0)).collect();
                 // Por bytes si los hay; si no, por cosas.

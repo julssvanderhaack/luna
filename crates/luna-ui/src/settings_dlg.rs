@@ -9,6 +9,7 @@ use crate::theme::alpha;
 use crate::widgets::{self, Look};
 use egui::{pos2, vec2, Align, Align2, Layout, Rect, RichText, Sense, Stroke, Ui};
 use luna_core::i18n::tr;
+use luna_core::settings::TransferIndicator;
 use std::time::Instant;
 
 pub const PAGES: [&str; 6] = ["Vista", "Apariencia", "Barra lateral", "Comportamiento", "Miniaturas", "Terminal"];
@@ -58,6 +59,7 @@ pub const INDEX: &[(u8, u8, &str)] = &[
     (3, 0, "Caducidad de la papelera"),
     (3, 0, "Recordar las pestañas al cerrar"),
     (3, 0, "En la vista previa de una canción, escuchar 30 segundos de la mitad"),
+    (3, 0, "Transferencias"),
     (3, 0, "Repositorios git de confianza"),
     (4, 0, "Mostrar miniaturas"),
     (4, 0, "Tamaño máximo de las imágenes y los PDF"),
@@ -67,6 +69,7 @@ pub const INDEX: &[(u8, u8, &str)] = &[
     (5, 0, "Intérprete"),
     (5, 0, "Orden del intérprete"),
     (5, 0, "Al hacer clic en un archivo, escribir su nombre en el terminal"),
+    (5, 0, "Al cambiar de carpeta en el terminal, ir también a ella"),
     (5, 0, "Alto del terminal"),
     (5, 0, "Terminal externo (Mayús+F4)"),
 ];
@@ -524,6 +527,13 @@ impl LunaApp {
         rows.note(ui, "Vaciar sola lo que lleve en la papelera más de esos días.");
         rows.check(ui, "Sesión", "Recordar las pestañas al cerrar", &mut s.restore_session);
         rows.check(ui, "Vista previa", "En la vista previa de una canción, escuchar 30 segundos de la mitad", &mut s.preview_audio);
+        rows.row(ui, "Transferencias", |ui, lk| {
+            widgets::choice(ui, lk, &mut s.transfer_indicator, &[
+                (TransferIndicator::Top, tr("Icono en la barra superior")),
+                (TransferIndicator::Bottom, tr("Aviso en la barra inferior")),
+                (TransferIndicator::Both, tr("Icono arriba y resumen abajo")),
+            ]);
+        });
         if self.has_git {
             let n = self.trust.len();
             let mut forget = false;
@@ -579,6 +589,7 @@ impl LunaApp {
         });
         rows.note(ui, "El intérprete nuevo se usa al abrir otro terminal.");
         rows.check(ui, "Clic", "Al hacer clic en un archivo, escribir su nombre en el terminal", &mut s.terminal_click_inserts);
+        rows.check(ui, "Carpeta", "Al cambiar de carpeta en el terminal, ir también a ella", &mut s.terminal_leads);
         rows.row(ui, "Alto del terminal", |ui, lk| {
             let v = format!("{} px", s.terminal_height);
             if let Some(d) = widgets::stepper(ui, lk, &v, s.terminal_height == 200) {

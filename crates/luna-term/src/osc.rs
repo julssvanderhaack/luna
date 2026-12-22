@@ -126,7 +126,11 @@ pub fn parse_osc(s: &str) -> Option<OscEvent> {
     if let Some(rest) = s.strip_prefix("7;") {
         // file://host/ruta, con %XX.
         let rest = rest.strip_prefix("file://")?;
-        let path = &rest[rest.find('/')?..];
+        let (host, path) = rest.split_at(rest.find('/')?);
+        // Dentro de un `ssh`, el intérprete de allí también lo dice: esa carpeta no es de aquí.
+        if !is_here(host) {
+            return None;
+        }
         let path = percent_decode(path);
         // /C:/x → C:/x en Windows.
         let b = path.as_bytes();
@@ -139,6 +143,21 @@ pub fn parse_osc(s: &str) -> Option<OscEvent> {
         return Some(OscEvent::Cwd(PathBuf::from(path)));
     }
     None
+}
+
+/// ¿Es este equipo? En Windows no se sabe cómo se llama a sí mismo cada intérprete: vale todo.
+fn is_here(host: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        let name = NAME.get_or_init(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|n| n.trim().to_string()));
+        host.is_empty() || host.eq_ignore_ascii_case("localhost") || name.as_ref().is_none_or(|n| n.eq_ignore_ascii_case(host))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = host;
+        true
+    }
 }
 
 fn percent_decode(s: &str) -> String {
@@ -189,9 +208,12 @@ mod tests {
 
     #[test]
     fn osc7() {
-        let v = scan(&[b"\x1b]7;file://host/home/u/a%20b\x07"]);
+        // Lo que dice el intérprete de otro equipo, al que se ha entrado con `ssh`, no cuenta.
+        #[cfg(target_os = "linux")]
+        assert!(scan(&[b"\x1b]7;file://otro-equipo.invalid/home/u\x07"]).is_empty());
+        let v = scan(&[b"\x1b]7;file:///home/u/a%20b\x07"]);
         assert_eq!(v, vec![OscEvent::Cwd(PathBuf::from("/home/u/a b"))]);
-        let v = scan(&[b"\x1b]7;file://pc/C:/Users/x\x1b\\"]);
+        let v = scan(&[b"\x1b]7;file://localhost/C:/Users/x\x1b\\"]);
         assert_eq!(v, vec![OscEvent::Cwd(PathBuf::from(r"C:\Users\x"))]);
     }
 

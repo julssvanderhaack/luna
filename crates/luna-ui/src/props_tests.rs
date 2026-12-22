@@ -388,7 +388,8 @@ fn la_barra_dice_lo_que_mide_y_lo_que_dura() {
         loop {
             let seen = w.send(vec![]);
             let y = w.size.y - 30.0;
-            let all: Vec<&str> = seen.iter().filter(|(s, r)| r.min.y > y && !s.contains(" libres de ")).map(|(s, _)| s.as_str()).collect();
+            // El tanto por ciento del zoom (a la derecha) no cuenta para lo que dice la barra.
+            let all: Vec<&str> = seen.iter().filter(|(s, r)| r.min.y > y && !s.contains(" libres de ") && !s.ends_with('%')).map(|(s, _)| s.as_str()).collect();
             if all.iter().any(|t| t.contains(has)) {
                 return all.join(" | ");
             }

@@ -126,12 +126,21 @@ fn con_varios_elegidos() {
     w.pick("b.txt");
     w.press(Key::ArrowRight, Modifiers::SHIFT);
     assert_eq!(w.chosen(), ["b.txt", "c.txt"]);
-    // El actual, si está elegido; y al pasar a otro queda solo ese.
+    // El actual, si está elegido; se pasa de uno a otro de los elegidos y siguen estándolo.
     w.press(Key::Space, NONE);
     assert!(shows(&mut w).starts_with("c.txt: "));
     w.press(Key::ArrowUp, NONE);
     assert!(shows(&mut w).starts_with("b.txt: "));
-    assert_eq!(w.chosen(), ["b.txt"]);
+    w.press(Key::ArrowUp, NONE);
+    assert!(shows(&mut w).starts_with("b.txt: "), "sale de lo elegido");
+    // Al cerrarla, con Espacio o con Esc, sigue todo elegido.
+    for close in [Key::Space, Key::Escape] {
+        w.press(close, NONE);
+        assert!(!is_open(&w));
+        assert_eq!(w.chosen(), ["b.txt", "c.txt"]);
+        w.press(Key::Space, NONE);
+        assert!(shows(&mut w).starts_with("b.txt: "));
+    }
 }
 
 /// Al escribir un nombre, el espacio es suyo solo si hay alguno que siga así.

@@ -4,6 +4,78 @@
   <context>
     <name>Luna</name>
     <message>
+      <source>Tiempo restante</source>
+      <translation>Time remaining</translation>
+    </message>
+    <message>
+      <source>Velocidad</source>
+      <translation>Speed</translation>
+    </message>
+    <message>
+      <source>Finalizando…</source>
+      <translation>Finishing…</translation>
+    </message>
+    <message>
+      <source>Transferencias</source>
+      <translation>Transfers</translation>
+    </message>
+    <message>
+      <source>No hay transferencias activas.</source>
+      <translation>No active transfers.</translation>
+    </message>
+    <message>
+      <source>Descargando</source>
+      <translation>Downloading</translation>
+    </message>
+    <message>
+      <source>Subiendo</source>
+      <translation>Uploading</translation>
+    </message>
+    <message>
+      <source>Cancelando…</source>
+      <translation>Cancelling…</translation>
+    </message>
+    <message>
+      <source>Calculando…</source>
+      <translation>Calculating…</translation>
+    </message>
+    <message>
+      <source>Velocidad: %1</source>
+      <translation>Speed: %1</translation>
+    </message>
+    <message>
+      <source>Origen</source>
+      <translation>Source</translation>
+    </message>
+    <message>
+      <source>Destino</source>
+      <translation>Destination</translation>
+    </message>
+    <message>
+      <source>Máximo: %1</source>
+      <translation>Peak: %1</translation>
+    </message>
+    <message>
+      <source>Ahora</source>
+      <translation>Now</translation>
+    </message>
+    <message>
+      <source>En honor a mi gata siamesa Luna.</source>
+      <translation>In honor of my Siamese cat Luna.</translation>
+    </message>
+    <message>
+      <source>Explorador de archivos ligero hecho en Rust.</source>
+      <translation>Lightweight file manager written in Rust.</translation>
+    </message>
+    <message>
+      <source>Pausar</source>
+      <translation>Pause</translation>
+    </message>
+    <message>
+      <source>Versión %1</source>
+      <translation>Version %1</translation>
+    </message>
+    <message>
       <location filename="../src/actions.cpp" line="19" />
       <source>#!/bin/sh
 # Nombre: Convertir a MP3
@@ -1371,6 +1443,11 @@ and you can sign yours. The password protects the private key.</translation>
       <location filename="../src/mainwindow.cpp" line="221" />
       <source>Iconos más pequeños</source>
       <translation>Smaller Icons</translation>
+    </message>
+    <message>
+      <location filename="../crates/luna-ui/src/statusbar.rs" line="139" />
+      <source>Restablecer al 100 %</source>
+      <translation>Reset to 100%</translation>
     </message>
     <message>
       <location filename="../src/mainwindow.cpp" line="222" />

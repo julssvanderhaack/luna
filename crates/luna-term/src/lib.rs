@@ -33,7 +33,7 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::tty;
-use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Sense, TextStyle, vec2};
+use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Sense, TextStyle, vec2};
 use luna_core::i18n::{tr, trf};
 
 pub use keys::{key_to_bytes, paste_bytes};
@@ -50,6 +50,8 @@ pub enum TermEvent {
     Exited,
     /// Pidió cambiar de carpeta (OSC 7 o similar): la interfaz puede seguirle.
     Cwd(PathBuf),
+    /// Clic derecho en el terminal: la interfaz abre el menú de copiar y pegar (TER-22).
+    ContextMenu(Pos2),
 }
 
 /// Margen alrededor de la rejilla (TER-21).
@@ -67,6 +69,8 @@ pub struct Terminal {
     thread: Option<IoThread>,
     /// PID del shell.
     pid: Option<u32>,
+    #[cfg(target_os = "linux")]
+    shell_fd: Option<std::os::fd::OwnedFd>,
     kind: ShellKind,
     program: String,
     /// La distribución de WSL que se ha pedido (la que es, en `shared.linux`).
@@ -75,6 +79,16 @@ pub struct Terminal {
     general: bool,
     /// Última carpeta conocida (la seguida o la que comunicó el shell).
     cwd: PathBuf,
+    /// Adónde se le ha mandado, mientras no llega: por dónde pase entretanto no es cosa de quien
+    /// lo usa.
+    aim: Option<PathBuf>,
+    /// La última carpeta en la que se le ha visto, tal como la da.
+    real: Option<PathBuf>,
+    /// Dice él mismo en qué carpeta está (OSC 7 o 9;9): no hace falta mirarlo.
+    tells: bool,
+    /// Una carpeta recién vista, a la espera de que se quede en ella.
+    #[cfg(target_os = "linux")]
+    passing: Option<(PathBuf, Instant)>,
     cols: usize,
     rows: usize,
     id: egui::Id,
@@ -200,6 +214,12 @@ impl Terminal {
         #[cfg(unix)]
         let pid = Some(raw.child().id());
 
+        // Obtener el descriptor antes de que el hilo pueda recoger al hijo.
+        #[cfg(target_os = "linux")]
+        let shell_fd = {
+            use rustix::process::{pidfd_open, Pid, PidfdFlags};
+            Pid::from_raw(raw.child().id() as i32).and_then(|id| pidfd_open(id, PidfdFlags::empty()).ok())
+        };
         let shared = Arc::new(Shared::new(size, hello));
         shared.waiting.lock().unwrap().at = Some(cwd.clone());
         let listener = Listener(shared.clone());
@@ -215,12 +235,19 @@ impl Terminal {
             term,
             shared,
             thread: Some(thread),
+            #[cfg(target_os = "linux")]
+            shell_fd,
             pid,
             kind,
             program: shell::stem(&program),
             distro,
             general,
             cwd,
+            aim: None,
+            real: None,
+            tells: false,
+            #[cfg(target_os = "linux")]
+            passing: None,
             cols: 80,
             rows: 24,
             id: egui::Id::unique(("luna-term", NEXT_ID.fetch_add(1, Ordering::Relaxed))),
@@ -324,10 +351,8 @@ impl Terminal {
             self.handle_keyboard(ui);
         }
 
-        // Ratón: botón derecho pega (Windows: no hay selección primaria).
-        if response.secondary_clicked() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-        }
+        // Ratón: botón derecho abre el menú de copiar y pegar (TER-22).
+        let context_menu = if response.secondary_clicked() { response.interact_pointer_pos() } else { None };
         if response.hovered() {
             self.handle_wheel(ui, ch);
         }
@@ -361,10 +386,12 @@ impl Terminal {
                 dir = luna_platform::wsl_unpath(p, self.distro().unwrap_or_default(), self.drives());
                 self.shared.waiting.lock().unwrap().at = Some(dir.clone());
             }
-            if dir != self.cwd {
-                self.cwd = dir.clone();
-                events.push(TermEvent::Cwd(dir));
-            }
+            self.tells = true;
+            events.extend(self.moved(dir).map(TermEvent::Cwd));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(dir) = self.look(ui.ctx()) {
+            events.extend(self.moved(dir).map(TermEvent::Cwd));
         }
         if !self.exited_reported && self.has_exited() {
             self.exited_reported = true;
@@ -373,7 +400,74 @@ impl Terminal {
             let broken = self.remote.as_ref().is_some_and(|r| status == 255 || (status != 0 && r.since.elapsed() < BRIEF));
             events.push(if self.starting() || broken { TermEvent::Failed(self.text()) } else { TermEvent::Exited });
         }
+        if let Some(pos) = context_menu {
+            events.push(TermEvent::ContextMenu(pos));
+        }
         events
+    }
+
+    /// Se le ha visto en `dir`. Devuelve la carpeta si ha ido por su cuenta (una orden de quien lo
+    /// usa) y no porque se le haya mandado.
+    fn moved(&mut self, dir: PathBuf) -> Option<PathBuf> {
+        if self.real.as_ref() == Some(&dir) {
+            return None;
+        }
+        self.real = Some(dir.clone());
+        // El sistema da la carpeta de verdad, sin los enlaces por los que se ha llegado.
+        let same = |to: &Path| to == dir || (cfg!(target_os = "linux") && std::fs::canonicalize(to).is_ok_and(|to| to == dir));
+        if let Some(aim) = &self.aim {
+            if same(aim) {
+                self.cwd = self.aim.take()?;
+            }
+            return None;
+        }
+        if same(&self.cwd) {
+            return None;
+        }
+        self.cwd = dir.clone();
+        // Lo que haga al arrancar, antes de recibir ninguna orden, es cosa de su configuración.
+        self.enter_mark.map(|_| dir)
+    }
+
+    /// Dónde está el shell, si no lo dice él: bash y zsh solo lo cuentan si se les configura.
+    /// Se espera un momento a que se quede, por si es un bucle que entra y sale de carpetas.
+    #[cfg(target_os = "linux")]
+    fn look(&mut self, ctx: &egui::Context) -> Option<PathBuf> {
+        const STAY: Duration = Duration::from_millis(80);
+        if self.tells || self.remote.is_some() || self.shared.hello || self.kind != ShellKind::Posix {
+            return None;
+        }
+        let dir = std::fs::read_link(format!("/proc/{}/cwd", self.pid?)).ok()?;
+        if self.real.as_ref() == Some(&dir) {
+            self.passing = None;
+            return None;
+        }
+        let since = match &self.passing {
+            Some((seen, since)) if *seen == dir => *since,
+            _ => {
+                self.passing = Some((dir.clone(), Instant::now()));
+                Instant::now()
+            }
+        };
+        let left = STAY.saturating_sub(since.elapsed());
+        if !left.is_zero() {
+            ctx.request_repaint_after(left);
+            return None;
+        }
+        self.passing = None;
+        Some(dir)
+    }
+
+    /// Hay un programa en marcha, o una sesión en otro equipo: cerrarlo lo cortaría. En WSL no se
+    /// puede saber sin preguntar a Linux.
+    pub fn is_busy(&self) -> bool {
+        !self.has_exited() && !self.shared.hello && (self.remote.is_some() || !self.is_idle())
+    }
+
+    /// Deja de verse: las teclas ya no son suyas.
+    pub fn leave(&mut self) {
+        self.focused = false;
+        self.want_focus = false;
     }
 
     /// El proceso ha terminado.
@@ -405,6 +499,7 @@ impl Terminal {
             return;
         }
         if self.shared.hello {
+            self.aim = Some(dir.to_path_buf());
             self.shared.waiting.lock().unwrap().dir = Some(dir.to_path_buf());
             self.ask();
             return;
@@ -414,6 +509,7 @@ impl Terminal {
         }
         if let Some(input) = shell::follow_input(self.kind, dir) {
             self.cwd = dir.to_path_buf();
+            self.aim = Some(dir.to_path_buf());
             self.scroll_to_bottom();
             // El propio `cd` no cuenta como orden en marcha: no se marca el Intro.
             self.shared.write(input.into_bytes());
@@ -496,7 +592,8 @@ impl Terminal {
     ///   que Luna configura, o un perfil que la emita): espera órdenes si desde el último
     ///   Intro del usuario ha vuelto a pintarse el indicador. Un `Start-Sleep` o un bucle en
     ///   el propio shell cuentan como ocupado hasta que vuelve el indicador.
-    /// - Sin integración: si el proceso del shell no tiene procesos hijos. En WSL los tiene
+    /// - Sin integración: si el proceso del shell no tiene procesos hijos (en Linux, en primer
+    ///   plano: los que se dejan con `&` no cuentan). En WSL los tiene
     ///   siempre: las sesiones de `wsl.rs` se lo preguntan a Linux y las demás (`wsl.exe` con
     ///   una orden) no reciben nada.
     fn is_idle(&self) -> bool {
@@ -545,12 +642,25 @@ impl Terminal {
         }
         if bytes.contains(&b'\r') {
             self.enter_mark = Some(self.shared.prompts.load(Ordering::SeqCst));
+            // Desde ahora, adonde vaya es cosa de quien lo usa; y si no pudo llegar adonde se le
+            // mandó, está donde se le vio.
+            if self.aim.take().is_some() {
+                if let Some(real) = &self.real {
+                    self.cwd = real.clone();
+                }
+            }
         }
         self.scroll_to_bottom();
         self.shared.write(bytes);
     }
 
-    fn copy_selection(&self, ctx: &egui::Context) -> bool {
+    /// ¿Hay texto seleccionado? Para encender «Copiar» en el menú (TER-22).
+    pub fn has_selection(&self) -> bool {
+        self.term.lock().selection.is_some()
+    }
+
+    /// Copia la selección, si la hay, y dice si se ha copiado algo (TER-15).
+    pub fn copy_selection(&self, ctx: &egui::Context) -> bool {
         let text = self.term.lock().selection_to_string();
         match text {
             Some(t) if !t.is_empty() => {
@@ -767,9 +877,8 @@ impl Terminal {
 }
 
 impl Drop for Terminal {
-    /// Mata el shell, para el bucle de E/S y espera a su hilo. Al soltar el pty se cierra
-    /// la pseudoconsola, que termina lo que siguiera conectado a ella.
     fn drop(&mut self) {
+        #[cfg(windows)]
         if !self.shared.exited.load(Ordering::SeqCst) {
             if let Some(pid) = self.pid {
                 pty::kill(pid);
@@ -779,7 +888,22 @@ impl Drop for Terminal {
             let _ = s.send(Msg::Shutdown);
         }
         if let Some(t) = self.thread.take() {
+            #[cfg(windows)]
             let _ = t.join();
+            // El resultado de join contiene la PTY. Su destructor espera al shell,
+            // incluso si este ignora SIGHUP. Nunca esperar en el hilo de la ventana.
+            #[cfg(unix)]
+            {
+                #[cfg(target_os = "linux")]
+                let shell = self.shell_fd.take();
+                std::thread::spawn(move || {
+                    #[cfg(target_os = "linux")]
+                    if let Some(fd) = shell {
+                        pty::close_shell(fd);
+                    }
+                    let _ = t.join();
+                });
+            }
         }
         *self.shared.ctx.lock().unwrap() = None;
     }
@@ -795,6 +919,103 @@ mod tests {
         assert_eq!(start_dir(d.path()), d.path());
         let missing = d.path().join("no-existe");
         assert_ne!(start_dir(&missing), missing);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn cerrar_shell_que_ignora_hup() {
+        use rustix::event::{poll, PollFd, PollFlags, Timespec};
+        let dir = tempfile::tempdir().unwrap();
+        let mut term = Terminal::new(dir.path(), "/bin/sh").unwrap();
+        let Some(fd) = term.shell_fd.as_ref().map(|fd| fd.try_clone().unwrap()) else { return };
+        term.send_input(b"trap '' HUP; echo listo\r".to_vec());
+        let start = Instant::now();
+        while term.text().matches("listo").count() < 2 && start.elapsed() < Duration::from_secs(8) {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(term.text().matches("listo").count() >= 2);
+        let start = Instant::now();
+        drop(term);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        let mut child = [PollFd::new(&fd, PollFlags::IN)];
+        assert_eq!(poll(&mut child, Some(&Timespec { tv_sec: 5, tv_nsec: 0 })).unwrap(), 1);
+    }
+
+    /// Un fotograma con el terminal; las carpetas a las que dice que ha ido por su cuenta.
+    #[cfg(target_os = "linux")]
+    fn frame(ctx: &egui::Context, term: &mut Terminal) -> Vec<PathBuf> {
+        let mut went = Vec::new();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            went.extend(term.show(ui).into_iter().filter_map(|e| match e {
+                TermEvent::Cwd(d) => Some(d),
+                _ => None,
+            }));
+        });
+        out.textures_delta.clear();
+        went
+    }
+
+    #[cfg(target_os = "linux")]
+    fn frames(ctx: &egui::Context, term: &mut Terminal, done: impl Fn(&Terminal, &[PathBuf]) -> bool) -> Vec<PathBuf> {
+        let (start, mut went) = (Instant::now(), Vec::new());
+        while !done(term, &went) {
+            assert!(start.elapsed() < Duration::from_secs(10), "{went:?} {}", term.text());
+            went.extend(frame(ctx, term));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        went
+    }
+
+    /// Un `cd` escrito a mano se cuenta; los que manda Luna, no, ni aunque se manden seguidos.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn dice_adonde_se_va_a_mano() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        for d in ["uno", "dos", "con espacio"] {
+            std::fs::create_dir(root.join(d)).unwrap();
+        }
+        std::os::unix::fs::symlink(root.join("dos"), root.join("enlace")).unwrap();
+        let ctx = egui::Context::default();
+        let mut term = Terminal::new(&root, "/bin/sh").unwrap();
+        frames(&ctx, &mut term, |t, _| t.real.as_ref() == Some(&root) && !t.text().is_empty());
+
+        term.follow(&root.join("uno"));
+        term.follow(&root.join("enlace"));
+        // El enlace es la misma carpeta: ni al pasar por «uno» ni al llegar dice nada.
+        let went = frames(&ctx, &mut term, |t, _| t.real.as_ref() == Some(&root.join("dos")));
+        assert!(went.is_empty() && term.aim.is_none() && term.cwd == root.join("enlace"), "{went:?} {:?}", term.aim);
+
+        term.send_input(b"cd ../'con espacio'\r".to_vec());
+        assert_eq!(frames(&ctx, &mut term, |_, went| !went.is_empty()), [root.join("con espacio")]);
+        // Y se le puede volver a mandar.
+        term.follow(&root.join("uno"));
+        let went = frames(&ctx, &mut term, |t, _| t.real.as_ref() == Some(&root.join("uno")));
+        assert!(went.is_empty(), "{went:?}");
+    }
+
+    /// Con algo en primer plano está ocupado; con algo en segundo plano, no.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn ocupado_solo_con_algo_en_primer_plano() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut term = Terminal::new(dir.path(), "/bin/sh").unwrap();
+        let until = |t: &Terminal, what: &str, done: &dyn Fn(&Terminal) -> bool| {
+            let start = Instant::now();
+            while !done(t) {
+                assert!(start.elapsed() < Duration::from_secs(10), "no llega: {what}\n{}", t.text());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        until(&term, "el indicador", &|t| !t.text().is_empty() && !t.is_busy());
+        term.send_input(b"sleep 30 & echo de\"\"tras\r".to_vec());
+        until(&term, "la orden", &|t| t.text().contains("detras"));
+        until(&term, "que vuelva a esperar", &|t| !t.is_busy());
+        term.send_input(b"sleep 30\r".to_vec());
+        until(&term, "que esté ocupado", &|t| t.is_busy());
+        term.send_input(vec![0x03]);
+        until(&term, "que quede libre", &|t| !t.is_busy());
+        term.send_input(b"kill %1\r".to_vec());
     }
 
     #[test]

@@ -33,6 +33,8 @@ const ICON: f32 = 160.0;
 /// Con una flecha pulsada se pasa deprisa por muchos: no se lee ninguno hasta que se para en él.
 const HURRY: Duration = Duration::from_millis(200);
 const SETTLE: Duration = Duration::from_millis(120);
+/// Lo que sigue un vídeo sin que se pinte ningún fotograma suyo.
+const UNSEEN: Duration = Duration::from_secs(2);
 /// Lo que suena de una canción, en segundos.
 const CLIP: f64 = 30.0;
 
@@ -123,7 +125,19 @@ impl Video {
                 wake();
             };
             if playing {
-                video::play(&path, at, task, |pixels, at| put(color(video::SIZE, pixels), at))
+                // Si nadie recoge los fotogramas (ventana tapada o minimizada), se queda en pausa.
+                let mut taken = Instant::now();
+                let mut unseen = false;
+                let played = video::play(&path, at, task, |pixels, at| {
+                    if slot.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+                        taken = Instant::now();
+                    } else if taken.elapsed() > UNSEEN {
+                        unseen = true;
+                        return task.cancel.cancel();
+                    }
+                    put(color(video::SIZE, pixels), at);
+                });
+                played || unseen
             } else if let Some(frame) = video::frame(&path, fit, at, task) {
                 put(color(frame.dimensions(), frame.as_raw()), at);
                 true
@@ -157,16 +171,24 @@ struct PictureKey {
 type PreviewPicture = (ColorImage, (u32, u32));
 static RECENT_PICTURES: Mutex<VecDeque<(PictureKey, PreviewPicture)>> = Mutex::new(VecDeque::new());
 
+fn picture_key(path: &Path, fit: (u32, u32), page: u32) -> Option<PictureKey> {
+    let metadata = std::fs::metadata(luna_platform::long_path(path)).ok()?;
+    Some(PictureKey { path: path.to_path_buf(), modified: metadata.modified().ok()?, length: metadata.len(), fit, page })
+}
+
+/// ¿Está ya hecha, de haberla visto hace un momento?
+fn is_recent(path: &Path, fit: (u32, u32)) -> bool {
+    let Some(key) = picture_key(path, fit, 0) else { return false };
+    RECENT_PICTURES.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(id, _)| id == &key)
+}
+
 fn preview_picture(
     path: &Path,
     fit: (u32, u32),
     page: u32,
     render: impl FnOnce() -> Option<PreviewPicture>,
 ) -> Option<PreviewPicture> {
-    let identity = || {
-        let metadata = std::fs::metadata(luna_platform::long_path(path)).ok()?;
-        Some(PictureKey { path: path.to_path_buf(), modified: metadata.modified().ok()?, length: metadata.len(), fit, page })
-    };
+    let identity = || picture_key(path, fit, page);
     let Some(key) = identity() else { return render() };
     {
         let mut cache = RECENT_PICTURES.lock().unwrap_or_else(|e| e.into_inner());
@@ -199,12 +221,17 @@ fn read(job: &Job, task: &Task, say: &(dyn Fn(Found) + Sync)) {
     let mime = mime::of_file(path, job.mime);
     let visual = matches!(mime::class_of(mime), mime::FileClass::Image | mime::FileClass::Video)
         || mime == "application/pdf" || office::is_office(job.mime);
-    if visual && !task.is_cancelled() {
+    // Si la grande ya está hecha, la miniatura sería un trabajo de más.
+    if visual && !task.is_cancelled() && !is_recent(path, job.fit) {
         if let Some(thumb) = thumbs::cached_preview(path) {
             say(Found::Image(color(thumb.dimensions(), thumb.as_raw())));
         }
     }
     if mime.starts_with("image/") {
+        // Se ha pasado a otro mientras se buscaba la miniatura: la grande ya no la espera nadie.
+        if task.is_cancelled() {
+            return;
+        }
         let image = preview_picture(path, job.fit, 0, || {
             let i = images::open(path, job.fit)?;
             Some((color(i.image.dimensions(), i.image.as_raw()), i.full))
@@ -526,8 +553,17 @@ impl LunaApp {
     }
 
     /// El que va antes o después en la lista, que pasa a ser el elegido; nada en los extremos.
+    /// Con varios elegidos se pasa de uno a otro sin perder la selección.
     fn neighbour(&mut self, key: &str, by: isize) -> Option<Entry> {
         let p = self.pane_mut();
+        if p.selected.len() > 1 && p.selected.contains(key) {
+            let chosen: Vec<Entry> = p.selection().into_iter().cloned().collect();
+            let at = chosen.iter().position(|e| path_key(&e.path) == key)?;
+            let next = chosen.into_iter().nth(at.checked_add_signed(by)?)?;
+            p.current = Some(path_key(&next.path));
+            p.scroll_to_current = true;
+            return Some(next);
+        }
         let main: Vec<&Entry> = p.visible.iter().map(|(i, _)| &p.entries[*i]).collect();
         let columns = p.columns.iter().map(|c| c.visible.iter().map(|i| &c.entries[*i]).collect());
         let next = std::iter::once(main).chain(columns).find_map(|list: Vec<&Entry>| {
@@ -715,14 +751,14 @@ impl LunaApp {
         match &mut w.body {
             Body::Icon => {
                 // Lo que se lee enseguida no pasa por su icono: sería un parpadeo.
-                let wait = Duration::from_millis(150);
-                if w.reading.is_some() && !w.entry.is_dir && !w.hurried && w.since.elapsed() < wait {
-                    ui.ctx().request_repaint_after(wait);
+                let left = |ms: u64| Duration::from_millis(ms).saturating_sub(w.since.elapsed());
+                if w.reading.is_some() && !w.entry.is_dir && !w.hurried && !left(150).is_zero() {
+                    ui.ctx().request_repaint_after(left(150));
                 } else {
                     self.draw_icon(ui, &w.entry, Rect::from_center_size(area.center(), Vec2::splat(ICON.min(area.height()))), false);
                 }
                 if w.reading.is_some() && !slow {
-                    ui.ctx().request_repaint_after(Duration::from_millis(650));
+                    ui.ctx().request_repaint_after(left(620));
                 }
             }
             Body::Image(t) => {

@@ -132,7 +132,13 @@ impl LunaApp {
         // La ruta se queda con lo que dejan los demás; si es poco, se van primero los textos y
         // luego los botones que están también en otro sitio.
         let left = bar.left() + 6.0 + if position == Left { buttons_width } else { 0.0 };
-        let right = bar.right() - 8.0 - if position == Right { buttons_width } else { 0.0 };
+        let content_right = bar.right() - 8.0 - if position == Right { buttons_width } else { 0.0 };
+        // El icono de las transferencias va al lado de la ruta, al final de la barra; con algo
+        // en marcha, la ruta deja sitio para él.
+        let show_top = matches!(self.s.transfer_indicator, luna_core::settings::TransferIndicator::Top | luna_core::settings::TransferIndicator::Both);
+        let transfer_w = if show_top && self.transfers.active() { h } else { 0.0 };
+        let transfer_gap = if transfer_w > 0.0 { 3.0 } else { 0.0 };
+        let right = content_right - transfer_w - transfer_gap;
         let path_room = |items: &[String], texts: bool| {
             let others: f32 = items.iter().filter(|x| *x != "path").map(|x| width(x, texts)).sum();
             right - left - others - items.windows(2).map(|w| gap(&w[0], &w[1])).sum::<f32>()
@@ -200,6 +206,10 @@ impl LunaApp {
                 _ => {}
             }
         }
+        if transfer_w > 0.0 {
+            let r = Rect::from_min_size(pos2(content_right - transfer_w, bar.top() + 5.0), vec2(transfer_w, h));
+            self.transfer_button(ui, r, "cabecera-transferencias");
+        }
     }
 
     /// El logo, que abre el menú de Luna.
@@ -242,6 +252,31 @@ impl LunaApp {
         if m.item(tr("Nueva carpeta"), "Ctrl+Mayús+N") {
             acts.push(Action::NewFolder);
         }
+        m.sub(tr("Pestañas y espacios de trabajo"), |m| {
+            if m.item_if(!self.closed.is_empty(), tr("Recuperar la pestaña cerrada"), "Ctrl+Mayús+T") {
+                acts.push(Action::ReopenTab);
+            }
+            m.sep();
+            if m.item(tr("Guardar espacio de trabajo…"), "") {
+                acts.push(Action::SaveWorkspace);
+            }
+            m.sep();
+            for w in &self.workspaces {
+                if m.pick(self.workspace.as_ref() == Some(&w.name), &w.name, "") {
+                    acts.push(Action::OpenWorkspace(w.name.clone()));
+                }
+            }
+            if !self.workspaces.is_empty() {
+                m.sep();
+                m.sub(tr("Eliminar"), |m| {
+                    for w in &self.workspaces {
+                        if m.item(&w.name, "") {
+                            acts.push(crate::palette::remove_action(&w.name));
+                        }
+                    }
+                });
+            }
+        });
         m.sep();
         self.undo_items(m, acts);
         m.sep();
@@ -270,17 +305,23 @@ impl LunaApp {
             acts.push(Action::ToggleHidden);
         }
         m.sep();
+        if m.item(tr("Paleta de comandos…"), "Ctrl+Mayús+P") {
+            acts.push(Action::Palette);
+        }
         if m.item(tr("Ir a una carpeta…"), "Ctrl+P") {
             acts.push(Action::Jump);
         }
         if m.item(tr("Conectar a un servidor…"), "") {
             acts.push(Action::Network(crate::network::Command::Dialog));
         }
-        for (name, loc) in [(tr("Recientes"), Location::Recent), (tr("Destacados"), Location::Starred), (tr("Ir a la papelera"), Location::Trash)] {
-            if m.item(name, "") {
-                acts.push(Action::Go(loc));
+        // Están también en la barra lateral: en un submenú, para que el menú quepa en la ventana.
+        m.sub(tr("Ir a"), |m| {
+            for (name, loc) in [(tr("Recientes"), Location::Recent), (tr("Destacados"), Location::Starred), (tr("Papelera"), Location::Trash)] {
+                if m.item(name, "") {
+                    acts.push(Action::Go(loc));
+                }
             }
-        }
+        });
         m.sep();
         if m.item(tr("Barra superior…"), "") {
             acts.push(Action::HeaderMenu(m.at()));
@@ -393,6 +434,9 @@ impl LunaApp {
                     Some(*sum)
                 }));
                 let to = slots.enumerate().min_by(|a, b| (a.1 - want).abs().total_cmp(&(b.1 - want).abs())).map_or(from, |s| s.0);
+                // Las fijas no se mezclan con las otras.
+                let pinned = self.tabs.iter().enumerate().filter(|(i, t)| *i != from && t.pinned).count();
+                let to = if self.tabs[from].pinned { to.min(pinned) } else { to.max(pinned) };
                 if to != from {
                     let current = self.tabs[self.cur_tab].panes[0].id;
                     let tab = self.tabs.remove(from);
@@ -457,11 +501,22 @@ impl LunaApp {
         };
         let p = ui.painter().with_clip_rect(clip);
         p.rect_filled(r, lk.rad(r.height()), bg);
-        let room = r.width() - 12.0 - if active || over { 26.0 } else { 8.0 };
+        let room = r.width() - 12.0 - if active || over || t.pinned { 26.0 } else { 8.0 };
         line(&p, pos2(r.left() + 12.0, r.center().y), room, name, if active { lk.bold(1.0) } else { lk.font(1.0) }, fg);
         let close = Rect::from_center_size(pos2(r.right() - 15.0, r.center().y), Vec2::splat(20.0));
         let mut closed = resp.middle_clicked();
-        if (active || over) && clip.contains_rect(close) {
+        if t.pinned && clip.contains_rect(close) {
+            // En vez de la ×, la chincheta, que la suelta.
+            crate::spots::mark("desfijar-pestaña", close);
+            let c = ui.interact(close, id.with("desfijar"), Sense::click());
+            if c.hovered() {
+                p.rect_filled(close, 4.0, alpha(fg, 56));
+            }
+            lineicons::draw(&p, close.center(), 11.0, Icon::Pin, fg);
+            if c.on_hover_text(tr("Desfijar la pestaña")).clicked() {
+                acts.push(Action::PinTab(i));
+            }
+        } else if (active || over) && clip.contains_rect(close) {
             crate::spots::mark("cerrar-pestaña", close);
             let c = ui.interact(close, id.with("cerrar"), Sense::click());
             if c.hovered() {
@@ -475,6 +530,25 @@ impl LunaApp {
         } else if resp.clicked() {
             acts.push(Action::SelectTab(i));
         }
+        menus::context(lk, &resp, |m| {
+            if m.item(if t.pinned { tr("Desfijar la pestaña") } else { tr("Fijar la pestaña") }, "") {
+                acts.push(Action::PinTab(i));
+            }
+            m.sep();
+            if m.item_if(!t.pinned, tr("Cerrar la pestaña"), if active { "Ctrl+W" } else { "" }) {
+                acts.push(Action::CloseTab(i));
+            }
+            if m.item_if(self.tabs.iter().enumerate().any(|(j, t)| j != i && !t.pinned), tr("Cerrar las demás pestañas"), "") {
+                acts.push(Action::CloseOthers(i));
+            }
+            if m.item_if(!self.closed.is_empty(), tr("Recuperar la pestaña cerrada"), "Ctrl+Mayús+T") {
+                acts.push(Action::ReopenTab);
+            }
+            m.sep();
+            if m.item(tr("Guardar espacio de trabajo…"), "") {
+                acts.push(Action::SaveWorkspace);
+            }
+        });
         let from = ui.input(|i| i.pointer.press_origin())?;
         resp.drag_started_by(egui::PointerButton::Primary).then(|| from.x - r.left())
     }

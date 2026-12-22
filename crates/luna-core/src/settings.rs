@@ -72,6 +72,8 @@ pub struct Settings {
     pub executable_text: i64,
     pub trash_days: i64,
     pub preview_audio: bool,
+    /// Dónde se ve lo que se transfiere: arriba (el icono) o abajo (el aviso).
+    pub transfer_indicator: TransferIndicator,
     // Miniaturas
     pub thumbs_enabled: bool,
     pub thumbs_max_mb: i64,
@@ -90,6 +92,8 @@ pub struct Settings {
     pub terminal_shell: String,
     pub terminal_height: i64,
     pub terminal_click_inserts: bool,
+    /// El panel va a la carpeta a la que se va en el terminal.
+    pub terminal_leads: bool,
     // Sesión
     pub session_tabs: Vec<String>,
     pub session_split: bool,
@@ -128,6 +132,33 @@ impl WindowButtonPosition {
             Self::Left => "left",
             Self::Right => "right",
             Self::Hidden => "hidden",
+        }
+    }
+}
+
+/// Dónde se enseña lo que se está transfiriendo: el icono de la barra superior, el aviso de la
+/// barra inferior, o el icono arriba con un resumen (ficheros y velocidad) abajo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferIndicator {
+    Top,
+    Bottom,
+    Both,
+}
+
+impl TransferIndicator {
+    fn from_key(key: &str) -> Self {
+        match key {
+            "bottom" => Self::Bottom,
+            "both" => Self::Both,
+            _ => Self::Top,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Both => "both",
         }
     }
 }
@@ -368,6 +399,7 @@ impl Settings {
             executable_text: i.get_int("behavior/executableText", 0, 0, 2),
             trash_days: i.get_int("behavior/trashDays", 0, 0, 3650),
             preview_audio: i.get_bool("behavior/previewAudio", true),
+            transfer_indicator: TransferIndicator::from_key(&s("transfer/indicator", "top")),
             thumbs_enabled: i.get_bool("thumbs/enabled", true),
             thumbs_max_mb: i.get_int("thumbs/maxMB", 50, 1, 2000),
             thumbs_videos: i.get_bool("thumbs/videos", true),
@@ -381,6 +413,7 @@ impl Settings {
             terminal_shell: s("terminal/shell", ""),
             terminal_height: i.get_int("terminal/height", 200, 80, 4000),
             terminal_click_inserts: i.get_bool("terminal/clickInserts", true),
+            terminal_leads: i.get_bool("terminal/panelFollows", true),
             session_tabs: list("session/tabs"),
             session_split: i.get_bool("session/split", false),
             starred: list("starred/paths"),
@@ -440,6 +473,7 @@ impl Settings {
         i.set_int("behavior/executableText", self.executable_text);
         i.set_int("behavior/trashDays", self.trash_days);
         i.set_bool("behavior/previewAudio", self.preview_audio);
+        i.set_str("transfer/indicator", self.transfer_indicator.key());
         i.set_bool("thumbs/enabled", self.thumbs_enabled);
         i.set_int("thumbs/maxMB", self.thumbs_max_mb);
         i.set_bool("thumbs/videos", self.thumbs_videos);
@@ -458,6 +492,7 @@ impl Settings {
         i.set_str("terminal/shell", &self.terminal_shell);
         i.set_int("terminal/height", self.terminal_height);
         i.set_bool("terminal/clickInserts", self.terminal_click_inserts);
+        i.set_bool("terminal/panelFollows", self.terminal_leads);
         i.set_list("session/tabs", &self.session_tabs);
         i.set_bool("session/split", self.session_split);
         self.write_shared(i);

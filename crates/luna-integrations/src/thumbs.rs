@@ -100,10 +100,20 @@ pub fn cached_preview(path: &Path) -> Option<RgbaImage> {
     [512, 256, 96].into_iter().find_map(|side| cache_get(&root, path, side))
 }
 
-/// La miniatura ya hecha, si sigue valiendo para este archivo.
+/// La miniatura ya hecha, si sigue valiendo para este archivo. Si solo la hay más grande, se
+/// reduce y se guarda: cuesta mucho menos que volver a leer la foto, el vídeo o el documento.
 fn cache_get(root: &Path, path: &Path, side: u32) -> Option<RgbaImage> {
-    let file = cache_file(root, path, revision(path)?, side);
-    let mut r = image::ImageReader::open(&file).ok()?;
+    let revision = revision(path)?;
+    if let Some(img) = cache_read(&cache_file(root, path, revision, side), side) {
+        return Some(img);
+    }
+    let img = [256, 512].into_iter().filter(|s| *s > side).find_map(|s| cache_read(&cache_file(root, path, revision, s), side))?;
+    cache_put(root, path, side, &img);
+    Some(img)
+}
+
+fn cache_read(file: &Path, side: u32) -> Option<RgbaImage> {
+    let mut r = image::ImageReader::open(file).ok()?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(256 << 20);
     r.limits(limits);

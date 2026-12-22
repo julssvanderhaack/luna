@@ -298,7 +298,7 @@ impl LunaApp {
 }
 
 /// El nombre de una carpeta en una línea, con lo que casa en el acento y en negrita.
-fn name_job(lk: &Look, name: &str, query: &str, on: bool, room: f32) -> LayoutJob {
+pub fn name_job(lk: &Look, name: &str, query: &str, on: bool, room: f32) -> LayoutJob {
     let plain = TextFormat::simple(if on { lk.bold(1.0) } else { lk.font(1.0) }, if on { lk.on_accent } else { lk.fg });
     let hit = TextFormat::simple(lk.bold(1.0), if on { lk.on_accent } else { lk.accent });
     let mut job = LayoutJob::default();

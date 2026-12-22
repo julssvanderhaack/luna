@@ -86,6 +86,8 @@ enum Asked {
     Branch(PathBuf),
     /// El nombre de ese marcador: vacío vuelve a ser el de la carpeta (L04).
     Bookmark(PathBuf),
+    /// Las pestañas de ahora, como espacio de trabajo.
+    Workspace,
     /// El nombre nuevo de algo encontrado con el buscador (L12).
     Rename(PathBuf),
 }
@@ -104,6 +106,13 @@ impl LunaApp {
             None => display_name(&Location::Dir(path.clone()), &self.kf),
         };
         let w = Input { title: tr("Renombrar marcador"), label: tr("Nombre:"), ok: tr("Aceptar"), text, focus: true, what: Asked::Bookmark(path) };
+        self.open_dialog(Dialog::Input(Box::new(w)));
+    }
+
+    /// «Guardar espacio de trabajo…»: con el nombre del que se abrió, para ponerlo al día.
+    pub fn ask_workspace_name(&mut self) {
+        let text = self.workspace.clone().unwrap_or_default();
+        let w = Input { title: tr("Guardar espacio de trabajo"), label: tr("Nombre:"), ok: tr("Guardar"), text, focus: true, what: Asked::Workspace };
         self.open_dialog(Dialog::Input(Box::new(w)));
     }
 
@@ -152,6 +161,7 @@ impl LunaApp {
             acts.push(match &w.what {
                 Asked::Branch(root) => Action::Git(GitRequest::new(root, &["switch", "-c", text])),
                 Asked::Bookmark(path) => Action::BookmarkName(path.clone(), text.to_string()),
+                Asked::Workspace => Action::WorkspaceName(text.to_string()),
                 Asked::Rename(path) => Action::RenameTo(path.clone(), text.to_string()),
             });
             return false;
@@ -363,6 +373,7 @@ impl LunaApp {
                 }
             }
             Dialog::Jump(j) => keep = self.jump_dialog(ctx, j, acts),
+            Dialog::Palette(w) => keep = self.palette_dialog(ctx, w, acts),
             Dialog::Preview(w) => keep = self.preview_dialog(ctx, w, acts),
             Dialog::Pick(p) => keep = self.picker_dialog(ctx, p, acts),
             Dialog::Batch(w) => keep = self.batch_dialog(ctx, w),
@@ -400,7 +411,9 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Alt+↑, Retroceso", "Carpeta superior"),
     ("Alt+Inicio", "Carpeta personal"),
     ("Ctrl+P", "Ir a una carpeta"),
+    ("Ctrl+Mayús+P", "Paleta de comandos"),
     ("Ctrl+T / Ctrl+W", "Pestaña nueva / cerrar pestaña"),
+    ("Ctrl+Mayús+T", "Recuperar la última pestaña cerrada"),
     ("Ctrl+Tab", "Pestaña siguiente"),
     ("Ctrl+N", "Ventana nueva"),
     ("F5, Ctrl+R", "Actualizar"),

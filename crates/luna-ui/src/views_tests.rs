@@ -202,3 +202,37 @@ fn dos_paneles() {
     w.press(Key::F6, Modifiers::NONE);
     assert_eq!(w.app.tab().active, 0);
 }
+
+/// Mide la interfaz sin incluir la lectura del disco. Ejecutar con --ignored --nocapture.
+#[test]
+#[ignore = "medición manual de rendimiento"]
+fn rendimiento_vistas_grandes() {
+    use std::time::Instant;
+    for n in [10_000, 50_000, 100_000] {
+        for mode in [0, 1] {
+            let mut w = window(mode);
+            let p = w.app.pane_mut();
+            let dir = p.loc.dir().unwrap().to_path_buf();
+            let group = p.visible[0].1.clone();
+            p.entries = (0..n).map(|i| {
+                let name = format!("archivo-{i:06}.txt");
+                luna_core::Entry::broken(name.clone().into(), dir.join(name))
+            }).collect();
+            p.base_len = n;
+            p.visible = (0..n).map(|i| (i, group.clone())).collect();
+            let start = Instant::now();
+            w.send(vec![]);
+            let first = start.elapsed();
+            let mut frames = Vec::new();
+            for _ in 0..15 {
+                let start = Instant::now();
+                w.send(vec![]);
+                frames.push(start.elapsed());
+            }
+            frames.sort();
+            assert_eq!(w.app.pane().visible.len(), n);
+            assert!((1..500).contains(&w.app.pane().drawn.len()));
+            println!("vista={mode} elementos={n} primer fotograma={first:?} mediana={:?}", frames[7]);
+        }
+    }
+}

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/luna-core", "crates/luna-platform", "crates/luna-ui", "crates/luna", "crates/luna-tools", "crates/luna-integrations", "crates/luna-term"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.9.3"
 edition = "2021"
 license = "GPL-3.0-or-later"
 

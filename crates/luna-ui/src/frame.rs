@@ -43,6 +43,7 @@ impl eframe::App for LunaApp {
         self.bookmark_zones.clear();
         self.bookmark_section = None;
         self.window_frame(&ctx);
+        self.terms.enter(self.tab().id());
         if self.dialog.is_none() && self.conflicts.is_empty() {
             // Con una ventana de propiedades delante, las teclas son suyas.
             if self.props_front.is_none() {
@@ -150,6 +151,13 @@ impl LunaApp {
             }
             if sc(alt, Key::Home) {
                 acts.push(Action::Home);
+            }
+            // Las que llevan también Mayús, antes: sin ella casarían igual.
+            if sc(cs, Key::T) {
+                acts.push(Action::ReopenTab);
+            }
+            if sc(cs, Key::P) {
+                acts.push(Action::Palette);
             }
             if sc(ctrl, Key::T) {
                 acts.push(Action::NewTab);
@@ -466,6 +474,7 @@ impl LunaApp {
         // Progreso de los trabajos en el icono de la barra de tareas (WIN32-30).
         {
             let jobs = self.job_progress();
+            self.transfers.update(&jobs, std::time::Instant::now());
             let frac = if jobs.is_empty() {
                 None
             } else {
@@ -504,7 +513,8 @@ impl LunaApp {
         };
         let (rail, rest) = cut(body, rail_w);
         let (side, main) = cut(rest, side_w);
-        let tabs_h = if self.tabs.len() > 1 { topbar::tabs_height(&lk) } else { 0.0 };
+        // Con una sola, si está fija: que se vea y se pueda soltar.
+        let tabs_h = if self.tabs.len() > 1 || self.tab().pinned { topbar::tabs_height(&lk) } else { 0.0 };
         let (tabs, main) = main.split_top_bottom_at_y(main.top() + tabs_h);
 
         if rail_w > 0.0 {
@@ -521,6 +531,7 @@ impl LunaApp {
             self.tab_row(ui, tabs, acts);
         }
         self.top_bar(ui, top, acts);
+        self.transfers_popup(ui);
         self.header_menu(ui.ctx(), acts);
 
         // Las rayas entre las partes; los bordes que se arrastran, encima de todo.

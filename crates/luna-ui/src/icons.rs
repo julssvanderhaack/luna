@@ -5,7 +5,7 @@
 //! sin pintarse se abandona sin marcarlo como fallido. Caché en memoria con tope.
 
 use egui::{ColorImage, TextureHandle, TextureId, TextureOptions};
-use luna_core::bg::{Task, Waker};
+use luna_core::bg::{Cancel, Task, Waker};
 use luna_core::mime::{class_of, is_texty, FileClass};
 use luna_core::remote::is_remote_path;
 use luna_core::{Entry, Settings};
@@ -40,19 +40,41 @@ enum Got {
 
 #[derive(Default)]
 struct Queue {
-    /// Lo que se pide, en tres montones: los iconos, lo rápido y lo que puede tardar.
-    jobs: [Vec<Req>; 3],
+    /// Lo que se pide, en montones: los iconos, lo rápido, lo que puede tardar y lo de LibreOffice.
+    jobs: [Vec<Req>; 4],
     /// Cuándo se pintó por última vez lo que aún no está.
-    wanted: HashMap<String, Instant>,
+    wanted: HashMap<String, (Instant, u64)>,
+    /// Lo que se está haciendo: cómo pararlo y en qué fotograma se pintó por última vez.
+    running: HashMap<String, (Cancel, u64)>,
     stop: bool,
+}
+
+impl Queue {
+    /// Retira lo que sigue en cola y ya no se ve, y pide parar lo empezado: un vídeo o un
+    /// documento que ya no se mira no sigue gastando. Lo que no sabe parar envía su resultado.
+    fn discard_hidden(&mut self, frame: u64, pending: &mut HashSet<String>) {
+        for pile in &mut self.jobs {
+            pile.retain(|req| {
+                if self.wanted.get(&req.key).is_some_and(|(_, last)| frame.saturating_sub(*last) <= 2) {
+                    return true;
+                }
+                self.wanted.remove(&req.key);
+                pending.remove(&req.key);
+                false
+            });
+        }
+        for (cancel, last) in self.running.values() {
+            if frame.saturating_sub(*last) > 2 {
+                cancel.cancel();
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 struct Shared {
     queue: Mutex<Queue>,
     cv: Condvar,
-    /// Para lo que esté a medias al salir.
-    task: Task,
 }
 
 pub struct IconCache {
@@ -67,6 +89,10 @@ pub struct IconCache {
 }
 
 const MAX_BYTES: usize = 96 * 1024 * 1024;
+/// Lo que se sube a la gráfica, como mucho, en un fotograma: que desplazarse no dé tirones.
+const UPLOAD: usize = 8 * 1024 * 1024;
+/// Las miniaturas que llegan seguidas se pintan juntas: cada fotograma cuesta batería.
+pub const GATHER: Duration = Duration::from_millis(50);
 const MAX_PICTURES: usize = 10_000;
 /// De cuántos archivos se guardan las primeras líneas (THB-32).
 const MAX_LINES: usize = 4000;
@@ -77,7 +103,7 @@ pub type Tex = (TextureId, egui::Vec2);
 /// Lo que hace cada hilo: coger la última petición de los primeros `piles` montones.
 fn work(sh: &Shared, piles: usize, done: impl Fn(String, Got) -> bool) {
     loop {
-        let (req, fresh) = {
+        let (req, fresh, task) = {
             let mut q = sh.queue.lock().unwrap();
             loop {
                 if q.stop {
@@ -85,18 +111,29 @@ fn work(sh: &Shared, piles: usize, done: impl Fn(String, Got) -> bool) {
                 }
                 if let Some(r) = q.jobs[..piles].iter_mut().find_map(Vec::pop) {
                     let seen = q.wanted.remove(&r.key);
-                    break (r, seen.is_some_and(|t| t.elapsed() < Duration::from_millis(2500)));
+                    let task = Task::default();
+                    if let Some((_, frame)) = seen {
+                        q.running.insert(r.key.clone(), (task.cancel.clone(), frame));
+                    }
+                    break (r, seen.is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(2500)), task);
                 }
                 q = sh.cv.wait(q).unwrap();
             }
         };
         // Un archivo estropeado puede hacer fallar a quien lo lee: se queda sin nada, y se sigue.
         let nothing = || if matches!(req.job, Job::Lines) { Got::Lines(String::new()) } else { Got::Picture(None) };
-        let got = if fresh { catch_unwind(AssertUnwindSafe(|| make(&req, &sh.task))).unwrap_or_else(|_| nothing()) } else { Got::Skipped };
+        let got = if fresh { catch_unwind(AssertUnwindSafe(|| make(&req, &task))).unwrap_or_else(|_| nothing()) } else { Got::Skipped };
+        sh.queue.lock().unwrap().running.remove(&req.key);
+        let got = settled(got, task.is_cancelled());
         if !done(req.key, got) {
             return;
         }
     }
+}
+
+/// Parado a medias no es que no se pueda: se queda sin hacer.
+fn settled(got: Got, stopped: bool) -> Got {
+    if stopped && matches!(got, Got::Picture(None)) { Got::Skipped } else { got }
 }
 
 fn make(req: &Req, task: &Task) -> Got {
@@ -117,9 +154,14 @@ impl IconCache {
             .map(|i| {
                 let (sh, tx, waker) = (shared.clone(), tx.clone(), waker.clone());
                 // Uno no coge lo que puede tardar, para que lo demás siga saliendo.
-                let piles = if i == 0 { 2 } else { 3 };
+                // Y LibreOffice va de uno en uno: con un hilo que lo espere sobra. Ese no baja su
+                // prioridad, que la vista previa puede estar aguardando su turno.
+                let office = i + 1 == n;
+                let piles = if i == 0 { 2 } else if office { 4 } else { 3 };
                 let run = move || {
-                    luna_platform::lower_thread_priority();
+                    if !office {
+                        luna_platform::lower_thread_priority();
+                    }
                     let _com = luna_platform::ComGuard::new();
                     work(&sh, piles, |key, got| {
                         let sent = tx.send((key, got)).is_ok();
@@ -136,7 +178,12 @@ impl IconCache {
     /// Recoge lo terminado y crea las texturas. Una vez por fotograma.
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.frame += 1;
-        while let Ok((key, got)) = self.rx.try_recv() {
+        if !self.pending.is_empty() {
+            self.shared.queue.lock().unwrap().discard_hidden(self.frame, &mut self.pending);
+        }
+        let mut uploaded = 0;
+        while uploaded < UPLOAD {
+            let Ok((key, got)) = self.rx.try_recv() else { break };
             self.pending.remove(&key);
             self.shared.queue.lock().unwrap().wanted.remove(&key);
             match got {
@@ -145,12 +192,16 @@ impl IconCache {
                     let size = img.as_ref().map_or(0, |i| i.pixels().len() * 4);
                     let tex = img.map(|i| ctx.load_texture(&key, i, TextureOptions::LINEAR));
                     self.bytes += size;
+                    uploaded += size;
                     self.tex.insert(key, (tex, self.frame, size));
                 }
                 Got::Lines(l) => {
                     self.lines.insert(key, (l.into(), self.frame));
                 }
             }
+        }
+        if !self.rx.is_empty() {
+            ctx.request_repaint();
         }
         // Lo que sobra se quita empezando por lo que hace más que no se pinta.
         let old = |ages: Vec<(&String, u64)>| -> Vec<String> {
@@ -183,15 +234,21 @@ impl IconCache {
 
     fn ask(&mut self, key: String, path: &Path, job: Job) {
         let mut q = self.shared.queue.lock().unwrap();
-        q.wanted.insert(key.clone(), Instant::now());
+        if let Some((_, last)) = q.running.get_mut(&key) {
+            *last = self.frame;
+            return;
+        }
+        q.wanted.insert(key.clone(), (Instant::now(), self.frame));
         if self.pending.insert(key.clone()) {
             let pile = match job {
                 Job::Icon(_) => 0,
-                Job::Thumb(mime, ..) if thumbs::is_comic(mime) || thumbs::is_book(mime) || office::is_office(mime) || mime.starts_with("video/") => 2,
+                Job::Thumb(mime, ..) if thumbs::is_comic(mime) || thumbs::is_book(mime) || mime.starts_with("video/") => 2,
+                Job::Thumb(mime, ..) if office::is_office(mime) => 3,
                 _ => 1,
             };
             q.jobs[pile].push(Req { key, path: path.to_path_buf(), job });
-            self.shared.cv.notify_all();
+            // Con uno basta, salvo lo lento: podría despertar justo al hilo que no lo coge.
+            if pile >= 2 { self.shared.cv.notify_all() } else { self.shared.cv.notify_one() }
         }
     }
 
@@ -257,6 +314,7 @@ impl IconCache {
     pub fn clear_queue(&mut self) {
         let mut q = self.shared.queue.lock().unwrap();
         q.wanted.clear();
+        q.running.values().for_each(|(cancel, _)| cancel.cancel());
         for r in q.jobs.iter_mut().flat_map(|j| j.drain(..)) {
             self.pending.remove(&r.key);
         }
@@ -269,7 +327,6 @@ impl Drop for IconCache {
     fn drop(&mut self) {
         self.clear_queue();
         self.shared.queue.lock().unwrap().stop = true;
-        self.shared.task.cancel.cancel();
         self.shared.cv.notify_all();
         luna_core::bg::join_within(&mut self.workers, Duration::from_secs(5));
     }
@@ -315,6 +372,36 @@ mod tests {
     }
 
     #[test]
+    fn al_desplazar_se_descarta_solo_lo_que_sigue_en_cola_y_ya_no_se_ve() {
+        let mut q = Queue::default();
+        let mut pending = HashSet::from(["en curso".to_owned()]);
+        for (name, frame) in [("oculto", 1), ("visible", 3)] {
+            pending.insert(name.to_owned());
+            q.wanted.insert(name.to_owned(), (Instant::now(), frame));
+            q.jobs[1].push(Req { key: name.to_owned(), path: name.into(), job: Job::Lines });
+        }
+        q.discard_hidden(4, &mut pending);
+        assert_eq!(q.jobs[1].len(), 1);
+        assert_eq!(q.jobs[1][0].key, "visible");
+        assert!(!q.wanted.contains_key("oculto"));
+        assert_eq!(pending, HashSet::from(["visible".to_owned(), "en curso".to_owned()]));
+        // De lo empezado se para solo lo que ya no se ve.
+        let (gone, seen) = (Cancel::default(), Cancel::default());
+        q.running = HashMap::from([("ido".to_owned(), (gone.clone(), 1)), ("a la vista".to_owned(), (seen.clone(), 3))]);
+        q.discard_hidden(4, &mut pending);
+        assert!(gone.is_cancelled() && !seen.is_cancelled());
+    }
+
+    /// Lo que se para al desplazarse no queda como imposible: al volver se pide otra vez.
+    #[test]
+    fn lo_parado_se_puede_volver_a_pedir() {
+        assert!(matches!(settled(Got::Picture(None), true), Got::Skipped));
+        assert!(matches!(settled(Got::Picture(None), false), Got::Picture(None)));
+        // Si le dio tiempo a acabar, vale.
+        assert!(matches!(settled(Got::Picture(Some(ColorImage::example())), true), Got::Picture(Some(_))));
+    }
+
+    #[test]
     fn se_pide_al_pintar() {
         let d = tempfile::tempdir().unwrap();
         let at = |name: &str, text: &str| {
@@ -342,6 +429,57 @@ mod tests {
         let changed = at("nota.txt", "adiós");
         assert_eq!(wait(&mut c, &ctx, |c| c.peek(&changed, &s)).as_deref(), Some("adiós"));
         assert!(c.shared.queue.lock().unwrap().wanted.is_empty());
+    }
+
+    /// Segundos de procesador que lleva gastados el proceso (con los programas que ya han acabado).
+    #[cfg(target_os = "linux")]
+    fn cpu() -> f64 {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let fields: Vec<f64> = stat.rsplit_once(')').unwrap().1.split_whitespace().skip(11).take(4).map(|x| x.parse().unwrap()).collect();
+        fields.iter().sum::<f64>() / 100.0
+    }
+
+    /// Una carpeta de fotos con Luna entera: cuántas veces se pinta y cuánto procesador cuesta
+    /// que salgan todas sus miniaturas, sin caché en disco y con ella. A mano.
+    #[test]
+    #[ignore = "medición manual"]
+    #[cfg(target_os = "linux")]
+    fn rendimiento_carpeta_de_fotos() {
+        use crate::keys_tests::Win;
+        const VSYNC: Duration = Duration::from_micros(16_667);
+        let mut w = Win::new(&[]);
+        let photo = image::RgbImage::from_fn(3000, 2000, |x, y| image::Rgb([((x * 7) ^ (y * 3)) as u8, (x / 9) as u8, (y / 5) as u8]));
+        photo.save(w.path("0.jpg")).unwrap();
+        for i in 1..120 {
+            std::fs::copy(w.path("0.jpg"), w.path(&format!("{i}.jpg"))).unwrap();
+        }
+        w.size = egui::vec2(1900.0, 2600.0);
+        w.app.s.icon_zoom = 1;
+        let (tx, rx) = crossbeam_channel::unbounded();
+        w.ctx.set_request_repaint_callback(move |info| {
+            let _ = tx.send(Instant::now() + info.delay.min(Duration::from_secs(1)));
+        });
+        for pass in ["sin caché", "con caché"] {
+            // Como en la aplicación: lo que llega junto se pinta junto.
+            let ctx = w.ctx.clone();
+            w.app.icons = IconCache::new(Arc::new(move || ctx.request_repaint_after(GATHER)));
+            w.app.refresh_all();
+            w.until("el listado", |a| !a.pane().loading && a.pane().visible.len() == 120);
+            let (start, before, mut frames, mut last) = (Instant::now(), cpu(), 0, Instant::now());
+            w.send(vec![]);
+            while w.app.icons.tex.values().filter(|t| t.0.is_some()).count() < 120 {
+                assert!(start.elapsed() < Duration::from_secs(120), "{} de 120", w.app.icons.tex.len());
+                // El siguiente fotograma: cuando se pide, y no antes de que la pantalla refresque.
+                let mut due = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+                while let Ok(at) = rx.recv_deadline(due.max(last + VSYNC)) {
+                    due = due.min(at);
+                }
+                last = Instant::now();
+                w.send(vec![]);
+                frames += 1;
+            }
+            println!("{pass}: {:.0} ms, {frames} fotogramas, {:.2} s de procesador", start.elapsed().as_secs_f64() * 1000.0, cpu() - before);
+        }
     }
 
     /// De las primeras líneas se guardan las de los últimos; lo que se está pintando no se quita.

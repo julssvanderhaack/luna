@@ -76,6 +76,8 @@ fn reader(mut r: impl Read + Send + 'static) -> crossbeam_channel::Receiver<Vec<
 /// Espera a un proceso; lo mata si vence `timeout` o se cancela. `None` = matado.
 pub(crate) fn wait_or_kill(child: &mut Child, timeout: Option<Duration>, cancel: Option<&Cancel>) -> std::io::Result<Option<ExitStatus>> {
     let start = Instant::now();
+    // Lo corto se recoge enseguida; a lo largo se le pregunta cada vez menos.
+    let mut pause = Duration::from_millis(2);
     loop {
         if let Some(st) = child.try_wait()? {
             return Ok(Some(st));
@@ -94,7 +96,8 @@ pub(crate) fn wait_or_kill(child: &mut Child, timeout: Option<Duration>, cancel:
             }
             return Ok(None);
         }
-        std::thread::sleep(Duration::from_millis(15));
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(40));
     }
 }
 

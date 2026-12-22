@@ -194,6 +194,22 @@ fn capturas() {
     let want = |name: &str| only.is_empty() || name.contains(&only);
     let wide = (1100.0, 700.0);
 
+    if want("transferencias") {
+        let mut s = Shot::new(&dir, "Retro 82", wide);
+        s.w.app.s.sidebar_visible = true;
+        s.w.app.s.transfer_indicator = luna_core::settings::TransferIndicator::Both;
+        // Esperar las miniaturas antes de iniciar la muestra de velocidad.
+        s.rest();
+        s.w.ctx.global_style_mut(|style| style.animation_time = 0.001);
+        crate::transfers::example(&mut s.w.app);
+        s.w.app.transfers.open = true;
+        for _ in 0..3 {
+            s.w.send(vec![]);
+        }
+        s.w.canvas.as_ref().unwrap().save(&s.w.ctx, s.w.size, &dir.join("transferencias.png"));
+        s.w.app.jobs.clear();
+    }
+
     for (name, theme) in [("windows", ""), ("retro", "Retro 82"), ("claro", "Catppuccin Latte")] {
         if want(&format!("lista-{name}")) {
             let mut s = Shot::new(&dir, theme, wide);
@@ -677,6 +693,18 @@ fn capturas() {
         let at = crate::spots::one("botones-ventana").center();
         s.w.click(at);
         s.save("ajustes-botones");
+    }
+    if want("paleta") {
+        let mut s = Shot::new(&dir, "Retro 82", wide);
+        for i in 0..2 {
+            let to = s.w.app.pane().loc.clone();
+            s.w.app.apply(&s.w.ctx.clone(), Action::GoNewTab(to));
+            s.w.app.apply(&s.w.ctx.clone(), Action::PinTab(i));
+        }
+        s.save("paleta-pestañas-fijas");
+        s.w.app.apply(&s.w.ctx.clone(), Action::Palette);
+        s.w.write("pes");
+        s.save("paleta");
     }
     for name in ["acerca", "atajos", "confirmar", "errores", "conflicto"] {
         if !want(&format!("dialogo-{name}")) {

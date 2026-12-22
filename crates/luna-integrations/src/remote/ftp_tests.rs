@@ -267,7 +267,10 @@ fn copiar_carpetas_con_un_servidor_ftp() {
     let back = local.path().join("vuelta");
     fs::create_dir(&back).unwrap();
     let mut work = Transfer { from: Store::Remote(&mut *s), to: Store::Local, cut: true, task: &task, ask: &mut ask, temp, problems: Vec::new(), made: Vec::new() };
-    work.run(&["/fotos".to_owned()], &back.to_string_lossy());
+    let mut files = Vec::new();
+    work.run_with_paths(&["/fotos".to_owned()], &back.to_string_lossy(), &mut |src, dst| files.push((src.to_owned(), PathBuf::from(dst))));
+    assert!(files.contains(&("/fotos/viaje/una.jpg".to_owned(), back.join("fotos/viaje/una.jpg"))));
+    assert_eq!(task.progress(), (70_006, 70_006));
     assert!(work.problems.is_empty(), "{:?}", work.problems);
     assert!(fs::read(back.join("fotos/viaje/una.jpg")).unwrap() == noise(70_000));
     assert!(!remote.path().join("fotos").exists());

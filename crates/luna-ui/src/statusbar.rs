@@ -9,10 +9,12 @@ use crate::menus;
 use crate::theme::alpha;
 use crate::topbar::{view_modes, view_names};
 use crate::widgets::{flat_button, line, text_w, Look};
-use egui::{pos2, vec2, Align2, Context, Id, Popup, Rect, RectAlign, Sense, Stroke, Ui, Vec2};
+use egui::{pos2, vec2, Align2, Context, Id, Popup, Rect, RectAlign, Response, Sense, Stroke, Ui, Vec2};
 use luna_core::format;
+use luna_core::bg::Cancel;
 use luna_core::i18n::{tr, trf};
 use luna_core::ops::Progress;
+use luna_core::settings::TransferIndicator;
 use luna_core::Entry;
 use luna_integrations::media;
 use std::collections::HashMap;
@@ -45,7 +47,7 @@ pub fn height(lk: &Look) -> f32 {
 }
 
 /// Cuánto va hecho (0…1), o nada mientras se cuenta lo que hay que hacer.
-fn fraction(p: &Progress) -> Option<f32> {
+pub(crate) fn fraction(p: &Progress) -> Option<f32> {
     if p.counting {
         None
     } else if p.bytes_total > 0 {
@@ -57,6 +59,18 @@ fn fraction(p: &Progress) -> Option<f32> {
     }
 }
 
+/// Lo que falta en «5m 40s», «12s» o «2h 5m» (redondeando hacia arriba).
+pub(crate) fn duration(secs: f64) -> String {
+    let s = secs.ceil().max(1.0) as u64;
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m {}s", s / 60, s % 60)
+    } else {
+        format!("{}h {}m", s / 3600, (s % 3600) / 60)
+    }
+}
+
 impl LunaApp {
     pub fn status_bar(&mut self, ui: &mut Ui, bar: Rect, acts: &mut Vec<Action>) {
         let lk = self.look();
@@ -65,27 +79,27 @@ impl LunaApp {
         ui.painter().hline(bar.x_range(), bar.top(), Stroke::new(1.0, lk.border));
         let side = (bar.height() * 1.25).round();
         let mut x = bar.left() + 4.0;
-        let mut button = |ui: &mut Ui, icon: Icon, on: bool, name: &'static str| {
-            let r = Rect::from_min_max(pos2(x, bar.top() + 3.0), pos2(x + side, bar.bottom() - 2.0));
-            x += side + 3.0;
+        let button = |ui: &mut Ui, x: &mut f32, icon: Icon, on: bool, name: &'static str| {
+            let r = Rect::from_min_max(pos2(*x, bar.top() + 3.0), pos2(*x + side, bar.bottom() - 2.0));
+            *x += side + 3.0;
             crate::spots::mark(name, r);
             flat_button(ui, &lk, r, Id::unique(("estado", name)), icon, on)
         };
-        let resp = button(ui, Icon::Sidebar, self.s.sidebar_visible, "estado-lateral");
+        let resp = button(ui, &mut x, Icon::Sidebar, self.s.sidebar_visible, "estado-lateral");
         if resp.clicked() {
             acts.push(Action::ToggleSidebar);
         }
         resp.on_hover_text(tr("Barra lateral (F9)"));
-        let resp = button(ui, Icon::Split, self.tab().panes.len() > 1, "estado-dividida");
+        let resp = button(ui, &mut x, Icon::Split, self.tab().panes.len() > 1, "estado-dividida");
         if resp.clicked() {
             acts.push(Action::ToggleSplit);
         }
         resp.on_hover_text(tr("Vista dividida (F3)"));
         let mode = self.pane().mode.clamp(0, 5);
-        let view = button(ui, lineicons::VIEWS[mode as usize], false, "estado-vista");
+        let view = button(ui, &mut x, lineicons::VIEWS[mode as usize], false, "estado-vista");
         menus::show(&lk, Popup::menu(&view).align(RectAlign::TOP_START).gap(7.0), |m| view_modes(m, mode, acts));
         view.on_hover_text(format!("{}{}", tr("Modo de vista: "), view_names()[mode as usize]));
-        let resp = button(ui, Icon::Terminal, self.terms.open, "estado-terminal");
+        let resp = button(ui, &mut x, Icon::Terminal, self.terms.open, "estado-terminal");
         if resp.clicked() {
             acts.push(Action::ToggleTerminal);
         }
@@ -94,6 +108,43 @@ impl LunaApp {
 
         // A la derecha, la rama de git y lo que queda libre en el disco, si caben con lo demás.
         let mut right = bar.right() - 12.0;
+        if mode == 0 {
+            let percent = format!("{}%", (self.s.icon_px() / 64.0 * 100.0).round() as u32);
+            let percent_w = text_w(ui, &percent, lk.font(1.0));
+            let width = side * 2.0 + percent_w + 12.0;
+            if right - x >= width + 38.0 {
+                let left = right - width;
+                let button_rect = |left| Rect::from_min_max(pos2(left, bar.top() + 3.0), pos2(left + side, bar.bottom() - 2.0));
+
+                let minus = button_rect(left);
+                crate::spots::mark("estado-zoom-menos", minus);
+                let resp = flat_button(ui, &lk, minus, Id::unique("estado-zoom-menos"), Icon::Minus, false);
+                if resp.clicked() {
+                    acts.push(Action::Zoom(-1));
+                }
+                resp.on_hover_text(tr("Iconos más pequeños"));
+
+                // La cifra, pulsarla devuelve el zoom al 100 %.
+                let pct = Rect::from_min_max(pos2(left + side + 3.0, bar.top() + 3.0), pos2(left + side + 3.0 + percent_w, bar.bottom() - 2.0));
+                crate::spots::mark("estado-zoom-cien", pct);
+                let resp = ui.interact(pct, Id::unique("estado-zoom-cien"), Sense::click());
+                let color = if resp.hovered() { lk.fg } else { lk.muted };
+                line(ui.painter(), pos2(pct.left(), y), percent_w, &percent, lk.font(1.0), color);
+                if resp.clicked() {
+                    acts.push(Action::Zoom((2 - self.s.icon_zoom) as i32));
+                }
+                resp.on_hover_text(tr("Restablecer al 100 %"));
+
+                let plus = button_rect(left + side + percent_w + 6.0);
+                crate::spots::mark("estado-zoom-mas", plus);
+                let resp = flat_button(ui, &lk, plus, Id::unique("estado-zoom-mas"), Icon::Plus, false);
+                if resp.clicked() {
+                    acts.push(Action::Zoom(1));
+                }
+                resp.on_hover_text(tr("Iconos más grandes"));
+                right = left - 8.0;
+            }
+        }
         let branch = self.branch_w(ui, &lk).filter(|w| right - w - 12.0 - x >= 150.0 * lk.k());
         if let Some((free, total)) = self.pane().free {
             let iec = self.s.size_iec;
@@ -110,20 +161,35 @@ impl LunaApp {
             right -= w + 12.0;
         }
 
-        // Lo que está en marcha: su nombre, por dónde va y una × para cancelarlo.
-        let jobs = self.job_progress();
-        for (i, (id, prog, cancel)) in jobs.iter().enumerate() {
-            // Sitio para el estado detrás; los que no caben esperan a que acaben los otros.
-            let room = right - x - 110.0 * lk.k();
-            if i > 0 && room < 260.0 * lk.k() {
-                break;
+        // Lo que está en marcha: su nombre, por dónde va y una × para cancelarlo. Las
+        // transferencias van aquí según el ajuste: como aviso (abajo), como resumen (arriba y
+        // abajo) o nada (solo el icono de arriba); lo demás, siempre como aviso.
+        let indicator = self.s.transfer_indicator;
+        let (transfers, others): (Vec<_>, Vec<_>) = self.job_progress().into_iter().partition(|(_, p, _)| p.transfer.is_some());
+        for (id, prog, cancel) in &others {
+            self.job_row(ui, &lk, bar, &mut x, right, *id, prog, cancel);
+        }
+        match indicator {
+            TransferIndicator::Top => {}
+            TransferIndicator::Bottom => {
+                for (id, prog, cancel) in &transfers {
+                    self.job_row(ui, &lk, bar, &mut x, right, *id, prog, cancel);
+                }
             }
-            let Some(end) = self.job_chip(ui, &lk, bar, x - 4.0, room.max(120.0), *id, prog) else { continue };
-            let close = Rect::from_center_size(pos2(end - 12.0, y), Vec2::splat(16.0));
-            if flat_button(ui, &lk, close, Id::unique(("cancelar", *id)), Icon::Close, false).on_hover_text(tr("Cancelar")).clicked() {
-                cancel.cancel();
+            TransferIndicator::Both => {
+                if !transfers.is_empty() {
+                    if let Some((end, resp)) = self.transfer_summary(ui, &lk, bar, x - 4.0, right) {
+                        if resp.clicked() {
+                            self.transfers.open = !self.transfers.open;
+                            self.transfers.from_bottom = true;
+                        }
+                        if self.transfers.from_bottom {
+                            self.transfers.anchor = Some(resp.rect);
+                        }
+                        x = end + 16.0;
+                    }
+                }
             }
-            x = end + 16.0;
         }
 
         // Las subventanas guardadas: pulsarlas las abre otra vez.
@@ -141,7 +207,7 @@ impl LunaApp {
         let tone = if self.status.is_some() { self.status_tone } else { Tone::Plain };
         let dot = if p.error.is_some() {
             pal.red
-        } else if p.loading || !jobs.is_empty() {
+        } else if p.loading || !transfers.is_empty() || !others.is_empty() {
             pal.yellow
         } else if tone == Tone::Warn {
             pal.orange
@@ -203,21 +269,26 @@ impl LunaApp {
         r.right()
     }
 
-    /// La ficha de un trabajo; devuelve dónde acaba.
+    /// La ficha de un trabajo; devuelve dónde acaba y su respuesta (para abrir la ventanita).
     #[allow(clippy::too_many_arguments)]
-    fn job_chip(&self, ui: &mut Ui, lk: &Look, bar: Rect, left: f32, room: f32, id: u64, prog: &Progress) -> Option<f32> {
+    fn job_chip(&self, ui: &mut Ui, lk: &Look, bar: Rect, left: f32, room: f32, id: u64, prog: &Progress) -> Option<(f32, Response)> {
         let y = bar.center().y;
         let done = fraction(prog);
         let pct_w = text_w(ui, "100 %", lk.font(1.0));
         // La barra encoge si no hay sitio, y el nombre se corta.
-        let fixed = 19.0 + 10.0 + 8.0 + pct_w + 28.0;
+        let eta = self.transfers.time_for(id);
+        let suffix = eta.as_ref().map(|t| format!(" · {t}")).unwrap_or_default();
+        let eta_w = text_w(ui, &suffix, lk.font(1.0));
+        let show_time = eta.is_some() && room >= 140.0 * lk.k() + eta_w;
+        let fixed = 19.0 + 10.0 + 8.0 + pct_w + 28.0 + if show_time { eta_w } else { 0.0 };
         let title_w = text_w(ui, &prog.title, lk.font(1.0));
         let track_w = (room - fixed - title_w).clamp(40.0, 130.0);
         let name_w = title_w.min(room - fixed - track_w).max(0.0);
         let w = fixed + name_w + track_w;
         let r = Rect::from_min_size(pos2(left, bar.top() + 3.0), vec2(w, bar.height() - 5.0));
         crate::spots::mark("trabajo", r);
-        let resp = ui.interact(r, Id::unique(("trabajo", id)), Sense::hover());
+        // Un aviso de transferencia abre la ventanita al pulsarlo; los demás solo se enseñan.
+        let resp = ui.interact(r, Id::unique(("trabajo", id)), if prog.transfer.is_some() { Sense::click() } else { Sense::hover() });
         let p = ui.painter();
         p.rect_filled(r, 4.0, alpha(lk.pal.yellow, if resp.hovered() { 71 } else { 41 }));
         p.circle_filled(pos2(r.left() + 10.0, y), 3.5, lk.pal.yellow);
@@ -229,7 +300,8 @@ impl LunaApp {
             None => {
                 // Contando: un trozo que va de un lado a otro.
                 let t = ui.input(|i| (i.time * 0.9).fract()) as f32;
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+                let pace = if ui.input(|i| i.focused) { 40 } else { 500 };
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(pace));
                 Rect::from_min_size(pos2(track.left() + (track_w * 1.3) * t - track_w * 0.3, track.top()), vec2(track_w * 0.3, 6.0)).intersect(track)
             }
         };
@@ -239,8 +311,65 @@ impl LunaApp {
         if let Some(f) = done {
             p.text(pos2(track.right() + 8.0 + pct_w, y), Align2::RIGHT_CENTER, format!("{} %", (f * 100.0).floor()), lk.font(1.0), lk.muted);
         }
-        resp.on_hover_text(&prog.title);
-        Some(r.right())
+        if show_time {
+            p.text(pos2(track.right() + 8.0 + pct_w, y), Align2::LEFT_CENTER, &suffix, lk.font(1.0), lk.fg);
+        }
+        let tip = eta.map_or_else(|| prog.title.clone(), |t| format!("{}\n{} · {t}", prog.title, tr("Tiempo restante")));
+        let resp = resp.on_hover_text(tip);
+        Some((r.right(), resp))
+    }
+
+    /// Una ficha de trabajo con su ×; las de transferencia abren la ventanita al pulsarse.
+    #[allow(clippy::too_many_arguments)]
+    fn job_row(&mut self, ui: &mut Ui, lk: &Look, bar: Rect, x: &mut f32, right: f32, id: u64, prog: &Progress, cancel: &Cancel) {
+        let room = right - *x - 110.0 * lk.k();
+        if room < 150.0 * lk.k() {
+            return;
+        }
+        let Some((end, resp)) = self.job_chip(ui, lk, bar, *x - 4.0, room.max(120.0), id, prog) else { return };
+        if resp.clicked() {
+            self.transfers.open = !self.transfers.open;
+            self.transfers.from_bottom = true;
+            self.transfers.anchor = Some(resp.rect);
+        }
+        let close = Rect::from_center_size(pos2(end - 12.0, bar.center().y), Vec2::splat(16.0));
+        if flat_button(ui, lk, close, Id::unique(("cancelar", id)), Icon::Close, false).on_hover_text(tr("Cancelar")).clicked() {
+            cancel.cancel();
+        }
+        *x = end + 16.0;
+    }
+
+    /// El resumen compacto de las transferencias: lo hecho del total y la velocidad (binaria).
+    /// Se pulsa para abrir la ventanita. Devuelve dónde acaba y su respuesta.
+    fn transfer_summary(&self, ui: &mut Ui, lk: &Look, bar: Rect, left: f32, right: f32) -> Option<(f32, Response)> {
+        let room = right - left - 12.0;
+        if room < 90.0 * lk.k() {
+            return None;
+        }
+        let y = bar.center().y;
+        let (amount, speed, remaining) = self.transfers.summary();
+        let rate = format!("{}/s", format::size(speed.round() as i64, true));
+        let time = crate::transfers::time_left(remaining);
+        let eta = match remaining {
+            Some(s) if s > 1.0 => trf("faltan %1", &[&time]),
+            Some(s) if s > 0.0 => trf("falta %1", &[&time]),
+            _ => time.clone(),
+        };
+        let details = if amount.is_empty() { rate.clone() } else { format!("{amount} · {rate}") };
+        let full = format!("{details} · {eta}");
+        let measure = |text: &str| text_w(ui, text, lk.font(1.0)) + 32.0;
+        let text = [full.clone(), format!("{details} · {time}"), format!("{rate} · {time}")]
+            .into_iter().find(|t| measure(t) <= room).unwrap_or(time);
+        let w = measure(&text).min(room);
+        let r = Rect::from_min_size(pos2(left, bar.top() + 3.0), vec2(w, bar.height() - 5.0));
+        crate::spots::mark("resumen-transferencias", r);
+        let resp = ui.interact(r, Id::unique("resumen-transferencias"), Sense::click());
+        let p = ui.painter();
+        p.rect_filled(r, 4.0, alpha(lk.pal.yellow, if resp.hovered() { 71 } else { 41 }));
+        p.circle_filled(pos2(r.left() + 10.0, y), 3.5, lk.pal.yellow);
+        let (_, cut) = line(p, pos2(r.left() + 19.0, y), w - 30.0, &text, lk.font(1.0), lk.fg);
+        let resp = if cut || text != full { resp.on_hover_text(full) } else { resp.on_hover_text(tr("Transferencias")) };
+        Some((r.right(), resp))
     }
 
     /// Lo que dice la barra: el último aviso, lo seleccionado o cuántos elementos hay; y, en
@@ -331,5 +460,19 @@ impl LunaApp {
         });
         self.facts.reading = Some(read);
         Inside::Reading
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::duration;
+
+    #[test]
+    fn lo_que_falta() {
+        assert_eq!(duration(12.0), "12s");
+        assert_eq!(duration(59.9), "1m 0s");
+        assert_eq!(duration(340.0), "5m 40s");
+        assert_eq!(duration(3600.0), "1h 0m");
+        assert_eq!(duration(7500.0), "2h 5m");
     }
 }

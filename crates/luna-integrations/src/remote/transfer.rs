@@ -160,14 +160,21 @@ pub struct Transfer<'a> {
 impl Transfer<'_> {
     /// Lleva cada ruta de `sources` a la carpeta `dest`.
     pub fn run(&mut self, sources: &[String], dest: &str) {
-        let total = sources.iter().map(|s| self.weigh(s)).sum();
+        self.run_with_paths(sources, dest, &mut |_, _| {});
+    }
+
+    /// Comunica el nombre definitivo, después de resolver los conflictos.
+    pub fn run_with_paths(&mut self, sources: &[String], dest: &str, current: &mut dyn FnMut(&str, &str)) {
+        let relay = !self.from.is_local() && !self.to.is_local();
+        let total = sources.iter().map(|s| self.weigh(s)).sum::<u64>();
+        let total = if relay { total.saturating_mul(2) } else { total };
         self.task.set_total(total);
         for source in sources {
             if self.task.is_cancelled() {
                 return;
             }
             let name = source.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").to_owned();
-            match self.item(source, dest, &name) {
+            match self.item(source, dest, &name, current) {
                 Ok(Some(path)) => self.made.push(path),
                 Ok(None) => {}
                 Err(()) => return,
@@ -195,7 +202,7 @@ impl Transfer<'_> {
     }
 
     /// Devuelve dónde ha quedado; `None` si no se ha copiado entero.
-    fn item(&mut self, source: &str, dest: &str, name: &str) -> Flow<Option<String>> {
+    fn item(&mut self, source: &str, dest: &str, name: &str, current: &mut dyn FnMut(&str, &str)) -> Flow<Option<String>> {
         if self.task.is_cancelled() {
             return Err(());
         }
@@ -253,13 +260,14 @@ impl Transfer<'_> {
             }
         }
         if info.is_dir {
-            self.folder(source, &target, there.is_some())
+            self.folder(source, &target, there.is_some(), current)
         } else {
+            current(source, &target);
             self.file(source, &target, &info)
         }
     }
 
-    fn folder(&mut self, source: &str, target: &str, exists: bool) -> Flow<Option<String>> {
+    fn folder(&mut self, source: &str, target: &str, exists: bool, current: &mut dyn FnMut(&str, &str)) -> Flow<Option<String>> {
         if !exists {
             if let Err(e) = self.to.mkdir(target) {
                 self.problem(target, Why::Io(e));
@@ -276,7 +284,7 @@ impl Transfer<'_> {
         let mut whole = true;
         for child in children {
             let path = self.from.join(source, &child.name);
-            whole &= self.item(&path, target, &child.name)?.is_some();
+            whole &= self.item(&path, target, &child.name, current)?.is_some();
         }
         // Lo que se ha saltado se queda donde estaba, y su carpeta con ello.
         if whole && self.cut {
@@ -329,7 +337,7 @@ impl Transfer<'_> {
                 // De servidor a servidor, pasando por el equipo.
                 fs::create_dir_all(&self.temp).map_err(Why::Io)?;
                 let stop = self.temp.join(format!("paso-{}", std::process::id()));
-                let sent = fetch(&mut **from, source, &stop, 0, &mut |_| !task.is_cancelled())
+                let sent = fetch(&mut **from, source, &stop, 0, &mut step)
                     .and_then(|()| to.upload(&mut fs::File::open(&stop)?, part, &mut step));
                 let _ = fs::remove_file(&stop);
                 sent.map_err(Why::Io)

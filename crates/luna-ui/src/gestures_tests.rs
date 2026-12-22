@@ -320,6 +320,33 @@ fn ctrl_y_la_rueda_cambian_el_tamano() {
     }
 }
 
+#[test]
+fn la_barra_inferior_ajusta_el_zoom_de_iconos() {
+    let mut w = few(0);
+    assert!(w.sees("100%"));
+    assert!(crate::spots::one("estado-zoom-mas").right() > w.size.x - 40.0);
+    w.click(crate::spots::one("estado-zoom-mas").center());
+    assert_eq!(w.app.s.icon_zoom, 3);
+    assert!(w.sees("150%"));
+    w.click(crate::spots::one("estado-zoom-menos").center());
+    assert_eq!(w.app.s.icon_zoom, 2);
+
+    // La cifra, pulsada, vuelve al 100 %.
+    w.click(crate::spots::one("estado-zoom-mas").center());
+    w.click(crate::spots::one("estado-zoom-mas").center());
+    assert_eq!(w.app.s.icon_zoom, 4);
+    assert!(w.sees("200%"));
+    w.click(crate::spots::one("estado-zoom-cien").center());
+    assert_eq!(w.app.s.icon_zoom, 2);
+    assert!(w.sees("100%"));
+
+    w.app.apply(&w.ctx.clone(), Action::SetView(2));
+    w.send(vec![]);
+    assert!(crate::spots::all("estado-zoom-menos").is_empty());
+    assert!(crate::spots::all("estado-zoom-mas").is_empty());
+    assert!(crate::spots::all("estado-zoom-cien").is_empty());
+}
+
 /// Con las teclas, lo señalado (o lo primero que se ve) no se va de donde está.
 #[test]
 fn al_cambiar_de_vista_se_sigue_viendo_lo_mismo() {

@@ -189,6 +189,18 @@
       <translation>Search fonts…</translation>
     </message>
     <message>
+      <source>Aviso en la barra inferior</source>
+      <translation>Notice in the bottom bar</translation>
+    </message>
+    <message>
+      <source>faltan %1</source>
+      <translation>%1 left</translation>
+    </message>
+    <message>
+      <source>falta %1</source>
+      <translation>%1 left</translation>
+    </message>
+    <message>
       <source>Buscar un atajo</source>
       <translation>Search shortcuts</translation>
     </message>
@@ -375,6 +387,14 @@
     <message>
       <source>Hacer lo mismo con los demás</source>
       <translation>Do the same for the rest</translation>
+    </message>
+    <message>
+      <source>Icono en la barra superior</source>
+      <translation>Icon in the top bar</translation>
+    </message>
+    <message>
+      <source>Icono arriba y resumen abajo</source>
+      <translation>Icon on top, summary at the bottom</translation>
     </message>
     <message>
       <source>Iconos de los archivos</source>
@@ -1935,6 +1955,178 @@ You are asked only once for each repository.</translation>
     <message>
       <source>Esta base de datos no incluye una miniatura.</source>
       <translation>This database does not include a thumbnail.</translation>
+    </message>
+    <message>
+      <source>Al cambiar de carpeta en el terminal, ir también a ella</source>
+      <translation>When changing folder in the terminal, go to it too</translation>
+    </message>
+    <message>
+      <source>La pestaña está fijada: desfíjala para cerrarla.</source>
+      <translation>The tab is pinned: unpin it to close it.</translation>
+    </message>
+    <message>
+      <source>Hay un programa en marcha en el terminal. ¿Cerrarlo?</source>
+      <translation>A program is running in the terminal. Close it?</translation>
+    </message>
+    <message>
+      <source>Cerrar la pestaña</source>
+      <translation>Close tab</translation>
+    </message>
+    <message>
+      <source>Cerrar las demás pestañas</source>
+      <translation>Close other tabs</translation>
+    </message>
+    <message>
+      <source>Fijar la pestaña</source>
+      <translation>Pin tab</translation>
+    </message>
+    <message>
+      <source>Desfijar la pestaña</source>
+      <translation>Unpin tab</translation>
+    </message>
+    <message>
+      <source>No hay pestañas cerradas que recuperar.</source>
+      <translation>There are no closed tabs to reopen.</translation>
+    </message>
+    <message>
+      <source>Recuperar la pestaña cerrada</source>
+      <translation>Reopen closed tab</translation>
+    </message>
+    <message>
+      <source>Recuperar la última pestaña cerrada</source>
+      <translation>Reopen the last closed tab</translation>
+    </message>
+    <message>
+      <source>No se pudieron guardar los espacios de trabajo</source>
+      <translation>Could not save the workspaces</translation>
+    </message>
+    <message>
+      <source>Ya hay un espacio de trabajo «%1». ¿Cambiarlo por las pestañas de ahora?</source>
+      <translation>There is already a workspace named “%1”. Replace it with the current tabs?</translation>
+    </message>
+    <message>
+      <source>Guardar espacio de trabajo</source>
+      <translation>Save workspace</translation>
+    </message>
+    <message>
+      <source>Guardar espacio de trabajo…</source>
+      <translation>Save workspace…</translation>
+    </message>
+    <message>
+      <source>Espacio de trabajo guardado: %1</source>
+      <translation>Workspace saved: %1</translation>
+    </message>
+    <message>
+      <source>Espacio de trabajo eliminado: %1</source>
+      <translation>Workspace deleted: %1</translation>
+    </message>
+    <message>
+      <source>Ninguna de las carpetas de ese espacio de trabajo está ya.</source>
+      <translation>None of the folders in that workspace exist any more.</translation>
+    </message>
+    <message>
+      <source>Abrir «%1»</source>
+      <translation>Open “%1”</translation>
+    </message>
+    <message>
+      <source>Cerrar y abrir</source>
+      <translation>Close and open</translation>
+    </message>
+    <message>
+      <source>Espacio de trabajo «%1»: hay %2 carpetas que ya no están.</source>
+      <translation>Workspace “%1”: %2 folders no longer exist.</translation>
+    </message>
+    <message>
+      <source>Espacio de trabajo «%1»</source>
+      <translation>Workspace “%1”</translation>
+    </message>
+    <message>
+      <source>Eliminar espacio de trabajo</source>
+      <translation>Delete workspace</translation>
+    </message>
+    <message>
+      <source>¿Eliminar el espacio de trabajo «%1»? Sus carpetas no se tocan.</source>
+      <translation>Delete the workspace “%1”? Its folders are not touched.</translation>
+    </message>
+    <message>
+      <source>Abrir el espacio de trabajo «%1»</source>
+      <translation>Open workspace “%1”</translation>
+    </message>
+    <message>
+      <source>Eliminar el espacio de trabajo «%1»</source>
+      <translation>Delete workspace “%1”</translation>
+    </message>
+    <message>
+      <source>Paleta de comandos</source>
+      <translation>Command palette</translation>
+    </message>
+    <message>
+      <source>Paleta de comandos…</source>
+      <translation>Command palette…</translation>
+    </message>
+    <message>
+      <source>Escribe lo que quieres hacer</source>
+      <translation>Type what you want to do</translation>
+    </message>
+    <message>
+      <source>Abrir lo seleccionado</source>
+      <translation>Open selection</translation>
+    </message>
+    <message>
+      <source>Buscar archivos o texto</source>
+      <translation>Search for files or text</translation>
+    </message>
+    <message>
+      <source>Ir a «%1»</source>
+      <translation>Go to “%1”</translation>
+    </message>
+    <message>
+      <source>Vista: %1</source>
+      <translation>View: %1</translation>
+    </message>
+    <message>
+      <source>Dejar un solo panel</source>
+      <translation>Close the second pane</translation>
+    </message>
+    <message>
+      <source>Dividir la vista</source>
+      <translation>Split view</translation>
+    </message>
+    <message>
+      <source>Comparar las dos carpetas</source>
+      <translation>Compare both folders</translation>
+    </message>
+    <message>
+      <source>Esconder la barra lateral</source>
+      <translation>Hide the sidebar</translation>
+    </message>
+    <message>
+      <source>Esconder los archivos ocultos</source>
+      <translation>Hide hidden files</translation>
+    </message>
+    <message>
+      <source>Esconder el terminal</source>
+      <translation>Hide the terminal</translation>
+    </message>
+    <message>
+      <source>Mostrar el terminal</source>
+      <translation>Show the terminal</translation>
+    </message>
+    <message>
+      <source>Abrir un terminal externo</source>
+      <translation>Open an external terminal</translation>
+    </message>
+    <message>
+      <source>Buscar archivos repetidos…</source>
+      <translation>Find duplicate files…</translation>
+    </message>
+    <message>
+      <source>Pestañas y espacios de trabajo</source>
+      <translation>Tabs and workspaces</translation>
+    </message>
+    <message>
+      <source>Ir a</source>
+      <translation>Go to</translation>
     </message>
   </context>
 </TS>

@@ -32,6 +32,8 @@ impl eframe::App for Demo {
                         TermEvent::Exited => self.status = "terminado".into(),
                         TermEvent::Failed(why) => self.status = why,
                         TermEvent::Cwd(p) => self.status = format!("carpeta: {}", p.display()),
+                        // La demostración no tiene menú: el clic derecho no hace nada aquí.
+                        TermEvent::ContextMenu(_) => {}
                     }
                 }
                 if self.status == "terminado" {

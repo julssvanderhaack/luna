@@ -52,19 +52,18 @@ pub struct Chore {
 }
 
 impl Chore {
-    /// ¿Lleva ya un rato?
-    pub fn slow(&self) -> bool {
-        self.since.elapsed() >= QUICK
-    }
-
     pub fn cancel(&self) {
         self.task.cancel.cancel();
     }
 
-    pub fn progress(&self) -> (u64, Progress, Cancel) {
+    pub fn progress(&self) -> Option<(u64, Progress, Cancel)> {
+        let elapsed = self.since.elapsed();
+        if elapsed < QUICK {
+            return None;
+        }
         let (done, total) = self.task.progress();
-        let p = Progress { title: self.title.clone(), counting: total == 0, bytes_done: done, bytes_total: total, ..Default::default() };
-        (self.id, p, self.task.cancel.clone())
+        let p = Progress { transfer: self.task.transfer(), title: self.title.clone(), counting: total == 0, bytes_done: done, bytes_total: total, ..Default::default() };
+        crate::transfers::visible(&p, elapsed).then(|| (self.id, p, self.task.cancel.clone()))
     }
 }
 

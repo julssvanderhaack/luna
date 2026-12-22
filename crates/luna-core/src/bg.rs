@@ -2,7 +2,8 @@
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -111,15 +112,33 @@ impl Cancel {
 /// Avisa a la interfaz de que hay algo nuevo (p. ej. `ctx.request_repaint`).
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
+/// Archivo en curso, con su destino final aunque la copia use un nombre temporal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferFile {
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    pub moving: bool,
+}
+
 /// Una tarea larga: si hay que pararla, y cuánto lleva hecho de cuánto (0 = aún no se sabe).
 #[derive(Clone, Default)]
 pub struct Task {
     pub cancel: Cancel,
     done: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
+    transfer: Arc<Mutex<Option<Arc<TransferFile>>>>,
 }
 
 impl Task {
+    pub fn set_transfer(&self, file: TransferFile) {
+        *self.transfer.lock().unwrap() = Some(Arc::new(file));
+    }
+
+    pub fn transfer(&self) -> Option<Arc<TransferFile>> {
+        self.transfer.lock().unwrap().clone()
+    }
+
+
     /// Otra que se para con esta, con su propia cuenta.
     pub fn child(&self) -> Task {
         Task { cancel: self.cancel.clone(), ..Default::default() }

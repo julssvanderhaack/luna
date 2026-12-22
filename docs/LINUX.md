@@ -19,7 +19,7 @@ La ventana admite Wayland y X11. Para las vistas previas de PDF se necesitan `pd
 - **Carpetas compartidas**: se montan con `gio mount` y se ven en `/run/user/<uid>/gvfs`; las rutas `\\servidor\recurso` se traducen a esa carpeta.
 - **Caducidad de la papelera**: se lee la fecha de borrado de los `.trashinfo` (especificación freedesktop) y se vacía lo que cumple el plazo, también en los discos extraíbles.
 - **Portapapeles de archivos**: en Wayland con `wl-clipboard-rs` y en X11 con propiedad de `CLIPBOARD` propia, para que cortar y copiar viajen en los formatos `x-special/gnome-copied-files`, `text/uri-list`, texto plano y `application/x-kde-cutselection`.
-- **Avisos del sistema**: el tema y las unidades se repasan cada poco con un hilo de sondeo, ya que no hay un bus de ventanas que avise.
+- **Avisos del sistema**: un hilo dormido espera a que el sistema avise, sin sondeos: las unidades, por `/proc/self/mounts`; los archivos del tema, con inotify; y los colores del escritorio, con `gsettings monitor`.
 
 ## Lo que queda
 

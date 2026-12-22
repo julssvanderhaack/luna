@@ -265,6 +265,7 @@ impl LunaApp {
         let title = match self.side_tab {
             1 => tr("Buscar"),
             2 => tr("Historial de operaciones"),
+            crate::transfers::TAB => tr("Transferencias"),
             _ => tr("Lugares"),
         };
         let title = if compact { title.to_uppercase() } else { title };
@@ -309,6 +310,8 @@ impl LunaApp {
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         if searching {
             self.search_tab(&mut child, cur, acts);
+        } else if self.side_tab == crate::transfers::TAB {
+            egui::Frame::NONE.inner_margin(egui::Margin::same(7)).show(&mut child, |ui| self.transfers_panel(ui));
         } else if history {
             egui::Frame::NONE.inner_margin(egui::Margin::same(8)).show(&mut child, |ui| self.operations_panel(ui));
         } else {

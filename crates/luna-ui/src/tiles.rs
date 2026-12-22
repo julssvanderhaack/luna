@@ -38,7 +38,9 @@ impl Grid {
         let font = name_font(ui, false);
         let line = ui.fonts_mut(|f| f.row_height(&font));
         if !tiles {
-            return Grid { cell: vec2((px + 60.0).max(128.0), px + 3.0 * line + 22.0), rows: 3, detail: None, art: Vec2::splat(px), top: 7.0, gap: 5.0 };
+            // El hueco entre iconos crece con el tamaño del icono (a 64 px, el 100 %, la celda
+            // mide 128 px): así, al achicarlos se juntan y al agrandarlos se separan.
+            return Grid { cell: vec2(px * 1.75 + 16.0, px + 3.0 * line + 22.0), rows: 3, detail: None, art: Vec2::splat(px), top: 7.0, gap: 5.0 };
         }
         let small = FontId::new((font.size * 0.88).max(8.0), font.family.clone());
         let (h, digit) = ui.fonts_mut(|f| (f.row_height(&small), f.glyph_width(&small, '0')));
@@ -331,7 +333,7 @@ mod tests {
                 assert!(short.contains_rect(g.art(cell)) && g.name_top(cell) == g.art(cell).bottom() + 9.0);
             }
             let g = Grid::new(ui, 48.0, false);
-            assert_eq!((g.art, g.cell.x, g.rows, g.detail.is_none()), (Vec2::splat(48.0), 128.0, 3, true));
+            assert_eq!((g.art, g.cell.x, g.rows, g.detail.is_none()), (Vec2::splat(48.0), 100.0, 3, true));
         });
         out.textures_delta.clear();
         out.textures_delta.clear();

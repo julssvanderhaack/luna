@@ -137,66 +137,179 @@ pub fn desktop_theme_dirs(home: &std::path::Path) -> [std::path::PathBuf; 2] {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::SystemChange;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
-    use std::time::Duration;
+    use rustix::event::{poll, PollFd, PollFlags};
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+    use std::io::Read;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
 
     pub struct SystemWatcher {
-        stop: Arc<AtomicBool>,
+        /// Al cerrarla, el hilo despierta y termina.
+        stop: Option<UnixStream>,
         thread: Option<std::thread::JoinHandle<()>>,
     }
 
-    fn theme_stamp() -> Option<Vec<(std::path::PathBuf, std::time::SystemTime)>> {
-        let home = std::env::var_os("HOME")?;
-        Some(super::desktop_theme_dirs(std::path::Path::new(&home)).iter()
-            .flat_map(|dir| ["colors.toml", "alacritty.toml", "light.mode"].map(|file| dir.join(file)))
+    const THEME_FILES: [&str; 3] = ["colors.toml", "alacritty.toml", "light.mode"];
+
+    fn theme_stamp(dirs: &[PathBuf]) -> Vec<(PathBuf, std::time::SystemTime)> {
+        dirs.iter()
+            .flat_map(|dir| THEME_FILES.map(|file| dir.join(file)))
             .filter_map(|file| {
                 let modified = std::fs::metadata(&file).ok()?.modified().ok()?;
                 Some((file, modified))
             })
-            .collect())
+            .collect()
     }
 
-    /// Sin un bus de ventanas que avise, se pregunta de vez en cuando por lo que pudo cambiar.
+    /// Vigila las carpetas de la paleta y la que las contiene: al cambiar de tema se sustituye el
+    /// enlace. Repetirlo sobre las ya vigiladas no añade nada.
+    fn watch_theme(watch: &OwnedFd, dirs: &[PathBuf]) {
+        let flags = WatchFlags::CREATE | WatchFlags::MOVED_TO | WatchFlags::CLOSE_WRITE | WatchFlags::DELETE | WatchFlags::ONLYDIR;
+        for dir in dirs.iter().flat_map(|d| [d.parent(), Some(d.as_path())]).flatten() {
+            let _ = inotify::add_watch(watch, dir, flags);
+        }
+    }
+
+    /// `gsettings monitor` escribe una línea por cambio y, mientras, no gasta nada.
+    fn monitor() -> Option<Child> {
+        std::env::var_os("DBUS_SESSION_BUS_ADDRESS")?;
+        Command::new("gsettings")
+            .args(["monitor", "org.gnome.desktop.interface"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()
+    }
+
+    /// Avisa de los cambios del aspecto y de las unidades. El hilo duerme hasta que el núcleo o
+    /// `gsettings` dicen algo: con Luna en reposo no se despierta.
     pub fn watch_system(notify: impl Fn(SystemChange) + Send + 'static) -> Option<SystemWatcher> {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop2 = stop.clone();
+        let dirs = std::env::var_os("HOME").map(|home| super::desktop_theme_dirs(Path::new(&home)).to_vec()).unwrap_or_default();
+        start(dirs, true, notify)
+    }
+
+    fn start(dirs: Vec<PathBuf>, desktop: bool, notify: impl Fn(SystemChange) + Send + 'static) -> Option<SystemWatcher> {
+        let (stop, stopped) = UnixStream::pair().ok()?;
+        let mounts = std::fs::File::open("/proc/self/mounts").ok();
+        let theme = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok();
+        if let Some(watch) = &theme {
+            watch_theme(watch, &dirs);
+        }
+        let mut stamp = theme_stamp(&dirs);
         let thread = std::thread::Builder::new()
             .name("avisos-del-sistema".into())
             .spawn(move || {
-                let mut last_mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-                let mut last_look = (crate::system_look(), theme_stamp());
-                let mut tick = 0u64;
-                while !stop2.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_secs(1));
-                    if stop2.load(Ordering::Relaxed) {
+                let mut child = if desktop { monitor() } else { None };
+                let mut looks = child.as_mut().and_then(|c| c.stdout.take());
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let ready = {
+                        let mut fds = vec![PollFd::new(&stopped, PollFlags::IN)];
+                        // Un cambio en los montajes llega como PRI y ERR.
+                        let mounts_at = mounts.as_ref().map(|f| { fds.push(PollFd::new(f, PollFlags::PRI)); fds.len() - 1 });
+                        let theme_at = theme.as_ref().map(|f| { fds.push(PollFd::new(f, PollFlags::IN)); fds.len() - 1 });
+                        let looks_at = looks.as_ref().map(|f| { fds.push(PollFd::new(f, PollFlags::IN)); fds.len() - 1 });
+                        match poll(&mut fds, None) {
+                            Ok(_) => {}
+                            Err(rustix::io::Errno::INTR) => continue,
+                            Err(_) => break,
+                        }
+                        let on = |at: Option<usize>| at.is_some_and(|i| !fds[i].revents().is_empty());
+                        (on(Some(0)), on(mounts_at), on(theme_at), on(looks_at))
+                    };
+                    let (stopping, mounted, themed, looked) = ready;
+                    if stopping {
                         break;
                     }
-                    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-                    if mounts != last_mounts {
-                        last_mounts = mounts;
+                    if mounted {
                         notify(SystemChange::Drives);
                     }
-                    tick += 1;
-                    if tick % 5 == 0 {
-                        let look = (crate::system_look(), theme_stamp());
-                        if look != last_look {
-                            last_look = look;
+                    if themed {
+                        if let Some(watch) = &theme {
+                            while rustix::io::read(watch, &mut buffer).is_ok_and(|n| n > 0) {}
+                            watch_theme(watch, &dirs);
+                        }
+                        let now = theme_stamp(&dirs);
+                        if now != stamp {
+                            stamp = now;
                             notify(SystemChange::Look);
                         }
                     }
+                    if looked {
+                        // Si `gsettings` ha terminado, se deja de escuchar.
+                        match looks.as_mut().map(|out| out.read(&mut buffer)) {
+                            Some(Ok(n)) if n > 0 => {
+                                let text = String::from_utf8_lossy(&buffer[..n]);
+                                if ["color-scheme", "accent-color"].iter().any(|key| text.contains(key)) {
+                                    notify(SystemChange::Look);
+                                }
+                            }
+                            _ => looks = None,
+                        }
+                    }
+                }
+                if let Some(mut child) = child {
+                    let _ = child.kill();
+                    let _ = child.wait();
                 }
             })
             .ok()?;
-        Some(SystemWatcher { stop, thread: Some(thread) })
+        Some(SystemWatcher { stop: Some(stop), thread: Some(thread) })
     }
 
     impl Drop for SystemWatcher {
         fn drop(&mut self) {
-            self.stop.store(true, Ordering::Relaxed);
+            self.stop = None;
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::time::{Duration, Instant};
+
+        /// Cambiar el enlace del tema o su paleta avisa; sin cambios, silencio; y cerrar es inmediato.
+        #[test]
+        fn el_tema_avisa_sin_sondeos() {
+            let tmp = std::env::temp_dir().join(format!("luna-tema-{}", std::process::id()));
+            let current = tmp.join("current");
+            for (name, color) in [("uno", "a"), ("dos", "b")] {
+                std::fs::create_dir_all(tmp.join(name)).unwrap();
+                std::fs::write(tmp.join(name).join("colors.toml"), color).unwrap();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::fs::create_dir_all(&current).unwrap();
+            let link = |to: &str| {
+                let _ = std::fs::remove_file(current.join("nuevo"));
+                std::os::unix::fs::symlink(tmp.join(to), current.join("nuevo")).unwrap();
+                std::fs::rename(current.join("nuevo"), current.join("theme")).unwrap();
+            };
+            link("uno");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let watcher = start(vec![current.join("theme")], false, move |c| {
+                let _ = tx.send(c);
+            })
+            .unwrap();
+            let looked = || std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(5)).ok()).any(|c| c == SystemChange::Look);
+            link("dos");
+            assert!(looked(), "el enlace nuevo");
+            // La carpeta a la que lleva ahora también se vigila.
+            std::fs::write(tmp.join("dos/colors.toml"), "c").unwrap();
+            assert!(looked(), "la paleta cambiada");
+            std::thread::sleep(Duration::from_millis(50));
+            while rx.try_recv().is_ok() {}
+            std::fs::write(current.join("otra-cosa"), "x").unwrap();
+            assert!(!std::iter::from_fn(|| rx.recv_timeout(Duration::from_millis(200)).ok()).any(|c| c == SystemChange::Look));
+            let start = Instant::now();
+            drop(watcher);
+            assert!(start.elapsed() < Duration::from_millis(500));
+            std::fs::remove_dir_all(tmp).unwrap();
         }
     }
 }

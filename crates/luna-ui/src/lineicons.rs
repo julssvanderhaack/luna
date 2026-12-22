@@ -70,6 +70,8 @@ pub enum Icon {
     Network,
     Disc,
     Bookmark,
+    /// La chincheta de las pestañas fijas.
+    Pin,
     // Y los modos de vista.
     Icons,
     Compact,
@@ -95,7 +97,7 @@ pub enum Icon {
 
 /// Todos, para las pruebas.
 #[cfg(test)]
-pub const ALL: [Icon; 55] = [
+pub const ALL: [Icon; 56] = [
     Icon::Sidebar,
     Icon::Split,
     Icon::Folder,
@@ -133,6 +135,7 @@ pub const ALL: [Icon; 55] = [
     Icon::Network,
     Icon::Disc,
     Icon::Bookmark,
+    Icon::Pin,
     Icon::Icons,
     Icon::Compact,
     Icon::List,
@@ -378,6 +381,10 @@ pub fn draw(p: &Painter, c: Pos2, side: f32, icon: Icon, color: Color32) {
         }
         Icon::Bookmark => closed(&[(6.0, 4.0), (18.0, 4.0), (18.0, 21.0), (12.0, 17.0), (6.0, 21.0)]),
 
+        Icon::Pin => {
+            closed(&[(9.0, 3.5), (15.0, 3.5), (15.0, 10.0), (18.0, 14.0), (6.0, 14.0), (9.0, 10.0)]);
+            line(&[(12.0, 14.0), (12.0, 20.5)]);
+        }
         Icon::Icons => {
             for (x, y) in [(4.0, 4.0), (14.0, 4.0), (4.0, 14.0), (14.0, 14.0)] {
                 boxed(x, y, 6.0, 6.0, 1.0);

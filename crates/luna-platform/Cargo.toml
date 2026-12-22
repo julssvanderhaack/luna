@@ -10,7 +10,7 @@ license.workspace = true
 image = { workspace = true, features = ["pnm"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["fs", "process", "net"] }
+rustix = { version = "1", features = ["event", "fs", "process", "net"] }
 raw-window-handle = "0.6"
 wayland-client = { version = "0.31", features = ["system"] }
 winit = { version = "0.30", default-features = false, features = ["wayland", "rwh_06"] }

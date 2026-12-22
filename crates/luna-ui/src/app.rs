@@ -84,7 +84,25 @@ pub enum Action {
     Refresh,
     NewTab,
     NewWindow,
+    /// `usize::MAX`, la de ahora.
     CloseTab(usize),
+    CloseOthers(usize),
+    /// Cierra esas (por su primer panel), ya preguntado.
+    CloseTabs(Vec<u64>),
+    /// Fija la pestaña, o la suelta.
+    PinTab(usize),
+    /// Recupera la última cerrada (Ctrl+Mayús+T).
+    ReopenTab,
+    /// La paleta de comandos (Ctrl+Mayús+P).
+    Palette,
+    /// Los espacios de trabajo: preguntar el nombre, guardarlo (`Keep`, aunque ya haya otro que se
+    /// llame así), abrirlo (`Load`, aunque haya algo en marcha en un terminal) y quitarlo.
+    SaveWorkspace,
+    WorkspaceName(String),
+    KeepWorkspace(String),
+    OpenWorkspace(String),
+    LoadWorkspace(String),
+    RemoveWorkspace(String),
     SelectTab(usize),
     NextTab(i32),
     Copy,
@@ -254,6 +272,7 @@ pub enum Dialog {
     Shortcuts,
     /// «Ir a una carpeta».
     Jump(Box<crate::jump::Jump>),
+    Palette(Box<crate::palette::CommandPalette>),
     Connect(crate::network::ConnectDialog),
     /// Lo que pregunta un servidor: la contraseña o su clave.
     Secret(Box<crate::servers::SecretWin>),
@@ -282,6 +301,15 @@ pub struct Tab {
     pub active: usize,
     /// En la vista dividida, la parte del ancho que se queda el primer panel (L11).
     pub split: f32,
+    /// Fija: va delante y no se cierra sin soltarla antes.
+    pub pinned: bool,
+}
+
+impl Tab {
+    /// La identifica su primer panel.
+    pub fn id(&self) -> u64 {
+        self.panes[0].id
+    }
 }
 
 /// Dónde se puede soltar, y en qué: una carpeta, la Papelera, Destacados o una etiqueta.
@@ -321,6 +349,11 @@ pub struct LunaApp {
     pub known: std::collections::HashMap<String, crate::lineicons::Icon>,
     pub tabs: Vec<Tab>,
     pub cur_tab: usize,
+    /// Las cerradas, la última al final.
+    pub closed: Vec<crate::sessions::Closed>,
+    pub workspaces: Vec<crate::sessions::Workspace>,
+    /// El último espacio de trabajo abierto o guardado.
+    pub workspace: Option<String>,
     next_pane: u64,
     pub pal: Palette,
     pub look: SystemLook,
@@ -344,6 +377,7 @@ pub struct LunaApp {
     pub(crate) job_tx: Sender<JobEvent>,
     job_rx: Receiver<JobEvent>,
     pub jobs: Vec<JobHandle>,
+    pub(crate) transfers: crate::transfers::Transfers,
     /// Lo que se hace en segundo plano y no es mover archivos (`chores`).
     pub chores: Vec<crate::chores::Chore>,
     pub last_chore: u64,
@@ -444,7 +478,7 @@ pub struct LunaApp {
     /// El ancho del panel lateral con la letra de serie (crece con ella).
     pub side_w: f32,
     pub tab_scroll: crate::topbar::TabScroll,
-    /// Barra lateral: 0 = Lugares, 1 = Buscar, 2 = Historial de operaciones.
+    /// Barra lateral: 0 = Lugares, 1 = Buscar, 2 = Historial de operaciones, 3 = Transferencias.
     pub side_tab: u8,
     pub search: crate::search_panel::SearchPanel,
     /// Terminales integrados (TER, WIN-70…74).
@@ -708,6 +742,12 @@ impl LunaApp {
         pal.apply(&ctx, &s);
         let c2 = ctx.clone();
         let waker: Waker = Arc::new(move || c2.request_repaint());
+        // Lo que llega a ráfagas (miniaturas, avisos de una carpeta en la que se está escribiendo)
+        // no pide un fotograma por cada cosa.
+        let gathered = |wait: Duration| -> Waker {
+            let ctx = ctx.clone();
+            Arc::new(move || ctx.request_repaint_after(wait))
+        };
         let (tx, rx) = crossbeam_channel::unbounded();
         let (job_tx, job_rx) = crossbeam_channel::unbounded();
         #[cfg(not(test))]
@@ -753,6 +793,9 @@ impl LunaApp {
             kf,
             tabs: Vec::new(),
             cur_tab: 0,
+            closed: Vec::new(),
+            workspaces: crate::sessions::read_workspaces(&cfg_dir).unwrap_or_default(),
+            workspace: None,
             next_pane: 1,
             pal,
             look,
@@ -765,7 +808,7 @@ impl LunaApp {
             expiry_days,
             #[cfg(test)]
             expired,
-            icons: IconCache::new(waker.clone()),
+            icons: IconCache::new(gathered(crate::icons::GATHER)),
             servers: crate::servers::Sessions::new(tx.clone(), waker.clone()),
             nearby: Default::default(),
             #[cfg(not(test))]
@@ -776,13 +819,14 @@ impl LunaApp {
             job_tx,
             job_rx,
             jobs: Vec::new(),
+            transfers: Default::default(),
             chores: Vec::new(),
             last_chore: 0,
             conflicts: VecDeque::new(),
             conflict_all: false,
             undo: UndoStack::default(),
             operation_history: VecDeque::new(),
-            watcher: DirWatcher::new(waker.clone()),
+            watcher: DirWatcher::new(gathered(Duration::from_millis(60))),
             bookmarks: Bookmarks::load(&cfg_dir),
             network: crate::network::Network::default(),
             drives: Vec::new(),
@@ -867,10 +911,14 @@ impl LunaApp {
         };
         app.accent_edit = app.s.accent.clone();
         let mut start = start;
-        if start.is_empty() && app.s.restore_session {
+        let session = if start.is_empty() && app.s.restore_session { app.saved_session() } else { None };
+        let restored = session.is_some();
+        if let Some(layout) = session {
+            app.add_layout(layout);
+        } else if start.is_empty() && app.s.restore_session {
             start = app.s.session_tabs.iter().filter_map(|u| Location::parse(u)).filter(|l| !matches!(l, Location::Remote(_))).filter(|l| l.dir().map(|d| d.is_dir()).unwrap_or(true)).map(|l| (l, None)).collect();
         }
-        if start.is_empty() {
+        if start.is_empty() && !restored {
             start.push((Location::Dir(app.kf.home.clone()), None));
         }
         // CLI-01: un archivo dado abre su carpeta con él seleccionado, en su pestaña.
@@ -880,9 +928,11 @@ impl LunaApp {
                 app.pane_mut().pending_select = vec![file];
             }
         }
-        app.cur_tab = 0;
-        if app.s.session_split {
-            app.toggle_split();
+        if !restored {
+            app.cur_tab = 0;
+            if app.s.session_split {
+                app.toggle_split();
+            }
         }
         app.refresh_drives();
         #[cfg(not(test))]
@@ -894,9 +944,13 @@ impl LunaApp {
     // Paneles y pestañas
 
     fn new_pane(&mut self, loc: Location) -> Pane {
+        self.new_pane_as(loc, self.s.view_mode)
+    }
+
+    pub(crate) fn new_pane_as(&mut self, loc: Location, mode: i64) -> Pane {
         let id = self.next_pane;
         self.next_pane += 1;
-        let mut p = Pane::new(id, loc, self.s.view_mode);
+        let mut p = Pane::new(id, loc, mode);
         self.load(&mut p, false);
         p
     }
@@ -904,7 +958,7 @@ impl LunaApp {
     pub fn add_tab(&mut self, loc: Location) {
         let loc = crate::servers::located(loc);
         let p = self.new_pane(loc);
-        self.tabs.push(Tab { panes: vec![p], active: 0, split: 0.5 });
+        self.tabs.push(Tab { panes: vec![p], active: 0, split: 0.5, pinned: false });
         self.cur_tab = self.tabs.len() - 1;
     }
 
@@ -944,23 +998,9 @@ impl LunaApp {
         self.touch_settings();
     }
 
-    fn release(&mut self, p: &Pane) {
+    pub(crate) fn release(&mut self, p: &Pane) {
         for w in p.watched.iter().chain(&p.git_watched).chain(p.watched_extra.iter()) {
             self.watcher.unwatch(w);
-        }
-    }
-
-    fn close_tab(&mut self, i: usize, ctx: &egui::Context) {
-        if self.tabs.len() <= 1 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
-        }
-        let t = self.tabs.remove(i);
-        for p in &t.panes {
-            self.release(p);
-        }
-        if self.cur_tab >= self.tabs.len() || self.cur_tab > i {
-            self.cur_tab = self.cur_tab.saturating_sub(1);
         }
     }
 
@@ -991,6 +1031,7 @@ impl LunaApp {
             p.band = None;
             p.drawn.clear();
             p.rows.clear();
+            p.icon_layout = None;
             p.start = Some(Start::At(0.0));
         } else {
             // Actualizar también lo desplegado y las columnas.
@@ -1394,6 +1435,7 @@ impl LunaApp {
         // poco (L16); y al volver a la ventana, por si algo ha cambiado sin aviso.
         let focused = ctx.input(|i| i.focused);
         if focused && !std::mem::replace(&mut self.focused, focused) {
+            self.reload_workspaces();
             self.system_changed(SystemChange::Look, false);
             self.system_changed(SystemChange::Drives, false);
         }
@@ -1427,13 +1469,15 @@ impl LunaApp {
             self.expiry_days = days;
         }
         if !self.jobs.is_empty() || !self.chores.is_empty() {
-            ctx.request_repaint_after(Duration::from_millis(100));
+            // Con otra ventana delante, el progreso se cuenta más despacio.
+            ctx.request_repaint_after(Duration::from_millis(if focused { 100 } else { 500 }));
         }
         if let Some((_, t)) = &self.status {
-            if t.elapsed() > Duration::from_secs(5) {
+            let left = Duration::from_secs(5).saturating_sub(t.elapsed());
+            if left.is_zero() {
                 self.status = None;
             } else {
-                ctx.request_repaint_after(Duration::from_millis(500));
+                ctx.request_repaint_after(left);
             }
         }
     }
@@ -1520,6 +1564,7 @@ impl LunaApp {
         let spec = SortSpec { column: SortColumn::from_index(s.sort_column), descending: s.sort_descending, folders_first: s.folders_first };
         let group = if p.mode == 0 { GroupBy::from_index(s.group_by) } else { GroupBy::None };
         let td = |e: &Entry| self.type_desc(e);
+        p.icon_layout = None;
         p.entries.truncate(p.base_len.min(p.entries.len()));
         let top = view::arrange(&p.entries, &f, &spec, group, &td);
         if p.mode == 4 && !p.expanded.is_empty() {
@@ -1605,10 +1650,11 @@ impl LunaApp {
     /// Guarda los ajustes 500 ms después del último cambio (SET-02).
     pub fn after_frame(&mut self, ctx: &egui::Context) {
         if let Some(t) = self.settings_changed {
-            if t.elapsed() >= Duration::from_millis(500) {
+            let left = Duration::from_millis(500).saturating_sub(t.elapsed());
+            if left.is_zero() {
                 self.save_settings();
             } else {
-                ctx.request_repaint_after(Duration::from_millis(500));
+                ctx.request_repaint_after(left);
             }
         }
         self.note_visit(ctx);
@@ -1654,6 +1700,7 @@ impl LunaApp {
         let path = Settings::path(&self.cfg_dir);
         // Si no se puede leer, no se escribe por encima.
         let Ok(mut ini) = Ini::read(&path) else { return };
+        self.save_session();
         self.s.take_shared_from(&Settings::from_ini(&ini));
         self.s.write_to(&mut ini);
         if ini.save(&path).is_ok() {
@@ -2434,6 +2481,8 @@ impl LunaApp {
         if matches!(a, Action::WindowsProperties(_) | Action::WindowsSecurity(_) | Action::OpenWith(_) | Action::DefaultApp(_) | Action::OpenWithApp(..)) {
             return self.asked.push(a);
         }
+        // Una acción anterior ha podido cambiar de pestaña.
+        self.terms.enter(self.tab().id());
         match a {
             Action::Go(loc) => self.go(loc),
             Action::GoNewTab(loc) => {
@@ -2517,6 +2566,17 @@ impl LunaApp {
                 let i = if i == usize::MAX { self.cur_tab } else { i };
                 self.close_tab(i, ctx)
             }
+            Action::CloseOthers(i) => self.close_others(i),
+            Action::CloseTabs(ids) => self.close_tabs(&ids),
+            Action::PinTab(i) => self.pin_tab(i),
+            Action::ReopenTab => self.reopen_tab(),
+            Action::Palette => self.open_palette(),
+            Action::SaveWorkspace => self.ask_workspace_name(),
+            Action::WorkspaceName(name) => self.name_workspace(name),
+            Action::KeepWorkspace(name) => self.keep_workspace(name),
+            Action::OpenWorkspace(name) => self.open_workspace(name, false),
+            Action::LoadWorkspace(name) => self.open_workspace(name, true),
+            Action::RemoveWorkspace(name) => self.remove_workspace(&name),
             Action::SelectTab(i) => self.cur_tab = i.min(self.tabs.len() - 1),
             Action::NextTab(d) => {
                 let n = self.tabs.len() as i32;
@@ -2905,7 +2965,10 @@ impl LunaApp {
             Action::ShowInFolder(path) => {
                 if let Some(parent) = path.parent() {
                     self.go(Location::Dir(parent.to_path_buf()));
-                    self.pane_mut().pending_select = vec![path];
+                    let p = self.pane_mut();
+                    p.pending_select = vec![path];
+                    // Si ya se veía esa carpeta, no se recarga: reordena para elegir el fichero.
+                    p.dirty = true;
                 }
             }
             Action::Confirmed(inner) => self.apply(ctx, *inner),
@@ -3020,8 +3083,11 @@ impl LunaApp {
 
     /// Lo que está en marcha, para la barra de estado.
     pub fn job_progress(&self) -> Vec<(u64, ops::Progress, Cancel)> {
-        let jobs = self.jobs.iter().map(|j| (j.id, j.progress.lock().map(|p| p.clone()).unwrap_or_default(), j.cancel.clone()));
-        jobs.chain(self.chores.iter().filter(|c| c.slow()).map(|c| c.progress())).collect()
+        let jobs = self.jobs.iter().filter_map(|j| {
+            let p = j.progress.lock().ok()?;
+            crate::transfers::visible(&p, j.started.elapsed()).then(|| (j.id, p.clone(), j.cancel.clone()))
+        });
+        jobs.chain(self.chores.iter().filter_map(|c| c.progress())).collect()
     }
 }
 

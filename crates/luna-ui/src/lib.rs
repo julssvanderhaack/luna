@@ -41,11 +41,14 @@ mod menus;
 mod network;
 mod operation_history;
 mod own_actions;
+mod palette;
 mod pack;
 mod pane;
 mod pathbar;
 #[cfg(test)]
 mod pestanas_tests;
+#[cfg(test)]
+mod productividad_tests;
 mod picker;
 mod pictures;
 mod preview;
@@ -59,6 +62,7 @@ mod preview_tests;
 mod remote_tests;
 mod search_panel;
 mod servers;
+mod sessions;
 mod settings_dlg;
 #[cfg(test)]
 mod shots;
@@ -69,6 +73,7 @@ mod term;
 mod textview;
 mod topbar;
 mod transfer;
+mod transfers;
 mod fonts;
 mod themes;
 mod tiles;

@@ -287,3 +287,46 @@ fn en_el_contenido_tambien_dentro_de_los_documentos() {
     assert_eq!(found(&w), ["recibo.pdf"]);
     assert_eq!(w.app.search.results[0].lines[0].text, "Factura de la electricidad");
 }
+
+#[test]
+fn mostrar_en_carpeta_selecciona_el_fichero() {
+    // Un archivo al fondo de una carpeta grande: al mostrarlo, tiene que verse.
+    let names: Vec<String> = (0..200).map(|i| format!("f{i:03}.txt")).collect();
+    let mut files: Vec<String> = vec!["sub/".to_string()];
+    files.extend(names.iter().map(|n| format!("sub/{n}")));
+    let files: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
+    let mut w = Win::new(&files);
+    search(&mut w, "f199.txt");
+    assert_eq!(found(&w), ["f199.txt"]);
+    let at = row(&mut w, 0);
+    click(&mut w, at, NONE);
+    assert!(w.app.pane().loc.dir().unwrap().ends_with("sub"), "{:?}", w.app.pane().loc);
+    w.finish();
+    assert_eq!(w.chosen(), ["f199.txt"], "no selecciona el fichero");
+    // Y se ve en la zona de archivos (la vista se ha desplazado hasta él).
+    let seen = w.send(vec![]);
+    let files_zone = crate::spots::one("archivos");
+    assert!(seen.iter().any(|(t, r)| t == "f199.txt" && files_zone.contains(r.center())), "no se ve el fichero: {seen:?}");
+}
+
+#[test]
+fn mostrar_en_carpeta_en_la_carpeta_actual() {
+    // El fichero está en la carpeta que ya se ve: mostrarlo no navega, pero sí lo elige.
+    let mut w = three();
+    let at = row(&mut w, 0); // tres.txt, en la raíz (la carpeta que se ve).
+    click(&mut w, at, NONE);
+    w.finish();
+    assert_eq!(w.chosen(), ["tres.txt"], "no selecciona el fichero de la carpeta actual");
+}
+
+#[test]
+fn mostrar_en_carpeta_desde_el_menu() {
+    // «Mostrar en la carpeta» del menú lleva a la subcarpeta y elige el fichero.
+    let mut w = three();
+    let at = row(&mut w, 1); // uno.txt, en "a".
+    w.click_with(at, PointerButton::Secondary);
+    w.pick("Mostrar en la carpeta");
+    w.finish();
+    assert!(w.app.pane().loc.dir().unwrap().ends_with("a"), "{:?}", w.app.pane().loc);
+    assert_eq!(w.chosen(), ["uno.txt"], "no selecciona el fichero");
+}

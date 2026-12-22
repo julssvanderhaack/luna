@@ -113,7 +113,7 @@ impl LunaApp {
                 acts.push(Action::GoOther(Location::Dir(first.path.clone())));
             }
             if one && self.has_ssh_terminal(&first.path) {
-                self.terminal_items(m, &first.path, ["", ""], acts);
+                self.terminal_items(m, &first.path, "", acts);
             }
         } else if one && m.item(tr("Vista previa"), "Espacio") {
             acts.push(Action::Preview);
@@ -164,7 +164,7 @@ impl LunaApp {
             m.sep();
             let here = at.to_path();
             if self.has_ssh_terminal(&here) {
-                self.terminal_items(m, &here, ["F4", "Mayús+F4"], acts);
+                self.terminal_items(m, &here, "F4", acts);
             }
             if m.item(tr("Copiar ruta de la carpeta"), "") {
                 acts.push(Action::CopyFolderPath);
@@ -217,19 +217,16 @@ impl LunaApp {
         if m.item(tr("Abrir en el otro panel"), "") {
             acts.push(Action::GoOther(Location::Dir(dir.clone())));
         }
-        self.terminal_items(m, dir, ["", ""], acts);
+        self.terminal_items(m, dir, "", acts);
         if !self.is_network(dir) && m.item(tr("Buscar duplicados…"), "") {
             acts.push(Action::Dupes(vec![dir.clone()]));
         }
     }
 
-    /// Los dos terminales en `dir`: el de la ventana y el de Windows.
-    fn terminal_items(&self, m: &mut Menu, dir: &std::path::Path, hints: [&str; 2], acts: &mut Vec<Action>) {
-        if m.item(tr("Abrir terminal aquí"), hints[0]) {
+    /// El terminal en `dir`: el de la ventana, con su atajo.
+    fn terminal_items(&self, m: &mut Menu, dir: &std::path::Path, hint: &str, acts: &mut Vec<Action>) {
+        if m.item(tr("Abrir terminal aquí"), hint) {
             acts.push(Action::TerminalHere(dir.to_path_buf()));
-        }
-        if m.item(tr("Abrir en Windows Terminal"), hints[1]) {
-            acts.push(Action::ExternalTerminal(Some(dir.to_path_buf())));
         }
     }
 
@@ -338,7 +335,7 @@ impl LunaApp {
                 acts.push(Action::Paste(None));
             }
             m.sep();
-            self.terminal_items(m, d, ["F4", "Mayús+F4"], acts);
+            self.terminal_items(m, d, "F4", acts);
             if m.item(tr("Copiar ruta de la carpeta"), "") {
                 acts.push(Action::CopyFolderPath);
             }

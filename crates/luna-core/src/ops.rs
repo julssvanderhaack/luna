@@ -5,7 +5,7 @@
 //! pregunta los conflictos (el hilo espera la respuesta) y avisa al terminar.
 //! El progreso se lee de un estado compartido.
 
-use crate::bg::{Cancel, Waker};
+use crate::bg::{Cancel, TransferFile, Waker};
 use crate::i18n::{tr, trf};
 use crate::names::unique_name;
 use crate::places::{is_inside, same_path};
@@ -68,6 +68,7 @@ pub struct Progress {
     pub bytes_total: u64,
     pub bytes_done: u64,
     pub counting: bool,
+    pub transfer: Option<Arc<TransferFile>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,10 +151,19 @@ pub fn title(spec: &JobSpec) -> String {
 /// Lanza un trabajo en su propio hilo.
 pub fn start(spec: JobSpec, owner: u64, events: Sender<JobEvent>, waker: Waker) -> JobHandle {
     let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let transfer = spec.sources.first().and_then(|src| {
+        let destination = match &spec.kind {
+            JobKind::Copy(dir) | JobKind::Move(dir) => dir.join(src.file_name()?),
+            JobKind::CopyExact(paths) | JobKind::MoveExact(paths) => paths.first()?.clone(),
+            _ => return None,
+        };
+        let moving = matches!(spec.kind, JobKind::Move(_) | JobKind::MoveExact(_));
+        Some(Arc::new(TransferFile { source: src.clone(), destination, moving }))
+    });
     let handle = JobHandle {
         id,
         cancel: Cancel::default(),
-        progress: Arc::new(Mutex::new(Progress { title: title(&spec), counting: true, ..Default::default() })),
+        progress: Arc::new(Mutex::new(Progress { title: title(&spec), counting: true, transfer, ..Default::default() })),
         started: Instant::now(),
         owner,
     };
@@ -172,6 +182,7 @@ pub fn start(spec: JobSpec, owner: u64, events: Sender<JobEvent>, waker: Waker) 
                 pairs: Vec::new(),
                 sticky: if spec.replace_all { Some(Answer::Replace) } else { None },
                 last_report: 0,
+                move_counts: Vec::new(),
                 denied: Vec::new(),
                 denied_errors: 0,
             };
@@ -214,6 +225,7 @@ struct Job {
     pairs: Vec<(PathBuf, PathBuf)>,
     sticky: Option<Answer>,
     last_report: u64,
+    move_counts: Vec<(u64, u64)>,
     denied: Vec<usize>,
     denied_errors: usize,
 }
@@ -279,6 +291,11 @@ fn temp_beside(dest: &Path) -> PathBuf {
     unreachable!()
 }
 
+// read_dir también puede fallar después de devolver algunas entradas.
+fn children_of(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    std::fs::read_dir(dir)?.map(|entry| entry.map(|e| e.path())).collect()
+}
+
 /// Borra un árbol sin seguir enlaces; quita el atributo de solo lectura si estorba. Lo que no se
 /// deja no impide seguir con el resto (OPS-30): va a `failed`, con su motivo. `on_file` recibe si cada
 /// cosa se ha ido y dice si se sigue. Devuelve si `p` se ha ido entero.
@@ -289,7 +306,7 @@ fn remove_all(p: &Path, on_file: &mut dyn FnMut(bool) -> bool, failed: &mut Vec<
                 let _ = luna_platform::set_attrs(p, false, luna_platform::attrs(&meta).hidden);
             }
             if is_real_dir(&meta) {
-                let children = std::fs::read_dir(p).map(|rd| rd.flatten().map(|c| c.path()).collect::<Vec<_>>());
+                let children = children_of(p);
                 match children {
                     Ok(children) => {
                         let mut whole = true;
@@ -432,7 +449,7 @@ impl Job {
             return;
         }
         // Recuento previo.
-        let counts = matches!(spec.kind, JobKind::Copy(_) | JobKind::Move(_) | JobKind::Delete | JobKind::CopyExact(_) | JobKind::MoveExact(_));
+        let counts = matches!(spec.kind, JobKind::Copy(_) | JobKind::Delete | JobKind::CopyExact(_));
         let (mut files, mut bytes) = (0u64, 0u64);
         if counts {
             for s in &spec.sources {
@@ -580,7 +597,7 @@ impl Job {
                 self.errors.push(trf("No se puede copiar «%1» dentro de sí misma.", &[&src.to_string_lossy()]));
                 continue;
             }
-            self.tracked(i, |job| job.transfer_one(src, &dest, is_move));
+            self.tracked(i, |job| job.transfer_one(&sources[i..], &dest, is_move));
         }
     }
 
@@ -599,11 +616,39 @@ impl Job {
                 }
                 let _ = std::fs::create_dir_all(parent);
             }
-            self.tracked(i, |job| job.transfer_one(src, dest, is_move));
+            self.tracked(i, |job| job.transfer_one(&sources[i..], dest, is_move));
         }
     }
 
-    fn transfer_one(&mut self, src: &Path, dest: &Path, is_move: bool) {
+    // Al primer movimiento que necesita copiar, contar también los orígenes que
+    // faltan. Así la barra no vuelve al 0 % al empezar cada archivo del lote.
+    fn count_move(&mut self, remaining: &[PathBuf]) {
+        if !self.move_counts.is_empty() {
+            return;
+        }
+        if let Ok(mut p) = self.progress.lock() {
+            p.counting = true;
+        }
+        self.move_counts = remaining.iter().rev().map(|s| count(s, &self.cancel)).collect();
+        if let Ok(mut p) = self.progress.lock() {
+            p.files_total = p.files_done + self.move_counts.iter().map(|c| c.0).sum::<u64>();
+            p.bytes_total = self.move_counts.iter().map(|c| c.1).sum();
+            p.counting = false;
+        }
+        (self.waker)();
+    }
+
+    // Los saltos y renombrados instantáneos no deben producir picos de velocidad.
+    fn no_copy(&mut self, (files, bytes): (u64, u64)) {
+        if let Ok(mut p) = self.progress.lock() {
+            p.bytes_total = p.bytes_total.saturating_sub(bytes).max(p.bytes_done);
+        }
+        self.add_files(files);
+    }
+
+    fn transfer_one(&mut self, remaining: &[PathBuf], dest: &Path, is_move: bool) {
+        let src = remaining[0].as_path();
+        let planned = self.move_counts.get(remaining.len() - 1).copied().unwrap_or((1, 0));
         let smeta = match std::fs::symlink_metadata(src) {
             Ok(m) => m,
             Err(e) => return self.unreachable(src, &e),
@@ -611,13 +656,13 @@ impl Job {
         let res = self.resolve(src, &smeta, dest);
         match res {
             Resolution::Skip | Resolution::Cancel => {
-                self.add_files(count(src, &Cancel::default()).0);
+                self.no_copy(if is_move { planned } else { count(src, &self.cancel) });
             }
             Resolution::Write(d) => {
                 if is_move {
                     match luna_platform::rename_noreplace(src, &d) {
                         Ok(()) => {
-                            self.add_files(count(&d, &Cancel::default()).0);
+                            self.no_copy(planned);
                             self.pairs.push((src.to_path_buf(), d));
                             return;
                         }
@@ -628,11 +673,13 @@ impl Job {
                         }
                     }
                 }
-                let out = self.copy_tree(src, &d, is_move);
+                if is_move { self.count_move(remaining); }
+                let out = self.copy_tree(src, &d, is_move, None);
                 self.pairs.extend(out.created);
             }
             Resolution::Merge(d) => {
-                let out = self.copy_tree(src, &d, is_move);
+                if is_move { self.count_move(remaining); }
+                let out = self.copy_tree(src, &d, is_move, None);
                 self.pairs.extend(out.created);
             }
             Resolution::Replace(d) => {
@@ -642,7 +689,8 @@ impl Job {
                 let complete = if moved_fast {
                     true
                 } else {
-                    let out = self.copy_tree(src, &tmp, false);
+                    if is_move { self.count_move(remaining); }
+                    let out = self.copy_tree(src, &tmp, false, Some(&d));
                     out.complete
                 };
                 if !complete || self.cancel.is_cancelled() {
@@ -659,7 +707,7 @@ impl Job {
                             self.remove(src, &mut |_| true);
                         }
                         if moved_fast {
-                            self.add_files(count(&d, &Cancel::default()).0);
+                            self.no_copy(planned);
                         }
                         self.pairs.push((src.to_path_buf(), d));
                     }
@@ -697,7 +745,7 @@ impl Job {
     }
 
     /// Copia recursiva (OPS-12…18). Al mover, borra cada origen tras copiarlo entero.
-    fn copy_tree(&mut self, src: &Path, dest: &Path, is_move: bool) -> Outcome {
+    fn copy_tree(&mut self, src: &Path, dest: &Path, is_move: bool, final_path: Option<&Path>) -> Outcome {
         let fail = Outcome { complete: false, created: Vec::new() };
         if self.cancel.is_cancelled() {
             return fail;
@@ -717,12 +765,17 @@ impl Job {
                 return fail;
             }
             self.add_files(1);
-            if is_move {
-                let _ = remove_tree(src);
-            }
-            return Outcome { complete: true, created: vec![(src.to_path_buf(), dest.to_path_buf())] };
+            let complete = !is_move || self.remove(src, &mut |_| true);
+            return Outcome { complete, created: vec![(src.to_path_buf(), dest.to_path_buf())] };
         }
         if meta.is_dir() {
+            let children = match children_of(src) {
+                Ok(children) => children,
+                Err(e) => {
+                    self.failed(&e, trf("No se pudo leer «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
+                    return fail;
+                }
+            };
             let existed = std::fs::symlink_metadata(dest).is_ok();
             if !existed {
                 if let Err(e) = std::fs::create_dir(dest) {
@@ -732,13 +785,6 @@ impl Job {
             }
             let mut complete = true;
             let mut created = Vec::new();
-            let children: Vec<PathBuf> = match std::fs::read_dir(src) {
-                Ok(rd) => rd.flatten().map(|d| d.path()).collect(),
-                Err(e) => {
-                    self.failed(&e, trf("No se pudo leer «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
-                    return Outcome { complete: false, created: if existed { vec![] } else { vec![(src.to_path_buf(), dest.to_path_buf())] } };
-                }
-            };
             for child in children {
                 if self.cancel.is_cancelled() {
                     complete = false;
@@ -746,21 +792,29 @@ impl Job {
                 }
                 let name = child.file_name().unwrap_or_default().to_owned();
                 let cdest = dest.join(&name);
-                let Ok(cmeta) = std::fs::symlink_metadata(&child) else { continue };
+                let shown = final_path.map(|dir| dir.join(&name));
+                let cmeta = match std::fs::symlink_metadata(&child) {
+                    Ok(meta) => meta,
+                    Err(e) => {
+                        self.failed(&e, trf("No se pudo leer «%1»: %2", &[&child.to_string_lossy(), &io_error_text(&e)]));
+                        complete = false;
+                        continue;
+                    }
+                };
                 match self.resolve(&child, &cmeta, &cdest) {
                     Resolution::Write(d) | Resolution::Merge(d) => {
-                        let o = self.copy_tree(&child, &d, is_move);
+                        let o = self.copy_tree(&child, &d, is_move, shown.as_deref());
                         complete &= o.complete;
                         created.extend(o.created);
                     }
                     Resolution::Replace(d) => {
                         let tmp = temp_beside(&d);
-                        let o = self.copy_tree(&child, &tmp, false);
+                        let o = self.copy_tree(&child, &tmp, false, Some(shown.as_deref().unwrap_or(&d)));
                         if o.complete && !self.cancel.is_cancelled() {
                             match self.swap_in(&tmp, &d) {
                                 Ok(()) => {
                                     if is_move {
-                                        let _ = remove_tree(&child);
+                                        complete &= self.remove(&child, &mut |_| true);
                                     }
                                     created.push((child.clone(), d));
                                 }
@@ -777,26 +831,41 @@ impl Job {
                     }
                     Resolution::Skip | Resolution::Cancel => {
                         complete = false;
-                        self.add_files(count(&child, &Cancel::default()).0);
+                        self.no_copy(count(&child, &self.cancel));
                     }
                 }
             }
-            let _ = luna_platform::copy_dir_metadata(src, dest);
+            if !existed {
+                let _ = luna_platform::copy_dir_metadata(src, dest);
+            }
             // OPS-13: al mover, la carpeta solo se borra si se movió entera.
             if is_move && complete {
                 if let Err(e) = std::fs::remove_dir(src) {
+                    complete = false;
                     self.failed(&e, trf("No se pudo eliminar «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
                 }
             }
-            // FALLO-04: si se fusionó con una carpeta que ya existía, solo cuenta lo creado.
-            let created = if existed { created } else { vec![(src.to_path_buf(), dest.to_path_buf())] };
-            return Outcome { complete, created: if complete || existed { created } else { Vec::new() } };
+            // En una fusión o una copia parcial, deshacer solo lo que se terminó.
+            if complete && !existed {
+                created = vec![(src.to_path_buf(), dest.to_path_buf())];
+            }
+            return Outcome { complete, created };
         }
         // Archivo normal.
         let progress = self.progress.clone();
         let cancel = self.cancel.clone();
         let waker = self.waker.clone();
-        let base = progress.lock().map(|p| p.bytes_done).unwrap_or(0);
+        let base = progress.lock().map(|mut p| {
+            if let Some(file) = &p.transfer {
+                let destination = final_path.unwrap_or(dest);
+                if file.source != src || file.destination != destination {
+                    p.transfer = Some(Arc::new(TransferFile {
+                        source: src.to_path_buf(), destination: destination.to_path_buf(), moving: file.moving,
+                    }));
+                }
+            }
+            p.bytes_done
+        }).unwrap_or(0);
         let mut last_tick = base;
         let r = luna_platform::copy_file(src, dest, &mut |done, _total| {
             if let Ok(mut p) = progress.lock() {
@@ -830,9 +899,6 @@ impl Job {
                 fail
             }
             Err(CopyError::Io(e)) => {
-                if let Ok(mut p) = self.progress.lock() {
-                    p.bytes_done = base + meta.len();
-                }
                 let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.failed(&e, trf("Error copiando «%1»: %2", &[&name, &io_error_text(&e)]));
                 fail
@@ -969,7 +1035,7 @@ impl Job {
         match luna_platform::restore_recycled(real, &dest) {
             Ok(()) => self.pairs.push((original.to_path_buf(), dest)),
             Err(e) if luna_platform::is_cross_device(&e) => {
-                let out = self.copy_tree(real, &dest, false);
+                let out = self.copy_tree(real, &dest, false, None);
                 if out.complete {
                     let _ = luna_platform::delete_recycled(real);
                     self.pairs.push((original.to_path_buf(), dest));
@@ -1145,7 +1211,7 @@ mod tests {
             }
             w(&file, "x");
         };
-        let job = |cancel: Cancel, waker: Waker| Job { id: 1, cancel, progress: Default::default(), events: crossbeam_channel::unbounded().0, waker, errors: Vec::new(), pairs: Vec::new(), sticky: None, last_report: 0, denied: Vec::new(), denied_errors: 0 };
+        let job = |cancel: Cancel, waker: Waker| Job { id: 1, cancel, progress: Default::default(), events: crossbeam_channel::unbounded().0, waker, errors: Vec::new(), pairs: Vec::new(), sticky: None, last_report: 0, move_counts: Vec::new(), denied: Vec::new(), denied_errors: 0 };
         let items = [folder.clone(), file.clone()];
         let done = |j: &Job| j.progress.lock().map(|p| (p.files_done, p.files_total)).unwrap();
 
@@ -1181,6 +1247,138 @@ mod tests {
         let res = run_blocking(JobSpec::new(JobKind::Copy(d.path().into()), vec![d.path().join("a.txt")]), Answer::Cancel);
         assert!(res.errors.is_empty(), "{:?}", res.errors);
         assert_eq!(r(&d.path().join("a (copia).txt")), "x");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fusion_conserva_permisos_del_destino() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("datos");
+        let dst = d.path().join("destino/datos");
+        for (dir, mode) in [(&src, 0o755), (&dst, 0o700)] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        w(&src.join("nuevo"), "contenido");
+        let result = run_blocking(JobSpec::new(JobKind::Copy(d.path().join("destino")), vec![src]), Answer::Skip);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(dst.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(r(&dst.join("nuevo")), "contenido");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copia_parcial_registra_solo_lo_copiado() {
+        use crate::undo::{Direction, UndoStep};
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        let dst = d.path().join("dst");
+        std::fs::create_dir(&src).unwrap();
+        std::fs::create_dir(&dst).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(src.join("socket")).unwrap();
+        w(&src.join("ok"), "bien");
+        let result = run_blocking(JobSpec::new(JobKind::Copy(dst.clone()), vec![src.clone()]), Answer::Skip);
+        assert_eq!(result.errors.len(), 1);
+        let step = UndoStep::from_job(&result).unwrap();
+        assert_eq!(step.job(Direction::Undo).sources, vec![dst.join("src/ok")]);
+        assert_eq!(step.job(Direction::Redo).sources, vec![src.join("ok")]);
+        assert_eq!(r(&dst.join("src/ok")), "bien");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mover_no_reemplaza_si_no_puede_leer_un_hijo() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("datos");
+        let dst = d.path().join("destino/datos");
+        let folder = src.join("privado");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        w(&folder.join("secreto"), "nuevo");
+        w(&dst.join("privado"), "viejo");
+        // Se puede enumerar el directorio, pero no consultar sus hijos.
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o400)).unwrap();
+        let restricted = folder.join("secreto").symlink_metadata().is_err();
+        let result = restricted.then(|| run_blocking(JobSpec::new(JobKind::Move(d.path().join("destino")), vec![src]), Answer::Replace));
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let Some(result) = result else { return }; // root puede atravesarlo.
+        assert!(!result.errors.is_empty());
+        assert!(result.pairs.is_empty());
+        assert_eq!(r(&folder.join("secreto")), "nuevo");
+        assert_eq!(r(&dst.join("privado")), "viejo");
+        assert_eq!(std::fs::read_dir(dst).unwrap().count(), 1);
+    }
+
+    #[test]
+    #[ignore = "medición manual de rendimiento"]
+    fn rendimiento_mover_carpeta() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        let dst = d.path().join("dst");
+        std::fs::create_dir(&src).unwrap();
+        std::fs::create_dir(&dst).unwrap();
+        for i in 0..20_000 {
+            std::fs::File::create(src.join(i.to_string())).unwrap();
+        }
+        for _ in 0..4 {
+            let start = Instant::now();
+            let result = run_blocking(JobSpec::new(JobKind::Move(dst.clone()), vec![src.clone()]), Answer::Skip);
+            let elapsed = start.elapsed();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            let start = Instant::now();
+            std::fs::rename(dst.join("src"), &src).unwrap();
+            println!("20.000 archivos: Luna {elapsed:?}, rename {:?}", start.elapsed());
+        }
+    }
+
+    #[test]
+    fn progreso_de_lote_y_destino_final_al_sustituir() {
+        let d = tempfile::tempdir().unwrap();
+        let dst = d.path().join("destino");
+        let mut sources = Vec::new();
+        for (dir, data) in [("a", "123"), ("b", "4567890")] {
+            let src = d.path().join(dir);
+            std::fs::create_dir(&src).unwrap();
+            std::fs::create_dir_all(dst.join(dir)).unwrap();
+            w(&src.join("dato"), data);
+            w(&dst.join(dir).join("dato"), "viejo");
+            sources.push(src);
+        }
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let h = start(JobSpec::new(JobKind::Move(dst.clone()), sources), 0, tx, Arc::new(|| {}));
+        for expected in [0, 3] {
+            let JobEvent::Conflict(q) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("falta el conflicto") };
+            let p = h.progress.lock().unwrap().clone();
+            assert_eq!((p.bytes_done, p.bytes_total), (expected, 10));
+            q.reply.send((Answer::Replace, false)).unwrap();
+        }
+        let JobEvent::Finished(r) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no terminó") };
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        let p = h.progress.lock().unwrap();
+        assert_eq!((p.bytes_done, p.bytes_total), (10, 10));
+        let current = p.transfer.as_ref().unwrap();
+        assert!(current.moving);
+        assert_eq!(current.source, d.path().join("b/dato"));
+        assert_eq!(current.destination, dst.join("b/dato"));
+    }
+
+    #[test]
+    fn mover_directamente_cuenta_un_origen() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        let dst = d.path().join("dst");
+        std::fs::create_dir(&src).unwrap();
+        std::fs::create_dir(&dst).unwrap();
+        w(&src.join("a"), "uno");
+        w(&src.join("b"), "dos");
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let h = start(JobSpec::new(JobKind::Move(dst.clone()), vec![src.clone()]), 0, tx, Arc::new(|| {}));
+        let JobEvent::Finished(r) = rx.recv().unwrap() else { panic!("conflicto inesperado") };
+        assert_eq!(r.pairs, vec![(src, dst.join("src"))]);
+        let p = h.progress.lock().unwrap();
+        assert_eq!((p.files_total, p.files_done, p.bytes_total), (1, 1, 0));
     }
 
     #[test]

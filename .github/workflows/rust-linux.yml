@@ -1,0 +1,23 @@
+name: Rust (Linux)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias de escritorio y vistas previas
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev libgl1-mesa-dev \
+            xvfb xauth xdg-utils shared-mime-info poppler-utils ffmpeg libreoffice-writer \
+            ripgrep p7zip-full
+      - name: Compilar
+        run: cargo build --workspace --locked
+      - name: Pruebas
+        run: xvfb-run -a cargo test --workspace --locked

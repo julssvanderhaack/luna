@@ -7,7 +7,7 @@ use crate::chores::Done;
 use crate::widgets::{self, Part};
 use crossbeam_channel::{RecvTimeoutError, Sender};
 use egui::{Context, Id, Key, Rect, RichText};
-use luna_core::bg::{Task, Waker};
+use luna_core::bg::{Task, TransferFile, Waker};
 use luna_core::i18n::{tr, trf};
 use luna_core::names::unique_name_with;
 use luna_core::ops::{Answer, ConflictQuestion, JobEvent, JobKind, JobSpec};
@@ -541,7 +541,10 @@ fn copy(sessions: &Sessions, task: &Task, asks: &mut Conflicts, sources: &[PathB
             problems: Vec::new(),
             made: Vec::new(),
         };
-        work.run(&paths, &dest_path);
+        work.run_with_paths(&paths, &dest_path, &mut |source, destination| {
+            let source = server.as_ref().map_or_else(|| PathBuf::from(source), |s| RemoteLocation::new(s.clone(), source).to_path());
+            task.set_transfer(TransferFile { source, destination: place(destination), moving: cut });
+        });
         out.made.extend(work.made.iter().map(|p| place(p)));
         out.problems.extend(work.problems.iter().map(problem_phrase));
     }
@@ -724,6 +727,7 @@ impl LunaApp {
         };
         let sessions = self.servers.clone();
         self.chore(title, move |task| {
+            task.set_transfer(TransferFile { source: sources[0].clone(), destination: dest.clone(), moving: cut });
             conflicts.task = task.child();
             let result = copy(&sessions, task, &mut conflicts, &sources, &dest, cut);
             let mut dirs = vec![dest.clone()];
@@ -871,6 +875,7 @@ impl LunaApp {
                         return Ok(false);
                     }
                     std::fs::create_dir_all(&folder)?;
+                    task.set_transfer(TransferFile { source: path.clone(), destination: to.clone(), moving: false });
                     task.set_total(info.size);
                     transfer::fetch(fs, &at.path, &to, info.mtime, &mut |n| {
                         task.add(n);

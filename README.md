@@ -53,7 +53,9 @@ Selecciona archivos y utiliza el menú contextual o los atajos habituales para c
 
 | Acción | Atajo |
 | --- | --- |
+| Paleta de comandos | `Ctrl+Mayús+P` |
 | Nueva pestaña | `Ctrl+T` |
+| Recuperar la última pestaña cerrada | `Ctrl+Mayús+T` |
 | Nueva ventana | `Ctrl+N` |
 | Nueva carpeta | `Ctrl+Mayús+N` |
 | Buscar | `Ctrl+F` |
@@ -65,6 +67,18 @@ Selecciona archivos y utiliza el menú contextual o los atajos habituales para c
 
 ![Vista detallada de archivos](docs/capturas/nuevas/lista-retro.png)
 
+### Paleta de comandos
+
+Pulsa `Ctrl+Mayús+P` y escribe parte de lo que quieres hacer. Las flechas eligen, `Intro` lo hace y `Esc` cierra la paleta. Solo aparecen los comandos disponibles en ese momento, con su atajo al lado.
+
+![Paleta de comandos](docs/capturas/nuevas/paleta.png)
+
+### Pestañas fijas y espacios de trabajo
+
+Haz clic derecho en una pestaña para fijarla. Las pestañas fijas van delante y no se cierran hasta que las sueltas, desde el mismo menú o con la chincheta. `Ctrl+Mayús+T` recupera las pestañas cerradas en esta ventana, de la última a la primera.
+
+Para retomar un trabajo, elige **Guardar espacio de trabajo…** en el menú de Luna, dentro de **Pestañas y espacios de trabajo**. Se guardan las carpetas, las pestañas fijas, los paneles y su vista, y si la terminal estaba abierta. Al abrir un espacio, sus pestañas sustituyen a las de ese momento, que se pueden recuperar con `Ctrl+Mayús+T`.
+
 ### Panel dividido y columnas
 
 Cambia la disposición desde los controles de la interfaz para explorar dos carpetas o recorrer una jerarquía en columnas.
@@ -73,11 +87,21 @@ Cambia la disposición desde los controles de la interfaz para explorar dos carp
 
 ![Vista en columnas](docs/capturas/nuevas/vista-columnas.png)
 
+### Seguir una transferencia
+
+Cuando una copia, movimiento, descarga o subida lleva medio segundo en marcha, pulsa el icono de descarga o el aviso inferior para ver los detalles. En los ajustes de **Transferencias**, elige **Icono arriba y resumen abajo** para ver el recuento de archivos, la velocidad y el tiempo restante en la barra inferior.
+
+El desplegable muestra el archivo actual, las rutas de origen y destino, el porcentaje, los bytes transferidos y la gráfica de velocidad de los últimos 30 segundos. Luna estima el tiempo restante con la velocidad media de los últimos cuatro segundos. Si hay varias transferencias en paralelo, el resumen indica cuánto falta para que termine la última.
+
+Pulsa `Esc` o haz clic fuera del desplegable para cerrarlo sin interrumpir las transferencias. La **×** de cada operación la cancela.
+
+![Panel de transferencias de Luna con datos de ejemplo](docs/capturas/nuevas/transferencias.png)
+
 ### Vista previa de archivos
 
 1. Abre la carpeta que contiene el archivo y selecciónalo.
 2. Pulsa `Espacio` para abrir la vista previa sin salir de Luna.
-3. Inspecciona el contenido y pulsa `Esc` para cerrar la vista previa y volver a la carpeta.
+3. Inspecciona el contenido y pulsa `Espacio` o `Esc` para cerrar la vista previa y volver a la carpeta. Con varios archivos seleccionados, las flechas pasan de uno a otro y la selección se conserva.
 
 Puedes previsualizar código y texto, imágenes, PDF y otros formatos compatibles. Algunas vistas necesitan herramientas externas, como se explica en la sección de instalación.
 
@@ -90,6 +114,8 @@ Puedes previsualizar código y texto, imágenes, PDF y otros formatos compatible
 ### Terminal integrada
 
 Abre la terminal desde el botón de terminal de la interfaz para ejecutar comandos mientras trabajas con tus carpetas.
+
+Cada pestaña tiene su propia terminal. Al cambiar de carpeta en Luna la terminal va detrás si está esperando órdenes, y al usar `cd` en la terminal cambia también el panel; esto último se desactiva en **Ajustes › Terminal**. Arrastra archivos sobre la terminal para escribir sus rutas. Mientras la terminal tiene el foco, los atajos son suyos, salvo `F4`, `Mayús+F4` y `` Ctrl+` ``.
 
 ![Terminal integrada](docs/capturas/terminal.png)
 

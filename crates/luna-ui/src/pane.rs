@@ -80,6 +80,7 @@ pub struct Pane {
     pub page_rows: usize,
     /// En la vista de iconos, los elementos de cada fila (dónde empieza y dónde acaba).
     pub rows: Vec<(usize, usize)>,
+    pub(crate) icon_layout: Option<crate::views::IconLayout>,
     /// Elementos cortados (se pintan atenuados).
     pub cut: HashSet<String>,
     /// Elementos del listado propio de la carpeta (los siguientes son hijos desplegados del Árbol).
@@ -148,6 +149,7 @@ impl Pane {
             reload_at: None,
             page_rows: 10,
             rows: Vec::new(),
+            icon_layout: None,
             cut: HashSet::new(),
             base_len: 0,
             depth: Vec::new(),

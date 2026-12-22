@@ -2311,7 +2311,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "luna"
-version = "0.9.0"
+version = "0.9.3"
 dependencies = [
  "eframe",
  "embed-resource",
@@ -2324,7 +2324,7 @@ dependencies = [
 
 [[package]]
 name = "luna-core"
-version = "0.9.0"
+version = "0.9.3"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -2336,7 +2336,7 @@ dependencies = [
 
 [[package]]
 name = "luna-integrations"
-version = "0.9.0"
+version = "0.9.3"
 dependencies = [
  "bzip2 0.6.1",
  "calamine",
@@ -2369,7 +2369,7 @@ dependencies = [
 
 [[package]]
 name = "luna-platform"
-version = "0.9.0"
+version = "0.9.3"
 dependencies = [
  "arboard",
  "chrono",
@@ -2389,7 +2389,7 @@ dependencies = [
 
 [[package]]
 name = "luna-term"
-version = "0.9.0"
+version = "0.9.3"
 dependencies = [
  "alacritty_terminal",
  "eframe",
@@ -2397,6 +2397,7 @@ dependencies = [
  "luna-core",
  "luna-platform",
  "polling",
+ "rustix 1.1.6",
  "shlex",
  "tempfile",
  "windows-sys 0.59.0",
@@ -2404,7 +2405,7 @@ dependencies = [
 
 [[package]]
 name = "luna-tools"
-version = "0.9.0"
+version = "0.9.3"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -2417,7 +2418,7 @@ dependencies = [
 
 [[package]]
 name = "luna-ui"
-version = "0.9.0"
+version = "0.9.3"
 dependencies = [
  "chrono",
  "crossbeam-channel",

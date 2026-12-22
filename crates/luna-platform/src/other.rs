@@ -32,7 +32,11 @@ pub fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Com
     std::process::Command::new(program)
 }
 
-pub fn lower_thread_priority() {}
+/// En Linux la prioridad es de cada hilo, y los programas que lanza la heredan.
+pub fn lower_thread_priority() {
+    #[cfg(target_os = "linux")]
+    let _ = rustix::process::setpriority_process(None, 10);
+}
 
 pub(crate) fn cache_dir() -> PathBuf {
     std::env::var_os("LUNA_CACHE_DIR").map(PathBuf::from).unwrap_or_else(|| {

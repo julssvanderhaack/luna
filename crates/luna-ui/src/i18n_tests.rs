@@ -11,6 +11,7 @@ fn todo_traducido() {
     let sources = [
         include_str!("admin.rs"),
         include_str!("app.rs"),
+        include_str!("transfers.rs"),
         include_str!("appearance.rs"),
         include_str!("batch_dlg.rs"),
         include_str!("chores.rs"),
@@ -31,6 +32,7 @@ fn todo_traducido() {
         include_str!("network.rs"),
         include_str!("own_actions.rs"),
         include_str!("pack.rs"),
+        include_str!("palette.rs"),
         include_str!("pane.rs"),
         include_str!("pathbar.rs"),
         include_str!("picker.rs"),
@@ -39,6 +41,7 @@ fn todo_traducido() {
         include_str!("props.rs"),
         include_str!("search_panel.rs"),
         include_str!("servers.rs"),
+        include_str!("sessions.rs"),
         include_str!("settings_dlg.rs"),
         include_str!("sidebar.rs"),
         include_str!("statusbar.rs"),
