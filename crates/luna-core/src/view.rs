@@ -142,7 +142,10 @@ pub fn compare(a: &Entry, b: &Entry, spec: &SortSpec, type_desc: &dyn Fn(&Entry)
     }
     let col = match spec.column {
         SortColumn::Name => Ordering::Equal,
-        SortColumn::Size => a.size.cmp(&b.size),
+        SortColumn::Size => {
+            let bytes = |e: &Entry| e.occupied.map_or(e.size, |b| i64::try_from(b).unwrap_or(i64::MAX));
+            bytes(a).cmp(&bytes(b))
+        }
         SortColumn::Modified => a.mtime.cmp(&b.mtime),
         SortColumn::Type => {
             let (x, y) = (type_desc(a), type_desc(b));

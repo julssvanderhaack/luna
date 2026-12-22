@@ -127,6 +127,7 @@ pub enum Action {
     /// Con la rueda: en ese panel, y lo que hay en ese punto sigue ahí.
     ZoomAt(usize, i32, Pos2),
     ToggleHidden,
+    ToggleSpaces,
     ToggleSidebar,
     ToggleSplit,
     FocusOtherPane,
@@ -483,6 +484,8 @@ pub struct LunaApp {
     pub search: crate::search_panel::SearchPanel,
     /// Terminales integrados (TER, WIN-70…74).
     pub terms: crate::term::Terminals,
+    /// Lo que ocupan las carpetas.
+    pub spaces: crate::spaces::Spaces,
     /// Texturas del logo por tamaño en píxeles.
     pub logo_tex: HashMap<u32, egui::TextureHandle>,
     /// Los temas (de serie y de las carpetas de temas) y el elegido.
@@ -894,6 +897,7 @@ impl LunaApp {
             side_tab: 0,
             search: Default::default(),
             terms: crate::term::Terminals::default(),
+            spaces: Default::default(),
             logo_tex: HashMap::new(),
             themes,
             desktop_theme,
@@ -1570,6 +1574,12 @@ impl LunaApp {
         let td = |e: &Entry| self.type_desc(e);
         p.icon_layout = None;
         p.entries.truncate(p.base_len.min(p.entries.len()));
+        p.measure = true;
+        let spaces = self.spaces_in(&p);
+        self.fill_spaces(spaces, &mut p.entries);
+        for children in p.tree_children.values_mut() {
+            self.fill_spaces(spaces, children);
+        }
         let top = view::arrange(&p.entries, &f, &spec, group, &td);
         if p.mode == 4 && !p.expanded.is_empty() {
             // Árbol: los hijos de lo desplegado van detrás de su carpeta (PAN-39).
@@ -1662,6 +1672,7 @@ impl LunaApp {
             }
         }
         self.note_visit(ctx);
+        self.spaces.tidy();
         let title = format!("{} — Luna", display_name(&self.pane().loc, &self.kf));
         if title != self.title {
             self.title = title.clone();
@@ -2552,6 +2563,7 @@ impl LunaApp {
                 self.go(Location::Dir(h));
             }
             Action::Refresh => {
+                self.remeasure_spaces();
                 self.refresh_network();
                 let (t, i) = (self.cur_tab, self.tab().active);
                 self.refresh_pane(t, i);
@@ -2701,6 +2713,10 @@ impl LunaApp {
                 self.mark_all_dirty();
                 self.touch_settings();
                 self.set_status(if self.s.show_hidden { tr("Se muestran los archivos ocultos") } else { tr("Archivos ocultos escondidos") });
+            }
+            Action::ToggleSpaces => {
+                self.toggle_spaces();
+                self.mark_all_dirty();
             }
             Action::ToggleSidebar => {
                 self.s.sidebar_visible = !self.s.sidebar_visible;

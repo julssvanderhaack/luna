@@ -384,6 +384,8 @@ impl LunaApp {
         match c {
             Col::Name => e.display.clone(),
             Col::Size if !e.is_dir => format::size(e.size, self.s.size_iec),
+            Col::Size if e.occupied.is_some() => format::size(e.occupied.unwrap_or(0) as i64, self.s.size_iec),
+            Col::Size if self.measuring_text(e).is_some() => self.measuring_text(e).unwrap_or_default(),
             Col::Size if e.size >= 0 => format::item_count(e.size),
             Col::Type => self.type_desc(e),
             Col::Modified if e.mtime > 0 => format::date(e.mtime, DateStyle::from_index(self.s.date_format)),

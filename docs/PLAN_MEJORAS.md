@@ -141,7 +141,7 @@ Los flujos están en [productividad_tests.rs](../crates/luna-ui/src/productivida
 
 - [ ] Búsqueda indexada opcional.
 - [ ] Historial persistente de operaciones.
-- [ ] Indicador visual del espacio ocupado por carpetas.
+- [x] Indicador visual del espacio ocupado por carpetas, en [spaces.rs](../crates/luna-ui/src/spaces.rs). Viene desactivado. Mide en un hilo de prioridad baja solo lo que se ve y recuerda lo medido.
 - [ ] Ampliación de la comparación y sincronización entre paneles.
 
 ## 1.0 · Pulido y distribución

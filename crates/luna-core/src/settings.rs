@@ -22,6 +22,8 @@ pub struct Settings {
     pub date_format: i64,
     pub size_iec: bool,
     pub show_item_counts: bool,
+    /// Medir lo que ocupan las carpetas en las vistas de lista.
+    pub folder_space: bool,
     pub group_by: i64,
     pub pathbar_text: bool,
     // Apariencia
@@ -361,6 +363,7 @@ impl Settings {
             date_format: i.get_int("view/dateFormat", 0, 0, 2),
             size_iec: i.get_bool("view/sizeIEC", false),
             show_item_counts: i.get_bool("view/showItemCounts", true),
+            folder_space: i.get_bool("view/folderSpace", false),
             group_by: i.get_int("view/groupBy", 0, 0, 2),
             pathbar_text: i.get_bool("view/pathbarText", false),
             icon_style: i.get_int("look/iconStyle", 0, 0, 2),
@@ -436,6 +439,7 @@ impl Settings {
         i.set_int("view/dateFormat", self.date_format);
         i.set_bool("view/sizeIEC", self.size_iec);
         i.set_bool("view/showItemCounts", self.show_item_counts);
+        i.set_bool("view/folderSpace", self.folder_space);
         i.set_int("view/groupBy", self.group_by);
         i.set_bool("view/pathbarText", self.pathbar_text);
         i.set_int("look/iconStyle", self.icon_style);

@@ -349,7 +349,7 @@ impl LunaApp {
 
     /// Lo que se lee al pararse en un elemento (PAN-45): la ruta entera (en la papelera, la que
     /// tenía) y, si es un enlace, adónde lleva.
-    fn tip(resp: Response, e: &Entry) -> Response {
+    fn tip(resp: Response, e: &Entry, more: Option<String>) -> Response {
         resp.on_hover_ui_at_pointer(|ui| {
             let mut text = e.original.as_ref().unwrap_or(&e.path).to_string_lossy().into_owned();
             if let Some(to) = &e.link_target {
@@ -358,6 +358,10 @@ impl LunaApp {
             if e.unreadable {
                 text.push('\n');
                 text.push_str(&if e.is_dir { tr("No tienes permiso para ver esta carpeta.") } else { tr("No tienes permiso para leer este archivo.") });
+            }
+            if let Some(more) = &more {
+                text.push('\n');
+                text.push_str(more);
             }
             ui.set_max_width(560.0);
             ui.label(text);
@@ -509,7 +513,7 @@ impl LunaApp {
         let name = icon_name(ui, e, cell.width(), grid, color);
         // El elemento es solo lo que se pinta: lo de alrededor es hueco (PAN-16).
         let back = grid.back(cell, name.size());
-        let resp = Self::tip(ui.interact(back, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), e);
+        let resp = Self::tip(ui.interact(back, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), e, None);
         st.hot = resp.hovered();
         let (art, top) = (grid.art(cell), grid.name_top(cell));
         let tag = places::tag_of(&self.s, &e.path);
@@ -586,7 +590,7 @@ impl LunaApp {
                 p.drawn.push((pos, cell));
                 let e = &p.entries[p.visible[pos].0];
                 let key = path_key(&e.path);
-                let resp = Self::tip(ui.interact(cell, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), e);
+                let resp = Self::tip(ui.interact(cell, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), e, None);
                 let st = State { hot: resp.hovered(), ..State::of(ui, p, e, &key) };
                 self.draw_back(ui, cell, st, 6.0);
                 let icon = Rect::from_center_size(pos2(cell.left() + 6.0 + px * 0.5, cell.center().y), Vec2::splat(px));
@@ -630,6 +634,13 @@ impl LunaApp {
         let top = (p.offset / row_h) as usize;
         let near = top.saturating_sub(500).min(n)..(top + 500).min(n);
         let cols = self.list_head(ui, p, head, detailed, (letter / 14.0).clamp(0.8, 2.0), &small, near, acts);
+        // Lo que ocupan las carpetas, si está la columna en la que se ve.
+        let scale = if cols.iter().any(|c| c.col == Col::Size) {
+            self.measure_spaces(ui, p);
+            self.space_scale(p)
+        } else {
+            None
+        };
 
         let body = body.with_min_y(body.top() + 1.0);
         let mut bui = ui.new_child(UiBuilder::new().max_rect(body));
@@ -657,7 +668,7 @@ impl LunaApp {
                 p.drawn.push((pos, row));
                 let e = p.entries[p.visible[pos].0].clone();
                 let key = path_key(&e.path);
-                let resp = Self::tip(ui.interact(row, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), &e);
+                let resp = Self::tip(ui.interact(row, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), &e, scale.and_then(|s| self.space_tip(&e, s.1)));
                 let st = State { hot: resp.hovered(), ..State::of(ui, p, &e, &key) };
                 self.draw_back(ui, row, st, 6.0);
                 let mut held = Rect::NOTHING;
@@ -667,6 +678,9 @@ impl LunaApp {
                     x += c.w;
                     if c.col != Col::Name {
                         self.draw_cell(ui, c.col, &e, cell, in_trash, &small);
+                        if let Some((most, _)) = scale.filter(|_| c.col == Col::Size) {
+                            self.draw_space(ui, &e, cell, most);
+                        }
                         continue;
                     }
                     let mut left = cell.left() + 6.0;
@@ -785,7 +799,7 @@ impl LunaApp {
                             if level == 0 {
                                 p.drawn.push((pos, row));
                             }
-                            let resp = Self::tip(ui.interact(row, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), e);
+                            let resp = Self::tip(ui.interact(row, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), e, None);
                             let st = State { hot: resp.hovered(), ..State::of(ui, p, e, &key) };
                             if !st.sel && open_child.as_deref() == Some(key.as_str()) {
                                 // La que está abierta en la columna siguiente.

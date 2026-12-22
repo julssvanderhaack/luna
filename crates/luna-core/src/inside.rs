@@ -86,6 +86,48 @@ pub fn weigh(paths: &[PathBuf], task: &Task, mut say: impl FnMut(Weight)) -> Wei
     w
 }
 
+/// Los bytes de todo lo que contiene una carpeta; nada, si no se deja leer o se ha cancelado. No
+/// entra en otros discos montados dentro ni en lo que inventa el sistema (`/proc`).
+pub fn occupied(dir: &Path, task: &Task) -> Option<u64> {
+    #[cfg(unix)]
+    let disk = {
+        use std::os::unix::fs::MetadataExt;
+        // En `/run/media` están las memorias USB.
+        if ["/proc", "/sys", "/dev", "/run"].iter().any(|p| dir.starts_with(p)) && !dir.starts_with("/run/media") {
+            return None;
+        }
+        std::fs::symlink_metadata(dir).ok()?.dev()
+    };
+    #[cfg(unix)]
+    let same = |m: &Metadata| std::os::unix::fs::MetadataExt::dev(m) == disk;
+    #[cfg(not(unix))]
+    let same = |_: &Metadata| true;
+    let mut bytes = 0u64;
+    let mut items = std::fs::read_dir(dir).ok()?;
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    loop {
+        for item in items.by_ref().flatten() {
+            if task.is_cancelled() {
+                return None;
+            }
+            // No sigue los enlaces.
+            let Ok(m) = item.metadata() else { continue };
+            if m.is_file() {
+                bytes = bytes.saturating_add(m.len());
+            } else if m.is_dir() && same(&m) {
+                dirs.push(item.path());
+            }
+        }
+        items = loop {
+            match dirs.pop().map(std::fs::read_dir) {
+                None => return Some(bytes),
+                Some(Ok(next)) => break next,
+                Some(Err(_)) => {}
+            }
+        };
+    }
+}
+
 /// Pone o quita un atributo a `paths`, y con `deep` a todo lo que contienen. El de solo lectura es
 /// cosa de los archivos: en una carpeta no protege nada, así que se pone a los de dentro. Devuelve
 /// lo que no se ha podido cambiar.
@@ -160,5 +202,29 @@ mod tests {
         // Si se cancela, se deja a medias.
         task.cancel.cancel();
         assert!(w(&[d]).files == 0);
+    }
+}
+
+#[cfg(test)]
+mod space_tests {
+    use super::*;
+
+    #[test]
+    fn lo_que_ocupa_una_carpeta() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("a");
+        std::fs::create_dir_all(dir.join("b/c")).unwrap();
+        std::fs::write(dir.join("uno"), vec![0; 10]).unwrap();
+        std::fs::write(dir.join("b/c/dos"), vec![0; 300]).unwrap();
+        // Un enlace a la carpeta de arriba no se sigue.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(tmp.path(), dir.join("b/vuelta")).unwrap();
+        let task = Task::default();
+        assert_eq!(occupied(&dir, &task), Some(310));
+        assert_eq!(occupied(&dir.join("no está"), &task), None);
+        #[cfg(target_os = "linux")]
+        assert_eq!(occupied(Path::new("/proc"), &task), None);
+        task.cancel.cancel();
+        assert_eq!(occupied(&dir, &task), None);
     }
 }

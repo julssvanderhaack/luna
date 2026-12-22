@@ -290,6 +290,7 @@ impl LunaApp {
                 acts.push(Action::Zoom(-1));
             }
             m.sep();
+            self.space_items(m, acts);
             if m.check(self.tab().panes.len() > 1, tr("Vista dividida"), "F3") {
                 acts.push(Action::ToggleSplit);
             }

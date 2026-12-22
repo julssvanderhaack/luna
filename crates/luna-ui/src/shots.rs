@@ -694,6 +694,22 @@ fn capturas() {
         s.w.click(at);
         s.save("ajustes-botones");
     }
+    if want("espacio") {
+        let w = Win::new(&["Fotos/", "Música/", "Vídeos/", "Proyectos/", "Documentos/", "vacía/", "copia.zip", "notas.md"]);
+        // Con agujeros: miden mucho y no ocupan disco.
+        for (name, mb) in [("Vídeos/viaje.mkv", 8200), ("Fotos/verano.raw", 3900), ("Proyectos/datos.bin", 1450), ("Música/disco.flac", 620), ("Documentos/libro.pdf", 85), ("copia.zip", 2300)] {
+            std::fs::File::create(w.path(name)).unwrap().set_len(mb * 1_000_000).unwrap();
+        }
+        let mut s = Shot::of(&dir, w, "Retro 82", wide);
+        s.w.app.s.sort_column = luna_core::view::SortColumn::Size as i64;
+        s.w.app.s.sort_descending = true;
+        s.w.app.pane_mut().mode = 3;
+        s.w.app.s.folder_space = true;
+        s.w.until("lo que ocupan", |a| a.spaces.at_rest());
+        let at = s.find("Fotos");
+        s.w.click(at);
+        s.save("espacio-carpetas");
+    }
     if want("paleta") {
         let mut s = Shot::new(&dir, "Retro 82", wide);
         for i in 0..2 {

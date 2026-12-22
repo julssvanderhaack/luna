@@ -67,6 +67,12 @@ Selecciona archivos y utiliza el menú contextual o los atajos habituales para c
 
 ![Vista detallada de archivos](docs/capturas/nuevas/lista-retro.png)
 
+### Espacio que ocupan las carpetas
+
+Activa **Vista › Espacio que ocupan las carpetas** en el menú de Luna para ver en la columna «Tamaño» lo que ocupa cada carpeta con todo lo que contiene, con una barra para compararlas. Funciona en Lista, Lista detallada y Árbol, y ordenar por tamaño usa ese dato. Viene desactivado: medir carpetas grandes lee mucho disco. No mide carpetas de red ni entra en otros discos montados dentro. `F5` vuelve a medir.
+
+![Espacio que ocupan las carpetas](docs/capturas/nuevas/espacio-carpetas.png)
+
 ### Paleta de comandos
 
 Pulsa `Ctrl+Mayús+P` y escribe parte de lo que quieres hacer. Las flechas eligen, `Intro` lo hace y `Esc` cierra la paleta. Solo aparecen los comandos disponibles en ese momento, con su atajo al lado.

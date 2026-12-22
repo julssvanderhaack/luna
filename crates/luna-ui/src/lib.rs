@@ -67,6 +67,7 @@ mod settings_dlg;
 #[cfg(test)]
 mod shots;
 mod sidebar;
+mod spaces;
 mod spots;
 mod statusbar;
 mod term;

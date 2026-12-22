@@ -173,6 +173,7 @@ impl LunaApp {
         }
         add(if self.s.sidebar_visible { tr("Esconder la barra lateral") } else { tr("Mostrar la barra lateral") }, "F9", Icon::Sidebar, Action::ToggleSidebar);
         add(if self.s.show_hidden { tr("Esconder los archivos ocultos") } else { tr("Mostrar archivos ocultos") }, "Ctrl+H", Icon::Eye, Action::ToggleHidden);
+        add(if self.s.folder_space { tr("Dejar de medir lo que ocupan las carpetas") } else { tr("Ver lo que ocupan las carpetas") }, "", Icon::Folder, Action::ToggleSpaces);
         add(tr("Iconos más grandes"), "Ctrl++", Icon::Plus, Action::Zoom(1));
         add(tr("Iconos más pequeños"), "Ctrl+−", Icon::Minus, Action::Zoom(-1));
 

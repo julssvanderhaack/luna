@@ -43,6 +43,8 @@ pub struct Pane {
     /// Índices visibles, ordenados, con su grupo.
     pub visible: Vec<(usize, GroupKey)>,
     pub dirty: bool,
+    /// Hay que mirar si falta por medir lo que ocupa alguna carpeta.
+    pub measure: bool,
     pub selected: HashSet<String>,
     pub current: Option<String>,
     pub anchor: Option<String>,
@@ -122,6 +124,7 @@ impl Pane {
             entries: Vec::new(),
             visible: Vec::new(),
             dirty: true,
+            measure: true,
             selected: HashSet::new(),
             current: None,
             anchor: None,

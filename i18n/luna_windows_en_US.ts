@@ -2128,5 +2128,37 @@ You are asked only once for each repository.</translation>
       <source>Ir a</source>
       <translation>Go to</translation>
     </message>
+    <message>
+      <source>Ocupa %1, el %2 % de lo que se ve aquí</source>
+      <translation>Takes up %1, %2% of what is shown here</translation>
+    </message>
+    <message>
+      <source>Se mide lo que ocupan las carpetas</source>
+      <translation>Measuring the space folders take up</translation>
+    </message>
+    <message>
+      <source>Lo que ocupan las carpetas se ve en Lista, Lista detallada y Árbol</source>
+      <translation>The space folders take up is shown in List, Detailed list and Tree</translation>
+    </message>
+    <message>
+      <source>Ya no se mide lo que ocupan las carpetas</source>
+      <translation>No longer measuring the space folders take up</translation>
+    </message>
+    <message>
+      <source>Espacio que ocupan las carpetas</source>
+      <translation>Space taken up by folders</translation>
+    </message>
+    <message>
+      <source>Dejar de medir lo que ocupan las carpetas</source>
+      <translation>Stop measuring the space folders take up</translation>
+    </message>
+    <message>
+      <source>Ver lo que ocupan las carpetas</source>
+      <translation>Show the space folders take up</translation>
+    </message>
+    <message>
+      <source>Medir lo que ocupan las carpetas en las vistas de lista</source>
+      <translation>Measure the space folders take up in list views</translation>
+    </message>
   </context>
 </TS>

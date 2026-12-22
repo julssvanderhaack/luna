@@ -44,6 +44,7 @@ fn todo_traducido() {
         include_str!("sessions.rs"),
         include_str!("settings_dlg.rs"),
         include_str!("sidebar.rs"),
+        include_str!("spaces.rs"),
         include_str!("statusbar.rs"),
         include_str!("term.rs"),
         include_str!("textview.rs"),

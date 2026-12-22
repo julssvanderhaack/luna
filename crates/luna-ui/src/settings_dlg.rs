@@ -25,6 +25,7 @@ pub const INDEX: &[(u8, u8, &str)] = &[
     (0, 0, "Carpetas primero"),
     (0, 0, "Tamaños en KiB, MiB… (base 1024)"),
     (0, 0, "Contar los elementos de las carpetas"),
+    (0, 0, "Medir lo que ocupan las carpetas en las vistas de lista"),
     (0, 0, "Formato de fecha"),
     (0, 0, "Agrupar (vista de iconos)"),
     (1, 0, "Tema"),
@@ -489,6 +490,7 @@ impl LunaApp {
         rows.check(ui, "Orden", "Carpetas primero", &mut s.folders_first);
         rows.check(ui, "Tamaños", "Tamaños en KiB, MiB… (base 1024)", &mut s.size_iec);
         rows.check(ui, "", "Contar los elementos de las carpetas", &mut s.show_item_counts);
+        rows.check(ui, "", "Medir lo que ocupan las carpetas en las vistas de lista", &mut s.folder_space);
         rows.row(ui, "Formato de fecha", |ui, lk| {
             widgets::choice(ui, lk, &mut s.date_format, &[(0, tr("Relativa")), (1, tr("Corta")), (2, tr("Larga"))]);
         });

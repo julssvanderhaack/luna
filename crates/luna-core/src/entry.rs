@@ -17,6 +17,8 @@ pub struct Entry {
     pub path: PathBuf,
     /// Bytes; en carpetas, número de elementos; −1 = desconocido.
     pub size: i64,
+    /// En carpetas, los bytes de todo lo que contienen, si se han medido.
+    pub occupied: Option<u64>,
     /// Fecha de modificación en segundos Unix.
     pub mtime: i64,
     pub is_dir: bool,
@@ -69,6 +71,7 @@ impl Entry {
             name,
             path,
             size: 0,
+            occupied: None,
             mtime: 0,
             is_dir: false,
             is_link: false,
