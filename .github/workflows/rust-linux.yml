@@ -15,7 +15,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwayland-dev libxkbcommon-dev libgl1-mesa-dev \
-            xvfb xauth xdg-utils shared-mime-info poppler-utils ffmpeg libreoffice-writer \
+            xvfb xauth xdg-utils shared-mime-info poppler-utils ffmpeg \
+            libreoffice-writer libreoffice-calc libreoffice-draw libreoffice-impress \
             ripgrep p7zip-full
       - name: Compilar
         run: cargo build --workspace --locked

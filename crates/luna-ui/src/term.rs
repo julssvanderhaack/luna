@@ -641,7 +641,9 @@ mod tests {
         w.app.terms.dir = Some(w.path("dir"));
         w.app.terms.click = Some((file.clone(), Instant::now() - Duration::from_secs(1)));
         w.app.terms.flush_click(&w.ctx.clone());
-        typed(&mut w, &format!(">{}", file.display()));
+        // Entre comillas si le hacen falta (una carpeta temporal como `RUNNER~1`).
+        let whole = w.app.terms.all[0].quote(&file, false);
+        typed(&mut w, &format!(">{whole}"));
     }
 
     /// «Abrir terminal aquí» en una subcarpeta se queda en ella hasta que se navega.

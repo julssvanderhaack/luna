@@ -1,0 +1,6 @@
+# Los catálogos y las fuentes se incluyen al compilar: con los saltos de Windows, los textos de
+# varias líneas no se encontrarían.
+*.rs text eol=lf
+*.ts text eol=lf
+*.md text eol=lf
+*.toml text eol=lf

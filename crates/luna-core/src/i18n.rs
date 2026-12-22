@@ -124,8 +124,10 @@ fn unescape(s: &str) -> String {
 /// Lee un `.ts` de Qt Linguist (I18N-02). Se ignoran las traducciones vacías y las marcadas
 /// `unfinished`, `obsolete` o `vanished`.
 fn parse_ts(xml: &str) -> HashMap<String, String> {
+    // En un repositorio con los saltos de Windows, los textos del código siguen llevando `\n`.
+    let xml = xml.replace("\r\n", "\n");
     let mut map = HashMap::new();
-    let mut rest = xml;
+    let mut rest = xml.as_str();
     while let Some(start) = rest.find("<message") {
         let Some(end) = rest[start..].find("</message>") else { break };
         let block = &rest[start..start + end];
@@ -159,6 +161,12 @@ fn between<'a>(s: &'a str, a: &str, b: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saltos_de_windows() {
+        let ts = "<message>\r\n<source>a\r\n\r\nb</source>\r\n<translation>c\r\nd</translation>\r\n</message>";
+        assert_eq!(parse_ts(ts).get("a\n\nb").map(|s| s.as_str()), Some("c\nd"));
+    }
 
     #[test]
     fn i18n_08_catalogo() {
