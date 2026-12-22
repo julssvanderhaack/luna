@@ -1,6 +1,6 @@
 # Luna · Plan de mejoras de 0.9.0 a 1.0
 
-Propuesta del 21 de diciembre de 2026 basada en la revisión de Luna 0.9.0 en Linux. Queda pendiente validar Windows.
+Propuesta del 21 de diciembre de 2026 basada en la revisión de Luna 0.9.0 en Linux. La 0.9.3 pasa las pruebas automáticas en Linux y Windows; queda pendiente probarla a mano en Windows.
 
 | Versión propuesta | Objetivo | Resultado esperado |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ En la ejecución de `cargo test --workspace --locked` se registraron 376 pruebas
 
 - La suite completa terminó sin intervención con 384 pruebas superadas, 0 fallidas y 7 ignoradas. Tres de las ignoradas se ejecutaron aparte con éxito, las dos de rendimiento y la de papelera con un perfil temporal.
 - Se comprobó el ciclo de deshacer y rehacer una copia parcial con un socket Unix y un archivo normal. Un archivo ajeno añadido al destino después de copiar se conservó durante todo el ciclo.
-- Clippy terminó con advertencias. El flujo de Linux se añadió al repositorio y queda pendiente su primera ejecución en GitHub Actions y la validación en Windows.
+- Clippy terminó con advertencias. Los flujos de Linux y Windows pasan en GitHub Actions con la 0.9.3.
 
 ## 0.9.1 · Estabilidad
 
@@ -135,7 +135,7 @@ Revisar primero las funciones y atajos existentes para aprovechar lo que Luna ya
 
 **Criterio de cierre.** Comprobar los flujos con ratón y teclado, comprobar que los atajos respetan el foco de la terminal y verificar la restauración de sesiones tras reiniciar.
 
-Los flujos están en [productividad_tests.rs](../crates/luna-ui/src/productividad_tests.rs), con la ventana entera, ratón y teclado simulados y un intérprete de verdad en Linux. La sesión completa (paneles, vistas, pestañas fijas y terminal a la vista) se guarda en `session.toml`. Los programas que hubiera en la terminal no se recuperan. Queda pendiente validarlo en Windows.
+Los flujos están en [productividad_tests.rs](../crates/luna-ui/src/productividad_tests.rs), con la ventana entera, ratón y teclado simulados y un intérprete de verdad en Linux. La sesión completa (paneles, vistas, pestañas fijas y terminal a la vista) se guarda en `session.toml`. Los programas que hubiera en la terminal no se recuperan. En Windows pasan las pruebas automáticas; queda pendiente probarlo a mano.
 
 ### Funciones pendientes de priorizar
 
