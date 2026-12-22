@@ -95,6 +95,10 @@ fn collect(v: &serde_json::Value, out: &mut Vec<Drive>, seen: &mut Vec<PathBuf>)
         return;
     }
     let root = PathBuf::from(mount);
+    // Cada paquete snap de Ubuntu va en su propia imagen montada: no son discos de nadie.
+    if root.starts_with("/snap") || root.starts_with("/var/lib/snapd") {
+        return;
+    }
     if seen.iter().any(|p| p == &root) {
         return;
     }
@@ -258,6 +262,16 @@ mod tests {
         assert!(!is_device("/dev/../etc/passwd"));
         assert!(!is_device("/dev/"));
         assert!(is_device("/dev/sda1"));
+    }
+
+    #[test]
+    fn los_paquetes_snap_no_son_discos() {
+        let v = |s: &str| -> serde_json::Value { serde_json::from_str(s).unwrap() };
+        let (mut out, mut seen) = (Vec::new(), Vec::new());
+        for mount in ["/snap/core22/3177", "/var/lib/snapd/snap/firefox/1", "/mnt/snap"] {
+            collect(&v(&format!(r#"{{"type":"loop","fstype":"squashfs","size":1,"mountpoint":"{mount}"}}"#)), &mut out, &mut seen);
+        }
+        assert_eq!(out.iter().map(|d| d.root.as_path()).collect::<Vec<_>>(), [Path::new("/mnt/snap")]);
     }
 
     #[test]

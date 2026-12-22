@@ -304,6 +304,7 @@ mod tests {
             let want = format::size(4_000_000, w.app.s.size_iec);
             assert!(w.sees(&want), "vista {mode}: no se ve {want}");
             // Ya medido, en reposo no pide más fotogramas.
+            w.until("los ajustes guardados", |a| a.settings_changed.is_none());
             w.pause();
             assert!(w.repaint_in > Duration::from_millis(200), "vista {mode}: {:?}", w.repaint_in);
         }
