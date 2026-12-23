@@ -111,7 +111,8 @@ pub struct Options {
     pub select: bool,
 }
 
-/// Abre la ventana o, si ya hay una, se lo da a ella. `args`: carpetas, archivos o lugares a
+/// Abre la ventana o, si ya hay una y se pide algo concreto, se lo da a ella; sin `args`, siempre
+/// una ventana nueva. `args`: carpetas, archivos o lugares a
 /// abrir, cada uno en una pestaña (CLI-01…04): un archivo abre su carpeta con él seleccionado.
 pub fn run(args: Vec<String>, options: Options) -> eframe::Result<()> {
     luna_platform::default_manager::free_win_e();
@@ -119,7 +120,7 @@ pub fn run(args: Vec<String>, options: Options) -> eframe::Result<()> {
     let kf = luna_platform::known_folders();
     // El turno se suelta con la ventana ya lista: varias carpetas abiertas a la vez van a la misma.
     let turn = (!options.new_window && luna_core::Settings::load(&kf.config).0.single_window).then(luna_platform::instance::opening);
-    if turn.is_some() && luna_platform::instance::hand_over(&to_words(&start)) {
+    if turn.is_some() && !args.is_empty() && luna_platform::instance::hand_over(&to_words(&start)) {
         return Ok(());
     }
     // La carpeta desde la que se abre Luna no se queda en uso: Windows no dejaría borrarla ni

@@ -60,7 +60,7 @@ y, donde no aplica, la entrada se oculta en vez de romperse.
   quita al abrirse y, sin ventana, al iniciar sesión (`--free-win-e`).
 - [x] **Una sola ventana**: lo que se abre desde fuera va a una pestaña de la
   última ventana usada (`luna-platform::instance`); `Ctrl+N` y
-  `--new-window` abren otra.
+  `--new-window` abren otra, y también `luna` sin parámetros.
 - [x] **Instalador** en Archivos de programa (`packaging/windows`).
 - [x] Las rutas de la línea de órdenes llegan como las entiende el Shell: sin
   `\\?\`, con el que fallaban la papelera, las miniaturas y el arrastre.

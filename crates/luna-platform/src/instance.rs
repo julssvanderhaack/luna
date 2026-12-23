@@ -1,5 +1,5 @@
-//! Una sola ventana: lo que se abre desde fuera (el escritorio, otro programa, `Win+E`) va a una
-//! pestaña de la ventana de Luna que ya hay.
+//! Una sola ventana: lo que se abre desde fuera (el escritorio, otro programa) va a una
+//! pestaña de la ventana de Luna que ya hay. Sin nada que abrir (`luna`, su icono, `Win+E`), siempre una ventana nueva.
 //!
 //! Cada ventana es un proceso y tiene su puerta: una tubería en Windows y un socket en Linux. Quien
 //! se abre llama a la de la última ventana usada, le da lo que tenía que abrir y se va. Solo se habla

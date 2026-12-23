@@ -1,7 +1,7 @@
 # Luna
 
 <p align="center">
-  <img src="new_logo.png" alt="Logotipo de Luna" width="180">
+  <img src="betterlogo.png" alt="Logotipo de Luna" width="180">
 </p>
 
 Luna es un explorador de archivos de escritorio escrito en Rust para Linux y Windows. Reúne navegación por pestañas, varias vistas, operaciones con archivos y herramientas como la vista previa, Git y la terminal integrada.
@@ -37,7 +37,7 @@ La deja en `/usr/local`; con `--uninstall` se quita.
 
 Instalar Luna no cambia con qué se abren las carpetas. Cada usuario lo elige en **Ajustes › Comportamiento**, con **Abrir las carpetas y las unidades con Luna**. Al desmarcarlo vuelve lo que había.
 
-- Lo que se abre desde otros programas va a una pestaña de la última ventana de Luna usada. Se puede cambiar en la misma página, y `Ctrl+N` abre siempre otra ventana.
+- Las carpetas y los archivos que se abren desde otros programas van a una pestaña de la última ventana de Luna usada. Se puede cambiar en la misma página. `luna` sin parámetros (también desde su icono o con `Win+E`) y `Ctrl+N` abren siempre otra ventana.
 - **Windows**: `Win+E` se elige aparte. En las versiones recientes de Windows 11, Luna se ejecuta un momento y sin ventana al iniciar sesión para que el Explorador no se lo quede. El Panel de control y las demás carpetas especiales los sigue abriendo el Explorador, igual que el escritorio y los diálogos de abrir y guardar. Windows no tiene una opción oficial para cambiar de explorador, así que algunos programas pueden seguir abriendo el suyo con «Mostrar en la carpeta».
 - **Linux**: Luna atiende también a «Mostrar en la carpeta» de los navegadores (`org.freedesktop.FileManager1`), salvo mientras otro explorador en marcha tenga ocupado ese servicio.
 

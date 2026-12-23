@@ -976,8 +976,8 @@ impl LunaApp {
         }
     }
 
-    /// Lo que se ha abierto desde fuera con esta ventana ya abierta. Sin nada concreto que abrir
-    /// (el icono de Luna, `Win+E`), la carpeta personal.
+    /// Lo que se ha abierto desde fuera con esta ventana ya abierta. Si nada de lo pedido
+    /// existe, la carpeta personal.
     pub(crate) fn arrived(&mut self, ctx: &egui::Context, mut start: Vec<crate::Start>) {
         if start.is_empty() {
             start.push((Location::Dir(self.kf.home.clone()), Vec::new()));

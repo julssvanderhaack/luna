@@ -4,7 +4,7 @@ members = ["crates/luna-core", "crates/luna-platform", "crates/luna-ui", "crates
 
 [workspace.package]
 # Cargo solo admite tres números: el cuarto va detrás del `+` y se enseña con un punto.
-version = "0.9.3+1"
+version = "0.9.3+2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
