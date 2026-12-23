@@ -89,7 +89,7 @@ impl LunaApp {
         }
         self.git_item_menu(m, p, &sel, acts);
         m.sep();
-        if m.item_f10(tr("Más opciones de Windows")) {
+        if cfg!(windows) && m.item_f10(tr("Más opciones de Windows")) {
             acts.push(Action::ShellMenu(paths, m.at()));
         }
         if m.item(tr("Propiedades"), "Alt+Intro") {
@@ -236,12 +236,14 @@ impl LunaApp {
         let ext = |e: &Entry| e.path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
         let kind = ext(first);
         let same = sel.iter().all(|e| ext(e) == kind);
-        let program = luna_platform::is_executable_name(&first.display);
+        // En Linux hay que mirar cada archivo: con muchos, bastan los primeros.
+        let program = sel.iter().take(if cfg!(windows) { 1 } else { 50 }).any(|e| luna_platform::runs_on_open(&e.path));
         let apps = same.then(|| self.apps_for(first, false)).flatten();
         let choices = apps.as_deref().unwrap_or_default();
         // Un programa no se abre con nada.
         let usual = choices.iter().find(|a| a.default).filter(|_| !program);
-        if m.item(usual.map_or(tr("Abrir"), |a| trf("Abrir con %1", &[&a.name])), "Intro") {
+        let open = if program && !cfg!(windows) && sel.len() == 1 { tr("Ejecutar") } else { tr("Abrir") };
+        if m.item(usual.map_or(open, |a| trf("Abrir con %1", &[&a.name])), "Intro") {
             acts.push(Action::Open(paths.to_vec()));
         }
         if same {
@@ -261,7 +263,7 @@ impl LunaApp {
                 }
             });
         }
-        if sel.len() == 1 && program && m.item(tr("Ejecutar como administrador"), "") {
+        if cfg!(windows) && sel.len() == 1 && program && m.item(tr("Ejecutar como administrador"), "") {
             acts.push(Action::RunAsAdmin(first.path.clone()));
         }
     }
@@ -299,7 +301,7 @@ impl LunaApp {
             }
         }
         m.sep();
-        if m.item_f10(tr("Más opciones de Windows")) {
+        if cfg!(windows) && m.item_f10(tr("Más opciones de Windows")) {
             acts.push(Action::ShellMenu(paths.to_vec(), m.at()));
         }
         if m.item(tr("Propiedades"), "Alt+Intro") {
@@ -366,7 +368,7 @@ impl LunaApp {
         if !self.bookmarks.contains(d) && m.item(tr("Añadir carpeta a marcadores"), "Ctrl+D") {
             acts.push(Action::AddBookmark(d.to_path_buf()));
         }
-        if m.item_f10(tr("Más opciones de Windows")) {
+        if cfg!(windows) && m.item_f10(tr("Más opciones de Windows")) {
             acts.push(Action::ShellMenu(vec![d.to_path_buf()], m.at()));
         }
         if m.item(tr("Propiedades de la carpeta"), "") {

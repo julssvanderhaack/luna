@@ -467,8 +467,12 @@ impl LunaApp {
         let mut size = w.size;
         let close = widgets::floating(ctx, area(w.id), &lk, &mut size, w.nth, &title, front, |ui, r| {
             let (windows, shut) = (tr("Propiedades de Windows…"), tr("Cerrar"));
-            let foot = widgets::foot_buttons(ui, &lk, r, &[Button { label: &windows, left: true, ..Default::default() }, Button { label: &shut, primary: true, ..Default::default() }]);
-            if foot.hit == Some(0) {
+            let buttons = [Button { label: &windows, left: true, ..Default::default() }, Button { label: &shut, primary: true, ..Default::default() }];
+            // La hoja de Windows solo está en Windows.
+            let skip = if cfg!(windows) { 0 } else { 1 };
+            let foot = widgets::foot_buttons(ui, &lk, r, &buttons[skip..]);
+            let hit = foot.hit.map(|i| i + skip);
+            if hit == Some(0) {
                 asks.push(Ask::Act(Action::WindowsProperties(w.paths.clone())));
             }
             let r = foot.above;
@@ -496,7 +500,7 @@ impl LunaApp {
                     Page::Apps => self.props_apps(ui, &lk, w, asks),
                 }
             });
-            foot.hit == Some(1)
+            hit == Some(1)
         });
         w.size = size;
         // Mientras se escribe el nombre, Intro y Esc son suyas.
@@ -640,10 +644,11 @@ impl LunaApp {
             if widgets::checkbox3(ui, lk, readonly.filter(|_| files).or(if files { None } else { Some(false) }), &label, busy || !files) {
                 asks.push(Ask::Attr(Attr::ReadOnly, readonly != Some(true)));
             }
-            if widgets::checkbox3(ui, lk, f.hidden, &tr("Oculto"), busy) {
+            // En Linux se oculta con un punto delante del nombre: no es un atributo.
+            if cfg!(windows) && widgets::checkbox3(ui, lk, f.hidden, &tr("Oculto"), busy) {
                 asks.push(Ask::Attr(Attr::Hidden, f.hidden != Some(true)));
             }
-            if folders {
+            if cfg!(windows) && folders {
                 widgets::checkbox(ui, lk, &mut w.deep, &tr("Ocultar o mostrar también todo lo que contiene"));
             }
             ui.spacing_mut().item_spacing.y = 6.0;
@@ -682,9 +687,11 @@ impl LunaApp {
                 access_table(ui, lk, r, dir);
             }
         }
-        ui.add_space(8.0);
-        if widgets::fill_button(ui, lk, &tr("Cambiar los permisos en Windows…"), false).clicked() {
-            asks.push(Ask::Act(Action::WindowsSecurity(w.first.path.clone())));
+        if cfg!(windows) {
+            ui.add_space(8.0);
+            if widgets::fill_button(ui, lk, &tr("Cambiar los permisos en Windows…"), false).clicked() {
+                asks.push(Ask::Act(Action::WindowsSecurity(w.first.path.clone())));
+            }
         }
         ui.add_space(6.0);
     }
@@ -720,7 +727,7 @@ impl LunaApp {
         };
         let path = w.first.path.clone();
         if apps.is_empty() {
-            note(ui, lk, &tr("Windows no conoce ninguna aplicación que lo abra."), false);
+            note(ui, lk, &tr(if cfg!(windows) { "Windows no conoce ninguna aplicación que lo abra." } else { "No hay ninguna aplicación conocida que lo abra." }), false);
         } else {
             note(ui, lk, &trf("Aplicaciones que abren «%1»:", &[&self.type_desc(&w.first)]), false);
             ui.add_space(2.0);

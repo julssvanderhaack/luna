@@ -2200,5 +2200,33 @@ You are asked only once for each repository.</translation>
       <source>Abrir en Luna</source>
       <translation>Open in Luna</translation>
     </message>
+    <message>
+      <source>Ha terminado. Pulsa Intro para cerrar.</source>
+      <translation>Finished. Press Enter to close.</translation>
+    </message>
+    <message>
+      <source>No hay ninguna aplicación conocida que lo abra.</source>
+      <translation>No known application opens it.</translation>
+    </message>
+    <message>
+      <source>Luna no se conecta por NFS. Monta la carpeta en el sistema y ábrela por su ruta.</source>
+      <translation>Luna does not connect over NFS. Mount the folder in the system and open it by its path.</translation>
+    </message>
+    <message>
+      <source>El sistema pedirá las credenciales si las necesita.</source>
+      <translation>The system will ask for credentials if it needs them.</translation>
+    </message>
+    <message>
+      <source>Luna puede repetirlo como administrador: el sistema te pedirá permiso.</source>
+      <translation>Luna can retry it as administrator: the system will ask you for permission.</translation>
+    </message>
+    <message>
+      <source>No se encuentra el programa ssh. Instala el cliente de OpenSSH.</source>
+      <translation>The ssh program was not found. Install the OpenSSH client.</translation>
+    </message>
+    <message>
+      <source>No se puede comprobar el certificado de «%1» (quizá lo ha firmado el propio servidor). Sigue solo si su huella es la que esperas:</source>
+      <translation>The certificate of “%1” cannot be verified (the server may have signed it itself). Continue only if its fingerprint is the one you expect:</translation>
+    </message>
   </context>
 </TS>

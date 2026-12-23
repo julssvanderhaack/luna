@@ -631,7 +631,7 @@ impl LunaApp {
             }
         });
         rows.row(ui, "Terminal externo (Mayús+F4)", |ui, lk| {
-            widgets::field(ui, lk, egui::Id::unique("luna-ajustes-wt"), &mut s.terminal_command, "wt.exe", 420.0);
+            widgets::field(ui, lk, egui::Id::unique("luna-ajustes-wt"), &mut s.terminal_command, if cfg!(windows) { "wt.exe" } else { "xdg-terminal-exec" }, 420.0);
         });
     }
 }

@@ -348,7 +348,8 @@ fn caben_en_cualquier_ventana() {
         for page in ["General", "Permisos", "Abrir con"] {
             w.pick(page);
             let seen = w.send(vec![]);
-            for t in ["General", "Permisos", "Abrir con", "Propiedades de Windows…", "Cerrar"] {
+            assert_eq!(seen.iter().any(|(s, _)| s.contains("Windows")), cfg!(windows), "{seen:?}");
+            for t in ["General", "Permisos", "Abrir con", "Cerrar"].into_iter().chain(cfg!(windows).then_some("Propiedades de Windows…")) {
                 assert!(seen.iter().any(|(s, r)| s == t && screen.contains_rect(*r)), "{size}, {font}: no se ve «{t}»");
             }
         }

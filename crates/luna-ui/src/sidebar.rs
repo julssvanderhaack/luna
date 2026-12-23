@@ -519,7 +519,8 @@ impl LunaApp {
                         }
                         m.sep();
                         if m.item(tr("Propiedades"), "") {
-                            acts.push(Action::WindowsProperties(vec![d.root.clone()]));
+                            let root = vec![d.root.clone()];
+                            acts.push(if cfg!(windows) { Action::WindowsProperties(root) } else { Action::PropertiesOf(root) });
                         }
                         section_items(m, shown, acts);
                     });

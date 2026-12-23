@@ -420,6 +420,9 @@ pub struct LunaApp {
     pub parked: Vec<Dialog>,
     #[cfg(test)]
     pub launched: Vec<PathBuf>,
+    /// Lo que se habría ejecutado.
+    #[cfg(test)]
+    pub ran: Vec<PathBuf>,
     /// Lo que se llevaría el ratón y lo que enseñaría el menú de Windows.
     #[cfg(test)]
     pub dragged: Vec<PathBuf>,
@@ -860,6 +863,8 @@ impl LunaApp {
             parked: Vec::new(),
             #[cfg(test)]
             launched: Vec::new(),
+            #[cfg(test)]
+            ran: Vec::new(),
             #[cfg(test)]
             dragged: Vec::new(),
             #[cfg(test)]
@@ -2192,6 +2197,17 @@ impl LunaApp {
         luna_platform::open_path(path)
     }
 
+    /// Ejecuta un programa o un guion. En las pruebas solo se apunta.
+    fn run_program(&mut self, path: &Path) -> Result<(), String> {
+        #[cfg(test)]
+        {
+            self.ran.push(path.to_path_buf());
+            Ok(())
+        }
+        #[cfg(not(test))]
+        luna_platform::run_program(path, &tr("Ha terminado. Pulsa Intro para cerrar."))
+    }
+
     /// ¿Es carpeta? Según lo ya listado en algún panel; `None` si no está.
     fn listed_dir(&self, path: &Path) -> Option<bool> {
         let shown = self.tabs.iter().flat_map(|t| &t.panes).flat_map(|p| {
@@ -2258,7 +2274,9 @@ impl LunaApp {
             } else if self.opens_by_decrypting(&e) {
                 locked.push(path);
             } else {
-                match self.launch(&path) {
+                // En Windows ejecutar un programa ya es abrirlo.
+                let opened = if !cfg!(windows) && luna_platform::runs_on_open(&path) { self.run_program(&path) } else { self.launch(&path) };
+                match opened {
                     Ok(()) => self.change_shared_lists(|s| places::add_recent(s, &path)),
                     Err(m) => errors.push(format!("{}: {m}", e.display)),
                 }

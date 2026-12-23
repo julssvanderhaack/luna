@@ -468,14 +468,19 @@ fn el_menu_se_maneja_entero_con_el_teclado() {
     w.press(Key::Enter, Modifiers::NONE);
     assert_eq!(w.app.launched, [w.path("informe.txt")]);
     assert!(!w.sees("Cortar") && w.app.key_menu.is_none());
-    // La misma tecla, con él abierto, es «Más opciones de Windows».
+    // La misma tecla, con él abierto, es «Más opciones de Windows», que solo está en Windows.
     w.press(Key::F10, Modifiers::SHIFT);
     let row = w.at("Cortar");
     assert!(w.app.shell_menu.is_none());
-    w.press(Key::F10, Modifiers::SHIFT);
-    let (paths, pos) = w.app.shell_menu.take().expect("el menú de Windows");
-    assert_eq!(paths, [w.path("informe.txt")]);
-    assert!((pos.x - row.x).abs() < 200.0, "{pos:?} y {row:?}");
+    assert_eq!(w.sees("Más opciones de Windows"), cfg!(windows));
+    if cfg!(windows) {
+        w.press(Key::F10, Modifiers::SHIFT);
+        let (paths, pos) = w.app.shell_menu.take().expect("el menú de Windows");
+        assert_eq!(paths, [w.path("informe.txt")]);
+        assert!((pos.x - row.x).abs() < 200.0, "{pos:?} y {row:?}");
+    } else {
+        w.press(Key::Escape, Modifiers::NONE);
+    }
     assert!(!w.sees("Cortar"));
     // Sin nada elegido, el de la carpeta.
     w.pause();

@@ -170,7 +170,7 @@ impl LunaApp {
             Command::Refresh => self.refresh_network(),
             Command::Invalid => self.errors(tr("Conectar a un servidor…"), vec![tr("Escribe un servidor y un recurso compartido sin credenciales en la dirección.")]),
             Command::BadServer => self.errors(tr("Conectar a un servidor…"), vec![tr("Escribe un nombre de equipo o una dirección válidos, sin contraseña.")]),
-            Command::Nfs => self.errors(tr("Conectar a un servidor…"), vec![tr("Luna no se conecta por NFS. Con «Cliente para NFS» activado en las características de Windows, escribe la ruta como \\\\servidor\\carpeta.")]),
+            Command::Nfs => self.errors(tr("Conectar a un servidor…"), vec![tr(if cfg!(windows) { "Luna no se conecta por NFS. Con «Cliente para NFS» activado en las características de Windows, escribe la ruta como \\\\servidor\\carpeta." } else { "Luna no se conecta por NFS. Monta la carpeta en el sistema y ábrela por su ruta." })]),
         }
     }
 
@@ -325,7 +325,7 @@ impl LunaApp {
                 }
                 submit = fields.iter().any(|f| f.lost_focus()) && ctx.input(|i| i.key_pressed(Key::Enter));
                 let about = match form.kind {
-                    Kind::Smb => tr("Windows pedirá las credenciales si las necesita."),
+                    Kind::Smb => tr(if cfg!(windows) { "Windows pedirá las credenciales si las necesita." } else { "El sistema pedirá las credenciales si las necesita." }),
                     Kind::Server(Protocol::Ftp) => tr("Por FTP la contraseña y los archivos viajan sin cifrar."),
                     Kind::Server(_) => tr("La contraseña se pide si hace falta y no se guarda."),
                 };

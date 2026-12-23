@@ -120,6 +120,29 @@ fn cambiar_el_nombre() {
     }
 }
 
+/// En Linux, un guion con permiso de ejecución se ejecuta al abrirlo, y un editor se elige en
+/// «Abrir con». Sin el permiso es un texto más.
+#[cfg(target_os = "linux")]
+#[test]
+fn lo_ejecutable_se_ejecuta() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = window(2);
+    let file = w.path("informe.txt");
+    std::fs::write(&file, "#!/bin/sh\n").unwrap();
+    double_click(&mut w, "informe.txt");
+    assert_eq!((w.app.launched.len(), w.app.ran.len()), (1, 0));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    double_click(&mut w, "informe.txt");
+    assert_eq!((w.app.launched.len(), &w.app.ran[..]), (1, &[file.clone()][..]));
+    let pos = at(&mut w, "informe.txt");
+    w.click_with(pos, PointerButton::Secondary);
+    at(&mut w, "Abrir con");
+    assert!(!w.sees("Más opciones de Windows") && !w.sees("Ejecutar como administrador"));
+    let run = at(&mut w, "Ejecutar");
+    w.click(run);
+    assert_eq!((w.app.launched.len(), w.app.ran.len()), (1, 2));
+}
+
 #[test]
 fn el_menu_de_un_archivo() {
     for mode in VIEWS {

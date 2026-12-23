@@ -355,11 +355,35 @@ pub fn open_with_dialog(path: &Path, change: bool, done: impl FnOnce() + Send + 
 pub fn open_with_dialog(_path: &Path, _change: bool, _done: impl FnOnce() + Send + 'static) {}
 pub fn show_properties(_path: &Path) {}
 pub fn open_terminal(dir: &Path, command: &str) -> Result<(), String> {
-    let cmd = if command.is_empty() { "xdg-terminal-exec" } else { command };
+    let cmd = if command.is_empty() || command == "wt.exe" { "xdg-terminal-exec" } else { command };
     std::process::Command::new(cmd).current_dir(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 pub fn is_executable_name(_name: &str) -> bool {
     false
+}
+/// ¿Abrirlo es ejecutarlo? En Linux, lo que tiene permiso de ejecución y se puede ejecutar.
+pub fn runs_on_open(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_apps::runs_on_open(path)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        false
+    }
+}
+/// Ejecuta un archivo. `done`: lo que se lee al acabar un guion, que va en un terminal.
+pub fn run_program(path: &Path, done: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_apps::run_program(path, done)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = done;
+        open_path(path)
+    }
 }
 pub fn type_description(_name: &str, _is_dir: bool) -> Option<String> {
     None

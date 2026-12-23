@@ -136,6 +136,81 @@ fn can_run(path: &Path) -> bool {
     path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
+/// Cómo se ejecuta un archivo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Program {
+    /// Un binario: se lanza tal cual.
+    Binary,
+    /// Un guion, con su intérprete si no lo dice él: va en un terminal.
+    Script(Option<&'static str>),
+}
+
+/// Qué se ejecuta al abrir `path`: tiene que tener el permiso y ser algo que se pueda ejecutar. El
+/// permiso solo no basta: en un disco FAT o NTFS lo tienen todos, también las fotos.
+fn program_of(path: &Path) -> Option<Program> {
+    use std::io::Read;
+    if !can_run(path) || rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_err() {
+        return None;
+    }
+    let mut head = Vec::new();
+    std::fs::File::open(path).ok()?.take(18).read_to_end(&mut head).ok()?;
+    if head.starts_with(b"#!") {
+        return Some(Program::Script(None));
+    }
+    if head.starts_with(b"\x7fELF") {
+        // Las bibliotecas también son ELF y suelen llevar el permiso.
+        let name = path.file_name()?.to_string_lossy();
+        let library = name.ends_with(".so") || name.contains(".so.");
+        // El tipo: 2 y 3 son programas; un `.o` no lo es.
+        let kind = head.get(16..18).map(|b| b[0].max(b[1]));
+        return (!library && matches!(kind, Some(2 | 3))).then_some(Program::Binary);
+    }
+    let shell = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "sh" => "sh",
+        "bash" => "bash",
+        "zsh" => "zsh",
+        "fish" => "fish",
+        _ => return None,
+    };
+    Some(Program::Script(Some(shell)))
+}
+
+/// ¿Abrirlo es ejecutarlo?
+pub(crate) fn runs_on_open(path: &Path) -> bool {
+    program_of(path).is_some()
+}
+
+/// Lo que se ejecuta en el terminal: en la carpeta del guion y sin cerrarse hasta pulsar Intro, para
+/// que dé tiempo a leer lo que ha dicho. `$0` es lo que se dice al acabar.
+const IN_TERMINAL: &str = r#"cd -- "$1"; shift; "$@"; printf '\n[%s] %s ' "$?" "$0"; read -r _"#;
+
+fn script_argv(path: &Path, shell: Option<&str>, done: &str) -> Vec<OsString> {
+    let dir = path.parent().unwrap_or(Path::new("/"));
+    let mut argv: Vec<OsString> = ["sh", "-c", IN_TERMINAL, done].map(OsString::from).into();
+    argv.push(dir.into());
+    argv.extend(shell.map(OsString::from));
+    argv.push(path.into());
+    argv
+}
+
+/// Ejecuta `path` en su carpeta. `done`: lo que se lee en el terminal al acabar un guion.
+pub(crate) fn run_program(path: &Path, done: &str) -> Result<(), String> {
+    let dir = path.parent().unwrap_or(Path::new("/"));
+    match program_of(path).ok_or_else(|| "No se puede ejecutar.".to_string())? {
+        Program::Binary => spawn_argv(&[path.into()], dir),
+        Program::Script(shell) => {
+            const TERMINALS: [(&str, Option<&str>); 7] =
+                [("xdg-terminal-exec", None), ("kitty", None), ("foot", None), ("alacritty", Some("-e")), ("gnome-terminal", Some("--")), ("konsole", Some("-e")), ("xterm", Some("-e"))];
+            let env = XdgEnv::from_process().ok_or_else(|| "No se encuentra el entorno de escritorio.".to_string())?;
+            let (terminal, flag) = TERMINALS.iter().find(|t| env.find_program(t.0).is_some()).ok_or_else(|| "No se encuentra ningún terminal.".to_string())?;
+            let mut argv = vec![OsString::from(terminal)];
+            argv.extend(flag.map(OsString::from));
+            argv.extend(script_argv(path, shell, done));
+            spawn_argv(&argv, dir)
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct App {
     id: String,
@@ -1212,6 +1287,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Se ejecuta lo que tiene el permiso y se puede ejecutar; lo demás se abre con su aplicación.
+    #[test]
+    fn lo_que_se_ejecuta_al_abrirlo() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp("ejecutar");
+        let elf = |kind: u8| [b"\x7fELF".as_slice(), &[0; 12], &[kind, 0]].concat();
+        let all: [(&str, Vec<u8>, Option<Program>); 9] = [
+            ("guion.sh", b"#!/bin/sh\n".to_vec(), Some(Program::Script(None))),
+            ("sin-extension", b"#!/usr/bin/env python3\n".to_vec(), Some(Program::Script(None))),
+            ("notas.txt", b"#!/bin/sh\n".to_vec(), Some(Program::Script(None))),
+            ("sin-cabecera.sh", b"echo hola\n".to_vec(), Some(Program::Script(Some("sh")))),
+            ("programa", elf(3), Some(Program::Binary)),
+            ("libcosas.so.1", elf(3), None),
+            ("cosas.o", elf(1), None),
+            ("foto.jpg", b"\xff\xd8\xff".to_vec(), None),
+            ("LEEME.md", b"> una cita\n".to_vec(), None),
+        ];
+        for (name, bytes, want) in all {
+            let f = d.join(name);
+            std::fs::write(&f, bytes).unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(program_of(&f), None, "{name} sin permiso");
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(program_of(&f), want, "{name}");
+        }
+        assert_eq!(program_of(&d), None, "una carpeta");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Un guion corre en su carpeta, con nombres raros, y al final se dice cómo ha acabado.
+    #[test]
+    fn un_guion_en_el_terminal() {
+        let d = temp("guion").join("a $b 'c'");
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("-mi guion;.sh");
+        std::fs::write(&f, "pwd\nexit 3\n").unwrap();
+        let argv = script_argv(&f, Some("sh"), "Listo %s");
+        let out = Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{}\n\n[3] Listo %s ", d.display()));
+        std::fs::remove_dir_all(d.parent().unwrap()).unwrap();
     }
 
     #[test]

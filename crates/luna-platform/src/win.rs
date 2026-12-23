@@ -1082,6 +1082,16 @@ fn wt_args(dir: &Path) -> Vec<String> {
     args.into_iter().map(|a| a.replace(';', r"\;")).collect()
 }
 
+/// ¿Abrirlo es ejecutarlo?
+pub fn runs_on_open(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| is_executable_name(&n.to_string_lossy()))
+}
+
+/// Ejecuta un archivo. Windows ya sabe cómo.
+pub fn run_program(path: &Path, _done: &str) -> Result<(), String> {
+    open_path(path)
+}
+
 /// ¿Es un programa según `PATHEXT` o un script (PAN-23 en Windows)?
 pub fn is_executable_name(name: &str) -> bool {
     let lower = name.to_lowercase();

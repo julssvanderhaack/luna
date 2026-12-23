@@ -406,7 +406,7 @@ impl LunaApp {
         if spec.sources.len() > 1 {
             said = format!("{said}\n{}", trf("Afecta a %1 elementos.", &[&spec.sources.len().to_string()]));
         }
-        said = format!("{said}\n\n{}", tr("Luna puede repetirlo como administrador: Windows te pedirá permiso."));
+        said = format!("{said}\n\n{}", tr(if cfg!(windows) { "Luna puede repetirlo como administrador: Windows te pedirá permiso." } else { "Luna puede repetirlo como administrador: el sistema te pedirá permiso." }));
         if keeps {
             said = format!("{said} {}", tr("Lo que ya exista y sea distinto no se reemplaza: se guardan los dos."));
         }

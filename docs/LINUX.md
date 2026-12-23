@@ -13,6 +13,7 @@ La ventana admite Wayland y X11. Para las vistas previas de PDF se necesitan `pd
 ## Lo que ya funciona
 
 - **Aplicaciones** («Abrir con…» y «Cambiar la predeterminada…»): se leen los `.desktop`, `mimeapps.list`, `mimeinfo.cache` y `globs2` de freedesktop, y el tipo se pregunta a `xdg-mime` con una tabla de extensiones como respaldo. El selector usa `zenity` o `kdialog` si están instalados.
+- **Programas y guiones**: al abrir un archivo con permiso de ejecución, Luna lo ejecuta si es un programa (ELF), un guion con `#!` o un `.sh`, `.bash`, `.zsh` o `.fish`. Los guiones van en un terminal (`xdg-terminal-exec` o el primero que haya), que espera a que pulses Intro al acabar. Para editarlos, clic derecho › «Abrir con». Lo demás se abre con su aplicación aunque tenga el permiso: en los discos FAT y NTFS lo tienen todos los archivos.
 - **Operaciones con privilegios**: un auxiliar (`luna --admin-helper`) se habla por una tubería de Unix privada bajo `XDG_RUNTIME_DIR` y se lanza con `pkexec`. Quien pide y quien atiende comprueban el proceso del otro (`SO_PEERCRED`).
 - **Unidades**: se enumeran con `lsblk` y se expulsan con `udisksctl`/`findmnt`.
 - **Servidores de la red local** (Avahi/DNS-SD): `avahi-browse` para verlos y `avahi-publish-service` para anunciar el servicio SFTP de Luna.

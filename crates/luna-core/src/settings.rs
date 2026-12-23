@@ -415,7 +415,7 @@ impl Settings {
             toolbar_icon_size: i.get_int("toolbar/iconSize", 1, 0, 2),
             toolbar_luna_label: LunaLabel::from_key(&s("toolbar/lunaLabel", "")),
             toolbar_layout: layout,
-            terminal_command: s("terminal/command", "wt.exe"),
+            terminal_command: s("terminal/command", if cfg!(windows) { "wt.exe" } else { "" }),
             terminal_shell: s("terminal/shell", ""),
             terminal_height: i.get_int("terminal/height", 200, 80, 4000),
             terminal_click_inserts: i.get_bool("terminal/clickInserts", true),

@@ -339,7 +339,7 @@ pub fn phrase(server: &Server, e: &ConnectError) -> String {
         ConnectError::HostRejected => tr("No se ha aceptado la clave del servidor."),
         ConnectError::NoSftp => tr("El servidor no tiene SFTP activado."),
         ConnectError::NoTls => tr("El servidor no admite FTPS: no quiere cifrar la conexión."),
-        ConnectError::NoSsh => tr("No se encuentra ssh.exe. Actívalo en Windows, en «Características opcionales» > «Cliente OpenSSH»."),
+        ConnectError::NoSsh => tr(if cfg!(windows) { "No se encuentra ssh.exe. Actívalo en Windows, en «Características opcionales» > «Cliente OpenSSH»." } else { "No se encuentra el programa ssh. Instala el cliente de OpenSSH." }),
         ConnectError::Cancelled => tr("Cancelado."),
         ConnectError::Other(m) => m.clone(),
     }
@@ -1041,7 +1041,12 @@ impl Prompt {
             // La línea dice «ED25519 key fingerprint is SHA256:…».
             let fingerprint = prompt.lines().find(|l| l.contains("fingerprint is")).unwrap_or(prompt).trim().trim_end_matches('.');
             let text = if prompt.starts_with("certificate") {
-                trf("Windows no puede comprobar el certificado de «%1» (quizá lo ha firmado el propio servidor). Sigue solo si su huella es la que esperas:", &[&server.host])
+                let unknown = if cfg!(windows) {
+                    "Windows no puede comprobar el certificado de «%1» (quizá lo ha firmado el propio servidor). Sigue solo si su huella es la que esperas:"
+                } else {
+                    "No se puede comprobar el certificado de «%1» (quizá lo ha firmado el propio servidor). Sigue solo si su huella es la que esperas:"
+                };
+                trf(unknown, &[&server.host])
             } else {
                 trf("Es la primera vez que te conectas a «%1». Antes de seguir, comprueba que la huella de su clave es la que esperas:", &[&server.host])
             };

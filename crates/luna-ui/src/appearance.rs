@@ -56,6 +56,7 @@ impl LunaApp {
     fn font_label(&self, value: &str, is_ui: bool) -> String {
         match value {
             "" if is_ui && self.desktop_appearance() => format!("{OWN_MONO} ({})", tr("Sistema")),
+            "" if !cfg!(windows) => tr("Sistema"),
             "" if is_ui => format!("Segoe UI ({})", tr("la de Windows")),
             "" => format!("{} ({})", crate::fonts::windows_mono_name(), tr("la de Windows")),
             v if v.eq_ignore_ascii_case(OWN_UI) => format!("{OWN_UI} ({})", tr("la de Cid")),
@@ -403,7 +404,12 @@ impl LunaApp {
                 rows.row(ui, "Botones de la ventana", |ui, lk| self.winbtn_combo(ui, lk));
                 rows.row(ui, "Iconos de los archivos", |ui, lk| {
                     let mut icons = self.s.icons();
-                    let all = [(FileIcons::Cid, tr("Los de Cid")), (FileIcons::Windows, tr("Los de Windows")), (FileIcons::Lines, tr("Tarjetas"))];
+                    let mut all = vec![(FileIcons::Cid, tr("Los de Cid")), (FileIcons::Windows, tr("Los de Windows")), (FileIcons::Lines, tr("Tarjetas"))];
+                    if !cfg!(windows) {
+                        // Sin los de Windows, los que se ven son los de Cid.
+                        all.remove(1);
+                        icons = if icons == FileIcons::Windows { FileIcons::Cid } else { icons };
+                    }
                     if widgets::choice(ui, lk, &mut icons, &all) {
                         self.s.set_icons(icons);
                     }

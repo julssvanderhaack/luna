@@ -438,7 +438,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("F3", "Vista dividida"),
     ("F6", "Pasar al otro panel"),
     ("F4, Ctrl+`", "Mostrar u ocultar el terminal"),
-    ("Mayús+F4", "Abrir en Windows Terminal"),
+    ("Mayús+F4", if cfg!(windows) { "Abrir en Windows Terminal" } else { "Abrir un terminal externo" }),
     ("F9", "Barra lateral"),
     ("Ctrl+D", "Añadir a marcadores"),
     ("Ctrl+,", "Ajustes"),
