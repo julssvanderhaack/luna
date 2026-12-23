@@ -26,6 +26,8 @@ pub struct Grid {
     pub rows: usize,
     /// En las tarjetas, la letra del detalle, el alto de su línea y lo que ocupa uno corriente.
     pub detail: Option<(FontId, f32, f32)>,
+    /// Con iconos pequeños, el detalle es solo el tamaño: la fecha no cabe.
+    pub short: bool,
     /// La caja del dibujo, y los huecos de encima y de debajo.
     art: Vec2,
     top: f32,
@@ -40,15 +42,23 @@ impl Grid {
         if !tiles {
             // El hueco entre iconos crece con el tamaño del icono (a 64 px, el 100 %, la celda
             // mide 128 px): así, al achicarlos se juntan y al agrandarlos se separan.
-            return Grid { cell: vec2(px * 1.75 + 16.0, px + 3.0 * line + 22.0), rows: 3, detail: None, art: Vec2::splat(px), top: 7.0, gap: 5.0 };
+            return Grid { cell: vec2(px * 1.75 + 16.0, px + 3.0 * line + 22.0), rows: 3, detail: None, short: false, art: Vec2::splat(px), top: 7.0, gap: 5.0 };
         }
         let small = FontId::new((font.size * 0.88).max(8.0), font.family.clone());
         let (h, digit) = ui.fonts_mut(|f| (f.row_height(&small), f.glyph_width(&small, '0')));
         let art = vec2((px * 4.0 / 3.0).round(), px);
-        // Con una letra grande, las de los iconos pequeños también crecen.
-        let least = 152.0 * (font.size / 14.0).max(1.0);
-        let cell = vec2(((art.x * 1.4).round() + 8.0).max(least), 10.0 + px + 9.0 + 2.0 * line + 2.0 + h + 26.0);
-        Grid { cell, rows: 2, detail: Some((small, h, digit * 19.0)), art, top: 10.0, gap: 9.0 }
+        // Al achicar los iconos se juntan. Por debajo del 100 % la fecha obligaría a separarlos, así
+        // que se queda el tamaño; con una letra grande, estas celdas también crecen.
+        let short = px < 64.0;
+        let detail = digit * if short { 12.0 } else { 19.0 };
+        let width = if short {
+            ((art.x * 1.15 + 30.0) * (font.size / 14.0).max(1.0)).round()
+        } else {
+            ((art.x * 1.4).round() + 8.0).max((detail + 20.0).ceil())
+        };
+        let below = (12.0 + px / 7.0).round().min(26.0);
+        let cell = vec2(width, 10.0 + px + 9.0 + 2.0 * line + 2.0 + h + below);
+        Grid { cell, rows: 2, detail: Some((small, h, detail)), short, art, top: 10.0, gap: 9.0 }
     }
 
     /// La caja del dibujo en su celda.
@@ -217,11 +227,19 @@ impl LunaApp {
             return free.map(|f| trf("%1 libres", &[&f])).unwrap_or_default();
         }
         match e.size {
+            n if !e.broken && !e.is_dir && e.mtime > 0 => format!("{} · {}", format::size(n, iec), format::short_date(e.mtime)),
+            _ => self.tile_size(e),
+        }
+    }
+
+    /// El detalle sin la fecha, para los iconos pequeños.
+    pub(crate) fn tile_size(&self, e: &Entry) -> String {
+        match e.size {
+            _ if e.path.parent().is_none() => self.tile_detail(e),
             _ if e.broken => String::new(),
             0 if e.is_dir => tr("Vacía"),
             n if e.is_dir => format::item_count(n),
-            n if e.mtime > 0 => format!("{} · {}", format::size(n, iec), format::short_date(e.mtime)),
-            n => format::size(n, iec),
+            n => format::size(n, self.s.size_iec),
         }
     }
 }
@@ -323,7 +341,7 @@ mod tests {
     fn til_01_lo_que_miden() {
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            for (px, art, w) in [(32.0, 43.0, 152.0), (96.0, 128.0, 187.0), (192.0, 256.0, 366.0)] {
+            for (px, art, w) in [(32.0, 43.0, 79.0), (48.0, 64.0, 104.0), (96.0, 128.0, 187.0), (192.0, 256.0, 366.0)] {
                 let g = Grid::new(ui, px, true);
                 assert_eq!((g.art, g.cell.x), (vec2(art, px), w));
                 let cell = Rect::from_min_size(pos2(100.0, 50.0), g.cell);
@@ -331,6 +349,11 @@ mod tests {
                 let (long, short) = (g.back(cell, vec2(g.cell.x - 10.0, 40.0)), g.back(cell, vec2(10.0, 20.0)));
                 assert!(cell.contains_rect(long) && long.contains_rect(short) && long.width() == w - 6.0, "{px}: {long:?} {short:?}");
                 assert!(short.contains_rect(g.art(cell)) && g.name_top(cell) == g.art(cell).bottom() + 9.0);
+            }
+            // Al achicarlos, el hueco entre los dibujos también mengua, a lo ancho y a lo alto.
+            for tiles in [true, false] {
+                let gaps: Vec<Vec2> = [32.0, 48.0, 64.0, 96.0, 128.0, 192.0].map(|px| { let g = Grid::new(ui, px, tiles); g.cell - g.art }).into();
+                assert!(gaps.windows(2).all(|g| g[0].x < g[1].x && g[0].y <= g[1].y), "{gaps:?}");
             }
             let g = Grid::new(ui, 48.0, false);
             assert_eq!((g.art, g.cell.x, g.rows, g.detail.is_none()), (Vec2::splat(48.0), 100.0, 3, true));
@@ -413,7 +436,7 @@ mod tests {
         assert_eq!(w.chosen(), [w.names()[cols].clone()]);
         w.press(Key::A, CTRL);
         assert_eq!(w.chosen().len(), 8);
-        // Las fechas y los tamaños se ven a cualquier tamaño; el nombre sigue siendo el que se pulsa.
+        // El tamaño se ve con cualquier zoom, y la fecha, desde el 100 %; el nombre sigue siendo el que se pulsa.
         for zoom in 0..=5 {
             w.app.s.icon_zoom = zoom;
             w.send(vec![]);

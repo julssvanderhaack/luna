@@ -525,8 +525,8 @@ impl LunaApp {
                 tag_dot(ui.painter(), drawn, 0.16, self.pal.tag(n), lk.surface);
             }
             if !st.renaming {
-                let mut job = LayoutJob::simple_singleline(self.tile_detail(e), small.clone(), lk.muted);
-                job.wrap = TextWrapping::truncate_at_width(back.width() - 8.0);
+                let mut job = LayoutJob::simple_singleline(if grid.short { self.tile_size(e) } else { self.tile_detail(e) }, small.clone(), lk.muted);
+                job.wrap = TextWrapping::truncate_at_width(back.width() - if grid.short { 2.0 } else { 8.0 });
                 let g = ui.painter().layout_job(job);
                 ui.painter().galley(pos2(cell.center().x - g.size().x * 0.5, top + name.size().y + 2.0), g, lk.muted);
             }
