@@ -580,6 +580,25 @@ mod tests {
         assert_eq!(w.chosen(), ["mis notas.txt"]);
     }
 
+    /// Intro abre lo encontrado, y dentro se empieza otro nombre, aunque aún no se haya leído.
+    #[test]
+    fn intro_lo_abre_y_se_sigue_dentro() {
+        for wait in [true, false] {
+            let mut w = Win::new(&["mapa.txt", "viajes/", "viajes/billetes.txt", "viajes/mapa de Roma.txt"]);
+            w.write("via");
+            w.press(Key::Enter, NO);
+            if wait {
+                w.finish();
+                assert_eq!(label(&mut w), None);
+            }
+            w.write("map");
+            w.finish();
+            assert!(w.app.pane().loc.dir().unwrap().ends_with("viajes"));
+            assert_eq!(w.chosen(), ["mapa de Roma.txt"], "esperando: {wait}");
+            assert!(w.sees("map"));
+        }
+    }
+
     /// Después de usar el buscador se sigue pudiendo ir a un archivo de la carpeta.
     #[test]
     fn desde_los_resultados_del_buscador() {
