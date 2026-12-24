@@ -550,6 +550,8 @@ mod tests {
             assert_eq!(p.selected_paths(), [w.path("a/b/c").join(format!("{name}.txt"))]);
             assert!(r.top() >= p.area.top() - 1.0 && r.bottom() <= p.area.bottom() + 1.0, "{name}: {r:?} en {:?}", p.area);
             assert!(r.right() > p.area.right() - 40.0 && !label.intersects(r), "{name}: {r:?} y {label:?}");
+            // El que no se veía queda en medio, con los de alrededor.
+            assert!(name != "100" || (r.center().y - p.area.center().y).abs() < 2.0 * r.height(), "{r:?} en {:?}", p.area);
             above += (label.center().y < p.area.center().y) as usize;
         }
         assert!(above > 0, "ninguno quedaba debajo del letrero");
