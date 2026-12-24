@@ -20,6 +20,7 @@ fn todo_traducido() {
         include_str!("context.rs"),
         include_str!("crypt_dlg.rs"),
         include_str!("dialogs.rs"),
+        include_str!("disks.rs"),
         include_str!("dupes_dlg.rs"),
         include_str!("frame.rs"),
         include_str!("gestures.rs"),

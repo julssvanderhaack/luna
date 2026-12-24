@@ -370,7 +370,7 @@ fn este_equipo_ensena_los_discos() {
     w.app.apply(&w.ctx.clone(), Action::Go(Location::Computer));
     w.until("los discos", |a| a.pane().loc == Location::Computer && !a.pane().loading && !a.pane().dirty);
     // En el orden de sus letras, se llamen como se llamen.
-    assert_eq!(w.names(), luna_platform::drives().iter().map(crate::app::drive_name).collect::<Vec<_>>());
+    assert_eq!(w.names(), luna_platform::drives().iter().map(crate::disks::drive_name).collect::<Vec<_>>());
     assert!(!w.names().is_empty());
 }
 

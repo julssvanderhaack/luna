@@ -1,9 +1,10 @@
 //! La paleta de comandos (Ctrl+Mayús+P): se escribe parte de lo que se quiere hacer y se elige.
 //! Solo enseña lo que se puede hacer en ese momento, con su atajo al lado para aprenderlo.
 
-use crate::app::{Action, Dialog, LunaApp};
+use crate::app::{display_name, Action, Dialog, LunaApp};
 use crate::jump::name_job;
 use crate::lineicons::{self, Icon};
+use crate::sidebar::place_icon;
 use crate::theme::mix;
 use crate::widgets::{self, line, text_w, Look};
 use egui::{pos2, vec2, Id, Key, Modifiers, Rect, Sense, Ui};
@@ -117,12 +118,13 @@ impl LunaApp {
         if !p.fwd.is_empty() {
             add(tr("Adelante"), "Alt+→", Icon::Right, Action::Forward);
         }
-        if p.loc != Location::Computer {
+        let computer = crate::disks::computer();
+        if p.loc != computer {
             add(tr("Carpeta superior"), "Alt+↑", Icon::Up, Action::Up);
         }
         add(tr("Carpeta personal"), "Alt+Inicio", Icon::Home, Action::Home);
         for (name, icon, loc) in [
-            (tr("Este equipo"), Icon::Computer, Location::Computer),
+            (display_name(&computer, &self.kf), place_icon(&computer, &self.kf), computer.clone()),
             (tr("Recientes"), Icon::Recent, Location::Recent),
             (tr("Destacados"), Icon::Star, Location::Starred),
             (tr("Papelera"), Icon::Trash, Location::Trash),

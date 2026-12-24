@@ -13,6 +13,7 @@ use luna_core::ops::Answer;
 use luna_core::places::same_path;
 use luna_core::Location;
 use luna_integrations::git::GitRequest;
+use luna_platform::Volume;
 use std::path::PathBuf;
 
 /// El aviso de la licencia (el de Cid).
@@ -90,6 +91,8 @@ enum Asked {
     Workspace,
     /// El nombre nuevo de algo encontrado con el buscador (L12).
     Rename(PathBuf),
+    /// La contraseña de un disco cifrado, y si después se abre en otra pestaña.
+    Unlock(Volume, bool),
 }
 
 impl LunaApp {
@@ -127,6 +130,13 @@ impl LunaApp {
         self.open_dialog(Dialog::Input(Box::new(w)));
     }
 
+    /// Montar un disco cifrado: lo que se escribe no se guarda en ningún sitio.
+    pub fn ask_unlock(&mut self, v: Volume, new_tab: bool) {
+        let title = trf("Abrir «%1»", &[&crate::disks::volume_name(&v)]);
+        let w = Input { title, label: tr("Este disco está cifrado. Contraseña:"), ok: tr("Abrir"), text: String::new(), focus: true, what: Asked::Unlock(v, new_tab) };
+        self.open_dialog(Dialog::Input(Box::new(w)));
+    }
+
     /// Pinta la pregunta; devuelve si sigue abierta.
     fn input_dialog(&mut self, ctx: &egui::Context, w: &mut Input, acts: &mut Vec<Action>) -> bool {
         let lk = self.look();
@@ -136,7 +146,10 @@ impl LunaApp {
             Part::Body => {
                 ui.label(RichText::new(&w.label).font(lk.font(1.0)).color(lk.fg));
                 let id = egui::Id::unique("escribir-campo");
-                let resp = widgets::field(ui, &lk, id, &mut w.text, "", 2000.0);
+                let resp = match w.what {
+                    Asked::Unlock(..) => widgets::secret_field(ui, &lk, id, &mut w.text),
+                    _ => widgets::field(ui, &lk, id, &mut w.text, "", 2000.0),
+                };
                 if std::mem::take(&mut w.focus) || (go && !ready) {
                     resp.request_focus();
                     // Al renombrar, elegido sin la extensión (salvo en las carpetas).
@@ -157,12 +170,17 @@ impl LunaApp {
             Part::Head => {}
         });
         if go && ready {
+            if let Asked::Unlock(v, new_tab) = &w.what {
+                self.mount(v.clone(), Some(std::mem::take(&mut w.text)), *new_tab);
+                return false;
+            }
             let text = w.text.trim();
             acts.push(match &w.what {
                 Asked::Branch(root) => Action::Git(GitRequest::new(root, &["switch", "-c", text])),
                 Asked::Bookmark(path) => Action::BookmarkName(path.clone(), text.to_string()),
                 Asked::Workspace => Action::WorkspaceName(text.to_string()),
                 Asked::Rename(path) => Action::RenameTo(path.clone(), text.to_string()),
+                Asked::Unlock(..) => return false,
             });
             return false;
         }

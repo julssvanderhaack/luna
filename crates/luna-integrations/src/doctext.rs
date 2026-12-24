@@ -27,7 +27,10 @@ const MAX_PAGES: usize = 3000;
 /// Lo ya leído se guarda, hasta esto, para no rehacerlo a cada letra que se escribe.
 const MAX_CACHE: usize = 64 << 20;
 
-const EXTENSIONS: [&str; 16] = ["pdf", "docx", "docm", "dotx", "dotm", "doc", "xlsx", "xlsm", "xlsb", "xls", "pptx", "pptm", "odt", "ott", "ods", "odp"];
+const EXTENSIONS: [&str; 25] = [
+    "pdf", "docx", "docm", "dotx", "dotm", "doc", "xlsx", "xlsm", "xlsb", "xls", "pptx", "pptm", "ppsx", "ppsm", "potx", "potm", "odt", "ott",
+    "fodt", "ods", "odp", "otp", "fodp", "sxi", "sti",
+];
 
 /// Dónde está un trozo de texto dentro del documento.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,9 +142,9 @@ fn extract(path: &Path, out: &mut Out) -> Option<()> {
         "doc" => old_word(path, out),
         "xlsx" | "xlsm" => xlsx(path, out),
         "xls" | "xlsb" | "ods" => sheets(path, out),
-        "pptx" | "pptm" => slides(path, out),
-        "odt" | "ott" => open_text(path, out),
-        "odp" => open_slides(path, out),
+        "pptx" | "pptm" | "ppsx" | "ppsm" | "potx" | "potm" => slides(path, out),
+        "odt" | "ott" | "fodt" => open_text(path, out),
+        "odp" | "otp" | "fodp" | "sxi" | "sti" => open_slides(path, out),
         _ => None,
     }
 }
@@ -329,9 +332,24 @@ fn slides(path: &Path, out: &mut Out) -> Option<()> {
     Some(())
 }
 
+/// El XML de uno de LibreOffice: va dentro de un zip, menos en los planos (`.fodt`, `.fodp`).
+fn open_xml(path: &Path) -> Option<String> {
+    if extension(path).starts_with('f') {
+        let mut text = String::new();
+        File::open(path).ok()?.take(MAX_ENTRY).read_to_string(&mut text).ok()?;
+        return Some(text);
+    }
+    entry(&mut zip(path)?, "content.xml")
+}
+
+/// Los del antiguo OpenOffice (`.sxi`) dicen cuál es su DTD.
+fn open_tree(xml: &str) -> Option<roxmltree::Document<'_>> {
+    roxmltree::Document::parse_with_options(xml, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).ok()
+}
+
 fn open_text(path: &Path, out: &mut Out) -> Option<()> {
-    let xml = entry(&mut zip(path)?, "content.xml")?;
-    let doc = roxmltree::Document::parse(&xml).ok()?;
+    let xml = open_xml(path)?;
+    let doc = open_tree(&xml)?;
     for (n, p) in open_paragraphs(doc.root()).iter().enumerate() {
         if !out.push(Place::Paragraph(n as u32 + 1), p) {
             break;
@@ -341,8 +359,8 @@ fn open_text(path: &Path, out: &mut Out) -> Option<()> {
 }
 
 fn open_slides(path: &Path, out: &mut Out) -> Option<()> {
-    let xml = entry(&mut zip(path)?, "content.xml")?;
-    let doc = roxmltree::Document::parse(&xml).ok()?;
+    let xml = open_xml(path)?;
+    let doc = open_tree(&xml)?;
     for (n, page) in doc.descendants().filter(|n| n.tag_name().name() == "page").enumerate() {
         for p in open_paragraphs(page) {
             if !out.push(Place::Slide(n as u32 + 1), &p) {

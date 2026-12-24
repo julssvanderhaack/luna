@@ -1,5 +1,6 @@
 //! La ventana de Luna: estado, mensajes de los hilos, acciones y trabajos.
 
+use crate::disks::{computer, drive_name, is_root};
 use crate::icons::IconCache;
 use crate::pane::{Pane, Rename, Start};
 use crate::search_panel::SearchRequest;
@@ -19,7 +20,7 @@ use luna_core::undo::{Direction, UndoKind, UndoStack, UndoStep};
 use luna_core::view::{self, Filter, GroupBy, SortColumn, SortSpec};
 use luna_core::watch::DirWatcher;
 use luna_core::{format, Entry, Location, Settings};
-use luna_platform::{Drive, KnownFolders, SystemChange, SystemLook};
+use luna_platform::{Disks, Drive, KnownFolders, SystemChange, SystemLook, Volume};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ use std::time::{Duration, Instant};
 pub enum Msg {
     Listed { pane: u64, gen: u64, result: Result<Vec<Entry>, String>, free: Option<(u64, u64)> },
     Details { pane: u64, gen: u64, types: Vec<(usize, &'static str)>, counts: Vec<(usize, i64)> },
-    Drives(Vec<Drive>),
+    Drives(Disks),
     Network(crate::network::Reply),
     /// Lo de los servidores SFTP y FTP (L18).
     Server(crate::servers::ServerMsg),
@@ -246,8 +247,11 @@ pub enum Action {
     /// Vuelve a abrir la subventana guardada en la barra de estado, o la cierra del todo.
     Unpark(usize),
     DropParked(usize),
-    /// Expulsar una unidad.
+    /// Montar un disco e ir a él (con `true`, en otra pestaña).
+    Mount(Volume, bool),
+    /// Expulsar una unidad, y dejar de enseñar lo que había en ella.
     Eject(PathBuf),
+    Ejected(PathBuf),
     EditPath,
     ShowInFolder(PathBuf),
     Confirmed(Box<Action>),
@@ -404,6 +408,8 @@ pub struct LunaApp {
     #[cfg(not(test))]
     _browser: Option<luna_platform::discover::Browser>,
     pub drives: Vec<Drive>,
+    /// Los discos que están puestos, pero sin montar.
+    pub volumes: Vec<Volume>,
     pub status: Option<(String, Instant)>,
     pub status_tone: Tone,
     /// Las carpetas que van camino de la papelera: al llegar ya no se puede mirar qué eran.
@@ -544,6 +550,7 @@ pub fn display_name(loc: &Location, kf: &KnownFolders) -> String {
             }
             match p.file_name() {
                 Some(n) => n.to_string_lossy().into_owned(),
+                None if is_root(p) => tr("Raíz"),
                 None => {
                     let s = p.to_string_lossy().trim_end_matches('\\').to_string();
                     // `\\servidor\recurso` no es un disco.
@@ -576,23 +583,6 @@ fn shorten(name: &str) -> String {
 /// La extensión de un archivo, en minúsculas y sin el punto.
 fn extension(path: &Path) -> String {
     path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default()
-}
-
-/// Qué es una unidad: «Disco local», «Unidad extraíble»…
-pub fn drive_kind(k: luna_platform::DriveKind) -> String {
-    match k {
-        luna_platform::DriveKind::Removable => tr("Unidad extraíble"),
-        luna_platform::DriveKind::Network => tr("Unidad de red"),
-        luna_platform::DriveKind::CdRom => tr("Unidad de CD"),
-        _ => tr("Disco local"),
-    }
-}
-
-/// Una unidad como la nombra el Explorador: «Datos (D:)», o «Disco local (C:)» sin etiqueta.
-pub fn drive_name(d: &Drive) -> String {
-    let letter = d.root.to_string_lossy().trim_end_matches('\\').to_string();
-    let label = if d.label.is_empty() { drive_kind(d.kind) } else { d.label.clone() };
-    format!("{label} ({letter})")
 }
 
 /// Un disco en «Este equipo»; como en el Explorador, en el orden de las letras.
@@ -853,6 +843,7 @@ impl LunaApp {
             bookmarks: Bookmarks::load(&cfg_dir),
             network: crate::network::Network::default(),
             drives: Vec::new(),
+            volumes: Vec::new(),
             status: None,
             status_tone: Tone::Plain,
             going_folders: HashSet::new(),
@@ -1274,8 +1265,7 @@ impl LunaApp {
     pub fn navigate(&mut self, tab: usize, pane: usize, loc: Location) {
         let loc = crate::servers::located(loc);
         let loc = match loc {
-            // En Linux «Este equipo» es la raíz del disco, no una lista de unidades.
-            Location::Computer => luna_platform::computer_root().map_or(Location::Computer, Location::Dir),
+            Location::Computer => computer(),
             Location::Dir(p) => Location::Dir(luna_core::entry::normalize(&p)),
             l => l,
         };
@@ -1357,7 +1347,7 @@ impl LunaApp {
         self.drives_due = None;
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
         self.pool.spawn(move || {
-            let _ = tx.send(Msg::Drives(luna_platform::drives()));
+            let _ = tx.send(Msg::Drives(luna_platform::disks()));
             waker();
         });
     }
@@ -1410,7 +1400,7 @@ impl LunaApp {
                     }
                     p.dirty = true;
                 }
-                Msg::Drives(d) => self.drives = d,
+                Msg::Drives(d) => (self.drives, self.volumes) = (d.mounted, d.unmounted),
                 Msg::Network(reply) => self.network_reply(reply),
                 Msg::Server(m) => self.server_msg(m),
                 Msg::Nearby(news) => self.nearby.news(news, &luna_platform::host_name()),
@@ -3041,15 +3031,9 @@ impl LunaApp {
                     self.parked.remove(i);
                 }
             }
-            Action::Eject(root) => match luna_platform::eject_drive(&root) {
-                Ok(()) => {
-                    self.set_status(trf("Ya se puede quitar %1", &[&root.to_string_lossy()]));
-                    if self.pane().loc.dir().map(|d| d.starts_with(&root)).unwrap_or(false) {
-                        self.apply(ctx, Action::Go(Location::Computer));
-                    }
-                }
-                Err(m) => self.errors(tr("No se pudo expulsar"), vec![m]),
-            },
+            Action::Mount(volume, new_tab) => self.mount(volume, None, new_tab),
+            Action::Eject(root) => self.eject(root),
+            Action::Ejected(root) => self.leave_drive(&root),
             Action::EditPath => {
                 let p = self.pane_mut();
                 p.path_edit = Some(p.loc.dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|| p.loc.uri()));

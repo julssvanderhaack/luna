@@ -311,11 +311,80 @@ fn menus_de_la_barra_lateral() {
     let bar = crate::spots::one("barra-lugares");
     menu_at(&mut w, pos2(bar.center().x, bar.bottom() - 4.0), "Mostrar lugares");
     w.until("con lugares", |a| a.s.sidebar_places);
-    // Ocultar los dispositivos desde su fila: «Este equipo» deja de verse.
-    let at = at_bar(&mut w, "Este equipo");
+    // Ocultar los dispositivos desde su primera fila: dejan de verse.
+    let first = w.app.computer_places()[0].0.clone();
+    let at = at_bar(&mut w, &first);
     menu_at(&mut w, at, "Mostrar dispositivos");
     w.until("sin dispositivos", |a| !a.s.sidebar_devices);
-    assert!(in_bar(&mut w, "Este equipo").is_none(), "los dispositivos ya no se ven");
+    assert!(in_bar(&mut w, &first).is_none(), "los dispositivos ya no se ven");
+}
+
+/// En Linux «Este equipo» es una sección: con la raíz, la carpeta personal y los demás discos.
+#[test]
+#[cfg(target_os = "linux")]
+fn la_raiz_home_y_los_demas_discos() {
+    use luna_platform::{Drive, DriveKind};
+    let mut w = Win::new(&["uno/"]);
+    w.size.y = 1400.0;
+    w.until("los discos", |a| !a.drives.is_empty());
+    let drive = |root: &str, label: &str, kind| Drive { root: root.into(), label: label.into(), kind, total: 100, free: 40, filesystem: String::new() };
+    w.app.drives = vec![drive("/", "sistema", DriveKind::Fixed), drive("/mnt/datos", "", DriveKind::Fixed), drive("/run/media/ana/FOTOS", "FOTOS", DriveKind::Removable)];
+    let title = at_bar(&mut w, "Este equipo");
+    let rows = ["Raíz", "Home", "datos", "FOTOS"].map(|name| at_bar(&mut w, name));
+    assert!(title.y < rows[0].y && rows.windows(2).all(|r| r[0].y < r[1].y), "{rows:?}");
+    assert!(in_bar(&mut w, "sistema").is_none(), "el de la raíz no sale dos veces");
+
+    w.click(rows[0]);
+    assert_eq!(w.app.pane().loc, Location::Dir("/".into()));
+    let home = w.app.kf.home.clone();
+    w.click(rows[1]);
+    assert_eq!(w.app.pane().loc, Location::Dir(home));
+
+    // Lo que se desenchufa se expulsa; lo demás, se desmonta.
+    for (at, text, not) in [(rows[2], "Desmontar", "Expulsar"), (rows[3], "Expulsar", "Desmontar")] {
+        let menu = w.click_with(at, PointerButton::Secondary);
+        assert!(menu.iter().any(|(s, _)| s == text) && !menu.iter().any(|(s, _)| s == not), "{menu:?}");
+        w.press(Key::Escape, Modifiers::NONE);
+    }
+}
+
+/// Un disco sin montar: con un clic se monta y, si está cifrado, primero pide la contraseña.
+#[test]
+#[cfg(target_os = "linux")]
+fn montar_un_disco() {
+    use luna_platform::{DriveKind, Volume};
+    let mut w = Win::new(&["uno/"]);
+    w.size.y = 1400.0;
+    w.until("los discos", |a| !a.drives.is_empty());
+    // No existen: UDisks2, si está, dirá que no los encuentra.
+    let volume = |name: &str, locked| Volume { device: format!("/dev/luna-prueba-{name}").into(), label: String::new(), kind: DriveKind::Removable, total: 64_000_000_000, locked };
+    w.app.volumes = vec![Volume { label: "Fotos".into(), ..volume("a", false) }, volume("b", true)];
+    let locked = at_bar(&mut w, "Disco de 64 GB");
+    w.click(locked);
+    assert!(matches!(&w.app.dialog, Some(Dialog::Input(_))), "pide la contraseña");
+    w.write("sésamo");
+    assert!(!w.sees("sésamo"), "que no se lee");
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(w.app.dialog.is_none());
+
+    let here = w.app.pane().loc.clone();
+    let at = at_bar(&mut w, "Fotos");
+    w.click(at);
+    w.until("que lo cuente", |a| matches!(&a.dialog, Some(Dialog::Errors { .. })));
+    assert_eq!(w.app.pane().loc, here, "y se queda donde estaba");
+}
+
+/// Quitado un disco, ningún panel sigue en él.
+#[test]
+#[cfg(target_os = "linux")]
+fn los_paneles_dejan_el_disco_quitado() {
+    let mut w = Win::new(&["disco/dentro/", "fuera/"]);
+    let (ctx, inside, out) = (w.ctx.clone(), w.path("disco/dentro"), Location::Dir(w.path("fuera")));
+    w.app.apply(&ctx, Action::GoNewTab(Location::Dir(inside)));
+    w.app.apply(&ctx, Action::GoNewTab(out.clone()));
+    w.app.apply(&ctx, Action::Ejected(w.path("disco")));
+    let at: Vec<_> = w.app.tabs.iter().map(|t| t.panes[0].loc.clone()).collect();
+    assert_eq!(at[1..], [Location::Dir("/".into()), out]);
 }
 
 /// El panel enseña la papelera, pero con los archivos de prueba: la de verdad no se lista ni

@@ -360,7 +360,7 @@ impl LunaApp {
                 list.push((name, d.clone(), place_icon(&loc, &self.kf)));
             }
         }
-        list.extend(self.drives.iter().map(|d| (crate::app::drive_name(d), d.root.clone(), drive_icon(d.kind))));
+        list.extend(self.drives.iter().map(|d| (crate::disks::drive_name(d), d.root.clone(), drive_icon(d.kind))));
         for b in self.bookmarks.items() {
             let name = b.label.clone().unwrap_or_else(|| crate::app::display_name(&Location::Dir(b.path.clone()), &self.kf));
             list.push((name, b.path, Icon::Bookmark));

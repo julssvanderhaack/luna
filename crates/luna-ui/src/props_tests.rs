@@ -321,7 +321,7 @@ fn un_disco_entero() {
     }
     assert_eq!(value(&mut w, "Sistema de archivos:"), d.filesystem);
     assert!(value(&mut w, "Capacidad:").ends_with(" bytes)") && says(&mut w, "Ocupado:") && says(&mut w, "Libre:"));
-    assert!(says(&mut w, &format!("Propiedades de «{}»", crate::app::drive_name(&d))) && spots::all("propiedades-nombre").is_empty());
+    assert!(says(&mut w, &format!("Propiedades de «{}»", crate::disks::drive_name(&d))) && spots::all("propiedades-nombre").is_empty());
     assert!(!says(&mut w, "Tamaño:"));
     // Varios se suman.
     let all: Vec<_> = w.app.drives.iter().filter(|d| d.total > 0).cloned().collect();

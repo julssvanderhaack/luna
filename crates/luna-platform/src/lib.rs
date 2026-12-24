@@ -13,7 +13,11 @@ mod linux_apps;
 #[cfg(target_os = "linux")]
 mod linux_clipboard;
 #[cfg(target_os = "linux")]
+mod linux_copy;
+#[cfg(target_os = "linux")]
 mod linux_devices;
+#[cfg(target_os = "linux")]
+mod linux_index;
 #[cfg(target_os = "linux")]
 pub mod wayland_drag;
 #[cfg(target_os = "linux")]
@@ -84,6 +88,65 @@ pub struct Drive {
     pub total: u64,
     pub free: u64,
     pub filesystem: String,
+}
+
+/// Un disco o una partición que está puesta, pero sin montar. Solo en Linux.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Volume {
+    /// `/dev/sdb1`
+    pub device: PathBuf,
+    /// Etiqueta; vacía si no tiene.
+    pub label: String,
+    pub kind: DriveKind,
+    pub total: u64,
+    /// Cifrado: para abrirlo hace falta su contraseña.
+    pub locked: bool,
+}
+
+/// Los discos que hay.
+#[derive(Debug, Clone, Default)]
+pub struct Disks {
+    pub mounted: Vec<Drive>,
+    pub unmounted: Vec<Volume>,
+}
+
+/// Por qué no se ha podido montar o quitar un disco.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiskError {
+    /// Se ha cerrado la ventana que pedía permiso.
+    Cancelled,
+    Failed(String),
+}
+
+/// Lo que se le pregunta al índice de archivos del escritorio, que solo lo hay en Linux. Encuentra
+/// palabras por su principio, sin mirar mayúsculas ni tildes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexQuery {
+    /// Qué archivos y carpetas se llaman así.
+    Name(String),
+    /// Qué documentos lo dicen.
+    Text(String),
+    /// Qué documentos tiene leídos.
+    Documents,
+}
+
+/// Un archivo o una carpeta del índice.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Indexed {
+    pub path: PathBuf,
+    /// De un documento, la fecha que tenía al leerlo: segundos desde 1970.
+    pub mtime: i64,
+    /// Al preguntar por un texto, todo lo que dice el documento si es de los que Luna no lee.
+    pub text: String,
+}
+
+#[cfg(target_os = "linux")]
+pub use linux_index::ask_index;
+
+/// Fuera de Linux no hay índice al que preguntar.
+#[cfg(not(target_os = "linux"))]
+pub fn ask_index(_root: &Path, _query: &IndexQuery, _stop: &dyn Fn() -> bool) -> Vec<Indexed> {
+    Vec::new()
 }
 
 /// Identidad real de un archivo: volumen + identificador (FALLO-02).

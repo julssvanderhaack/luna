@@ -3,7 +3,8 @@
 //! lista de lo que hay dentro. Si no caben, las primeras se guardan en «…». Pinchar en el
 //! hueco (o Ctrl+L) deja escribir la ruta.
 
-use crate::app::{display_name, drive_name, Action, DropZone, LunaApp};
+use crate::app::{display_name, Action, DropZone, LunaApp};
+use crate::disks::{computer, drive_name};
 use crate::fileicons;
 use crate::frame::expand_env;
 use crate::lineicons::{self, Icon};
@@ -201,15 +202,17 @@ impl LunaApp {
         }
     }
 
-    /// Una miga por carpeta, desde «Este equipo»; en los demás sitios, solo su nombre (PATH-08).
+    /// Una miga por carpeta, desde «Este equipo»; en los demás sitios, solo su nombre (PATH-08). En
+    /// Linux la primera es la raíz.
     fn crumbs(&self) -> Vec<(String, Location)> {
         let loc = &self.pane().loc;
+        let first = Some(computer()).filter(|c| *c == Location::Computer).map(|c| (tr("Este equipo"), c));
         if let Location::Remote(r) = loc {
             // El servidor y sus carpetas.
             let mut v: Vec<(String, Location)> = std::iter::successors(Some(r.clone()), |r| r.parent())
                 .map(|r| (if r.name().is_empty() { r.server.authority() } else { r.name().to_string() }, Location::Remote(r)))
                 .collect();
-            v.push((tr("Este equipo"), Location::Computer));
+            v.extend(first);
             v.reverse();
             return v;
         }
@@ -225,7 +228,7 @@ impl LunaApp {
                 (name, loc)
             })
             .collect();
-        v.push((tr("Este equipo"), Location::Computer));
+        v.extend(first);
         v.reverse();
         v
     }
@@ -280,7 +283,11 @@ impl LunaApp {
         list_of(&resp).show(|ui| match of {
             None => {
                 let mut v = self.known_places();
-                v.push((tr("Este equipo"), Location::Computer));
+                v.push((display_name(&computer(), &self.kf), computer()));
+                if computer() != Location::Computer {
+                    // En Windows salen en la flecha de «Este equipo».
+                    v.extend(self.other_drives().map(|d| (drive_name(d), Location::Dir(d.root.clone()))));
+                }
                 v.push((tr("Papelera"), Location::Trash));
                 self.stops(ui, &v, next, fresh, acts);
             }
@@ -654,6 +661,19 @@ mod tests {
         let copy = menu.iter().find(|(s, _)| s == "Copiar la ruta").unwrap().1;
         w.click(copy.center());
         assert_eq!(w.app.status.as_ref().map(|s| s.0.as_str()), Some("Ruta copiada"));
+    }
+
+    /// La raíz es la primera y no se repite; y de su lista cuelgan los demás discos.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn en_linux_todo_cuelga_de_la_raiz() {
+        let mut w = window(&["fotos/"], 1100.0);
+        let names = |w: &Win| w.app.crumbs().into_iter().map(|c| c.0).collect::<Vec<_>>();
+        w.app.pane_mut().loc = Location::Dir("/run/media/ana".into());
+        assert_eq!(names(&w), ["Raíz", "run", "media", "ana"]);
+        w.app.apply(&w.ctx.clone(), Action::Go(Location::Computer));
+        w.until("la raíz", |a| a.pane().loc == Location::Dir("/".into()) && !a.pane().loading);
+        assert_eq!(names(&w), ["Raíz"]);
     }
 
     #[test]

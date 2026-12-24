@@ -14,12 +14,14 @@ use egui::style::ScrollAnimation;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{pos2, vec2, Align2, Id, Key, PointerButton, Popup, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextFormat, Ui, UiBuilder, Vec2};
 use luna_core::bg::Cancel;
-use luna_core::collate::unaccent;
+use luna_core::collate::{unaccent, unaccent_from};
 use luna_core::i18n::{tr, trf};
 use luna_core::places::{is_inside, path_key, same_path};
 use luna_core::view;
 use luna_integrations::doctext::{self, Piece, Place};
-use std::collections::{HashSet, VecDeque};
+use luna_platform::{IndexQuery, Indexed};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::Metadata;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -166,18 +168,18 @@ pub fn build_regex(query: &str, regex: bool, whole_word: bool, ignore_case: bool
 enum Matcher {
     /// Con `*`, `?` o `[`: el nombre entero. Aquí las tildes cuentan, como en la versión en C++.
     Glob { pattern: Vec<char>, ignore_case: bool },
-    /// `plain`: antes se le quitan las tildes a lo que se mira.
+    /// `plain`: a lo que se mira se le quitan antes las tildes.
     Regex { re: regex::Regex, plain: bool },
 }
 
 impl Matcher {
-    /// En los nombres, sin expresión regular: con comodines es un patrón sobre el nombre entero
-    /// (`*.pdf`) y, sin ellos, una parte del nombre sin mirar las tildes (L02, L03).
+    /// Una expresión regular es la que es. Lo demás se busca sin mirar las tildes, menos los
+    /// nombres con comodines, que son un patrón sobre el nombre entero (`*.pdf`; L02, L03).
     fn new(query: &str, content: bool, regex: bool, whole_word: bool, ignore_case: bool) -> Result<Matcher, String> {
-        if content || regex {
-            return Ok(Matcher::Regex { re: build_regex(query, regex, whole_word, ignore_case)?, plain: false });
+        if regex {
+            return Ok(Matcher::Regex { re: build_regex(query, true, whole_word, ignore_case)?, plain: false });
         }
-        if query.contains(['*', '?', '[']) {
+        if !content && query.contains(['*', '?', '[']) {
             let pattern = if ignore_case { query.to_lowercase() } else { query.to_string() };
             return Ok(Matcher::Glob { pattern: pattern.chars().collect(), ignore_case });
         }
@@ -194,6 +196,19 @@ impl Matcher {
             Matcher::Regex { re, plain: false } => re.is_match(name),
         }
     }
+
+    /// Dónde está lo buscado en una línea (rangos en bytes).
+    fn find(&self, line: &str) -> Vec<(usize, usize)> {
+        let Matcher::Regex { re, plain } = self else { return Vec::new() };
+        let find = |line: &str| re.find_iter(line).filter(|m| !m.is_empty()).map(|m| (m.start(), m.end())).collect::<Vec<_>>();
+        if !plain || line.is_ascii() {
+            return find(line);
+        }
+        let (bare, from) = unaccent_from(line);
+        // Acaba donde empieza la letra siguiente.
+        let end = |b: usize| from[b..].iter().copied().find(|i| *i > from[b - 1]).unwrap_or(line.len());
+        find(&bare).into_iter().map(|(a, b)| (from[a], end(b))).collect()
+    }
 }
 
 /// Solo lo de fuera: lo que va dentro de una carpeta que también está elegida se va con ella.
@@ -202,11 +217,26 @@ pub fn outermost(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     paths.iter().filter(|p| !inside(p)).cloned().collect()
 }
 
-fn skip_dir(name: &str) -> bool {
+/// Carpetas en las que no se entra.
+fn skip_dir(path: &Path, name: &str) -> bool {
     name.eq_ignore_ascii_case("$Recycle.Bin")
         || name.eq_ignore_ascii_case("System Volume Information")
         || name == ".git"
         || name == "node_modules"
+        // En Linux, lo que parece archivos y son el sistema o conexiones.
+        || ["/proc", "/sys", "/dev", "/run/user"].iter().any(|d| path == Path::new(d))
+}
+
+/// Lo que se le pregunta al índice del escritorio para buscar esto; nada, si no sabe contestar.
+fn index_query(query: &str, content: bool, regex: bool) -> Option<IndexQuery> {
+    // De un nombre con comodines, el trozo más largo que no los tiene; dentro de los corchetes nada
+    // es seguro.
+    let outside = query.split('[').enumerate().filter_map(|(i, part)| if i == 0 { Some(part) } else { part.split_once(']').map(|(_, rest)| rest) });
+    let text = if content { query } else { outside.flat_map(|part| part.split(['*', '?'])).max_by_key(|part| part.len())? };
+    // No guarda los números sueltos ni los signos.
+    let word = text.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(char::is_alphabetic));
+    let kind = if content { IndexQuery::Text } else { IndexQuery::Name };
+    (word && !regex).then(|| kind(text.to_string()))
 }
 
 /// Lee un archivo de texto; `None` si es binario o no se puede leer.
@@ -268,19 +298,14 @@ fn clip_line(line: &str, ranges: &[(usize, usize)]) -> (String, Vec<(usize, usiz
     (text, r)
 }
 
-/// Dónde está lo buscado en una línea (rangos en bytes).
-fn found_in(re: &regex::Regex, line: &str) -> Vec<(usize, usize)> {
-    re.find_iter(line).filter(|m| m.end() > m.start()).map(|m| (m.start(), m.end())).collect()
-}
-
 /// Busca en un texto: líneas con coincidencias (número desde 1).
-pub fn grep_text(text: &str, re: &regex::Regex, budget: usize) -> Vec<LineHit> {
+fn grep_text(text: &str, matcher: &Matcher, budget: usize) -> Vec<LineHit> {
     let mut out = Vec::new();
     for (n, line) in text.lines().enumerate() {
         if out.len() >= budget {
             break;
         }
-        let ranges = found_in(re, line);
+        let ranges = matcher.find(line);
         if ranges.is_empty() {
             continue;
         }
@@ -292,19 +317,19 @@ pub fn grep_text(text: &str, re: &regex::Regex, budget: usize) -> Vec<LineHit> {
 
 /// Lo mismo en un documento. En los PDF el texto viene por renglones y una frase puede seguir
 /// en el de abajo, así que también se mira a caballo entre dos de la misma página.
-pub fn grep_pieces(pieces: &[Piece], re: &regex::Regex, budget: usize) -> Vec<LineHit> {
+fn grep_pieces(pieces: &[Piece], matcher: &Matcher, budget: usize) -> Vec<LineHit> {
     let mut out = Vec::new();
     for (i, piece) in pieces.iter().enumerate() {
         if out.len() >= budget {
             break;
         }
         let mut text = std::borrow::Cow::Borrowed(piece.text.as_str());
-        let mut ranges = found_in(re, &text);
+        let mut ranges = matcher.find(&text);
         if ranges.is_empty() {
             let Some(next) = pieces.get(i + 1).filter(|n| matches!(piece.place, Place::Page(_)) && n.place == piece.place) else { continue };
             let both = format!("{} {}", piece.text, next.text);
             // Solo lo que cruza: lo demás sale en su renglón.
-            ranges = found_in(re, &both);
+            ranges = matcher.find(&both);
             ranges.retain(|&(a, b)| a < piece.text.len() && b > piece.text.len() + 1);
             if ranges.is_empty() {
                 continue;
@@ -337,87 +362,249 @@ fn rel_folder(root: &Path, dir: &Path) -> String {
     }
 }
 
-struct SearchOptions {
-    content: bool,
+fn mtime(meta: &Metadata) -> i64 {
+    meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Dónde se busca.
+#[derive(Clone)]
+struct Scope {
+    root: PathBuf,
     include_subfolders: bool,
     show_hidden: bool,
 }
 
-/// La búsqueda en sí (hilo de fondo). En anchura, con lotes cada 150 ms.
-fn run_search(root: PathBuf, matcher: Matcher, options: SearchOptions, cancel: Cancel, tx: Sender<Batch>, waker: luna_core::bg::Waker) {
-    luna_platform::lower_thread_priority();
-    let mut queue = VecDeque::from([root.clone()]);
-    let mut batch = Vec::new();
-    let mut last = Instant::now();
-    let mut hits = 0usize;
-    let mut truncated = false;
-    'outer: while let Some(dir) = queue.pop_front() {
-        if cancel.is_cancelled() {
+impl Scope {
+    fn hides(&self, name: &str) -> bool {
+        cfg!(unix) && !self.show_hidden && name.starts_with('.')
+    }
+
+    /// ¿Se llega a `inside` (relativo a la raíz) al recorrer la carpeta?
+    fn reaches(&self, inside: &Path) -> bool {
+        let mut names = inside.iter().map(|n| n.to_string_lossy());
+        let Some(name) = names.next_back() else { return false };
+        let folders: Vec<_> = names.collect();
+        !self.hides(&name) && (self.include_subfolders || folders.is_empty()) && !folders.iter().any(|n| self.hides(n) || skip_dir(Path::new(""), n))
+    }
+}
+
+/// A quién se le pregunta por lo que hay en una carpeta sin recorrerla: `luna_platform::ask_index`.
+type AskIndex = dyn Fn(&Path, &IndexQuery, &dyn Fn() -> bool) -> Vec<Indexed> + Send;
+
+/// Pregunta al índice del escritorio en otro hilo. Contesta por separado con lo que puede ser lo
+/// buscado y, si es texto, con los documentos que ha leído y la fecha que tenían.
+struct Index {
+    found: Receiver<Vec<Indexed>>,
+    read: Receiver<HashMap<PathBuf, i64>>,
+    /// Que no siga: ya no hace falta.
+    ended: Cancel,
+}
+
+impl Index {
+    fn ask(scope: Scope, query: IndexQuery, ask: Box<AskIndex>, cancel: Cancel) -> Index {
+        let ((send_found, found), (send_read, read)) = (crossbeam_channel::bounded(1), crossbeam_channel::bounded(1));
+        let ended = Cancel::default();
+        let stop = ended.clone();
+        let _ = std::thread::Builder::new().name("buscar-indice".into()).spawn(move || {
+            // Solo conoce las rutas de verdad, sin enlaces.
+            let Ok(real) = std::fs::canonicalize(&scope.root) else { return };
+            let ask = |query: &IndexQuery| {
+                let mut all = ask(&real, query, &|| cancel.is_cancelled() || stop.is_cancelled());
+                all.retain_mut(|i| {
+                    let Ok(inside) = i.path.strip_prefix(&real).map(Path::to_path_buf) else { return false };
+                    i.path = scope.root.join(&inside);
+                    scope.reaches(&inside)
+                });
+                all
+            };
+            let mut all = ask(&query);
+            all.sort_by(|a, b| walk_order(&a.path, &b.path));
+            let _ = send_found.send(all);
+            drop(send_found);
+            if matches!(query, IndexQuery::Text(_)) {
+                let _ = send_read.send(ask(&IndexQuery::Documents).into_iter().map(|i| (i.path, i.mtime)).collect());
+            }
+        });
+        Index { found, read, ended }
+    }
+}
+
+/// La búsqueda en sí (hilo de fondo): recorre la carpeta en anchura. Lo que el índice del
+/// escritorio sepa se mira antes, y así sale en seguida.
+struct Search {
+    scope: Scope,
+    matcher: Matcher,
+    content: bool,
+    index: Option<Index>,
+    cancel: Cancel,
+    tx: Sender<Batch>,
+    waker: luna_core::bg::Waker,
+    /// Lo encontrado que falta por mandar, y cuándo se mandó lo anterior.
+    batch: Vec<FileHit>,
+    last: Instant,
+    hits: usize,
+    /// Lo que no hay que volver a mirar.
+    seen: HashSet<PathBuf>,
+}
+
+impl Search {
+    fn run(mut self) {
+        luna_platform::lower_thread_priority();
+        // Lo normal es que el índice conteste al momento; si no, no se le espera.
+        self.look_in_index(Duration::from_millis(300));
+        self.walk();
+        if self.content {
+            // Lo que dicen los documentos que Luna no sabe leer solo lo sabe él.
+            self.look_in_index(Duration::from_secs(3));
+        }
+        if let Some(index) = &self.index {
+            index.ended.cancel();
+        }
+        if self.cancel.is_cancelled() {
             return;
         }
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        let mut items: Vec<_> = rd.flatten().collect();
-        items.sort_by(|a, b| luna_core::collate::natural_cmp(&a.file_name().to_string_lossy(), &b.file_name().to_string_lossy()));
-        for de in items {
-            if cancel.is_cancelled() {
-                return;
-            }
-            let Ok(meta) = de.metadata() else { continue };
-            let attrs = luna_platform::attrs(&meta);
-            if attrs.hidden && !options.show_hidden {
-                continue;
-            }
-            let name = de.file_name().to_string_lossy().into_owned();
-            let is_dir = meta.is_dir();
-            let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
-            let size = meta.len() as i64;
-            if options.include_subfolders && is_dir && !attrs.reparse && !meta.file_type().is_symlink() && !skip_dir(&name) {
-                queue.push_back(de.path());
-            }
-            let folder = rel_folder(&root, &dir);
-            if !options.content {
-                if matcher.matches(&name) {
-                    batch.push(FileHit { path: de.path(), name, folder, is_dir, mtime, size, lines: Vec::new(), collapsed: false });
-                    hits += 1;
-                }
-            } else if let (false, false, Matcher::Regex { re, .. }) = (is_dir, attrs.online_only, &matcher) {
-                // WIN32-11: lo que solo está en la nube no se lee nunca.
-                let path = de.path();
-                let document = doctext::is_document(&path);
-                if document && !batch.is_empty() {
-                    // Abrir un documento puede tardar: que lo ya encontrado no espere por él.
-                    let _ = tx.send(Batch::Files(std::mem::take(&mut batch)));
-                    waker();
-                    last = Instant::now();
-                }
-                // Un `.doc` o un `.xls` que por dentro no lo es (RTF, HTML…) se lee como texto.
-                let old = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("doc") || e.eq_ignore_ascii_case("xls"));
-                let lines = match document.then(|| doctext::read(&path, &cancel)).flatten() {
-                    Some(pieces) => grep_pieces(&pieces, re, MAX_HITS - hits),
-                    None if (!document || old) && meta.len() <= MAX_FILE => read_text(&path).map_or_else(Vec::new, |text| grep_text(&text, re, MAX_HITS - hits)),
-                    None => Vec::new(),
-                };
-                if !lines.is_empty() {
-                    hits += lines.len();
-                    batch.push(FileHit { path, name, folder, is_dir: false, mtime, size, lines, collapsed: false });
-                }
-            }
-            if hits >= MAX_HITS {
-                truncated = true;
-                break 'outer;
-            }
-            if !batch.is_empty() && last.elapsed() > Duration::from_millis(150) {
-                let _ = tx.send(Batch::Files(std::mem::take(&mut batch)));
-                waker();
-                last = Instant::now();
-            }
+        self.send();
+        let _ = self.tx.send(Batch::Done { truncated: self.hits >= MAX_HITS });
+        (self.waker)();
+    }
+
+    /// ¿Se ha cancelado, o ya no cabe más?
+    fn over(&self) -> bool {
+        self.cancel.is_cancelled() || self.hits >= MAX_HITS
+    }
+
+    fn send(&mut self) {
+        if !self.batch.is_empty() {
+            let _ = self.tx.send(Batch::Files(std::mem::take(&mut self.batch)));
+            (self.waker)();
+            self.last = Instant::now();
         }
     }
-    if !batch.is_empty() {
-        let _ = tx.send(Batch::Files(batch));
+
+    /// Mira lo que haya contestado el índice; si aún no lo ha hecho, espera como mucho `wait`.
+    fn look_in_index(&mut self, wait: Duration) {
+        let Some(index) = self.index.as_ref().filter(|_| !self.over()) else { return };
+        let answer = index.found.try_recv().ok();
+        let Some(all) = answer.or_else(|| if wait.is_zero() { None } else { index.found.recv_timeout(wait).ok() }) else { return };
+        for i in all {
+            if self.over() {
+                break;
+            }
+            // Puede que ya no esté.
+            let Ok(meta) = std::fs::symlink_metadata(&i.path) else { continue };
+            if self.seen.insert(i.path.clone()) {
+                self.look(&i.path, &meta, Some(&i));
+            }
+        }
+        self.send();
     }
-    let _ = tx.send(Batch::Done { truncated });
-    waker();
+
+    /// Recorre la carpeta en anchura.
+    fn walk(&mut self) {
+        // Un documento que el índice ha leído y no ha dicho solo puede tenerlo en medio de una
+        // palabra o en un número: se abre al final.
+        let mut read = HashMap::new();
+        let mut later = Vec::new();
+        let mut queue = VecDeque::from([self.scope.root.clone()]);
+        while let Some(dir) = queue.pop_front() {
+            if self.over() {
+                return;
+            }
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let mut items: Vec<_> = rd.flatten().collect();
+            items.sort_by(|a, b| luna_core::collate::natural_cmp(&a.file_name().to_string_lossy(), &b.file_name().to_string_lossy()));
+            for de in items {
+                self.look_in_index(Duration::ZERO);
+                if let Some(Ok(all)) = self.index.as_ref().map(|i| i.read.try_recv()) {
+                    read = all;
+                }
+                if self.over() {
+                    return;
+                }
+                let Ok(meta) = de.metadata() else { continue };
+                let attrs = luna_platform::attrs(&meta);
+                let name = de.file_name().to_string_lossy().into_owned();
+                if attrs.hidden && !self.scope.show_hidden || self.scope.hides(&name) {
+                    continue;
+                }
+                let path = de.path();
+                if self.scope.include_subfolders && meta.is_dir() && !attrs.reparse && !meta.file_type().is_symlink() && !skip_dir(&path, &name) {
+                    queue.push_back(path.clone());
+                }
+                if self.seen.contains(&path) {
+                    continue;
+                }
+                if read.get(&path) == Some(&mtime(&meta)) {
+                    later.push((path, meta));
+                } else {
+                    self.look(&path, &meta, None);
+                }
+            }
+        }
+        for (path, meta) in later {
+            if self.over() {
+                return;
+            }
+            self.look(&path, &meta, None);
+        }
+    }
+
+    /// Si es de lo buscado, lo apunta. `known`: lo que ha dicho de él el índice.
+    fn look(&mut self, path: &Path, meta: &Metadata, known: Option<&Indexed>) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let is_dir = meta.is_dir();
+        let mut lines = Vec::new();
+        if self.content {
+            if doctext::is_document(path) {
+                // Abrir un documento puede tardar: que lo ya encontrado no espere por él.
+                self.send();
+            }
+            let budget = MAX_HITS - self.hits;
+            lines = lines_in(path, meta, &self.matcher, budget, &self.cancel);
+            if let Some(i) = known.filter(|i| lines.is_empty() && i.mtime == mtime(meta)) {
+                // De lo que Luna no sabe leer, lo que leyó él. No dice en qué sitio está.
+                lines = grep_text(&i.text, &self.matcher, budget);
+                lines.iter_mut().for_each(|l| l.place = Some(Place::Paragraph(0)));
+            }
+        }
+        let found = if self.content { !lines.is_empty() } else { self.matcher.matches(&name) };
+        if found {
+            self.hits += lines.len().max(1);
+            self.seen.insert(path.to_path_buf());
+            let folder = rel_folder(&self.scope.root, path.parent().unwrap_or(path));
+            self.batch.push(FileHit { path: path.to_path_buf(), name, folder, is_dir, mtime: mtime(meta), size: meta.len() as i64, lines, collapsed: false });
+        }
+        if self.last.elapsed() > Duration::from_millis(150) {
+            self.send();
+        }
+    }
+}
+
+/// El orden en que salen las cosas al recorrer una carpeta: lo de arriba, antes que lo de dentro.
+fn walk_order(a: &Path, b: &Path) -> std::cmp::Ordering {
+    let differ = a.iter().zip(b).filter(|(a, b)| a != b).map(|(a, b)| luna_core::collate::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
+    let names = differ.into_iter().find(|o| o.is_ne());
+    a.iter().count().cmp(&b.iter().count()).then(names.unwrap_or(std::cmp::Ordering::Equal)).then_with(|| a.cmp(b))
+}
+
+/// Las líneas de un archivo en las que está lo buscado.
+fn lines_in(path: &Path, meta: &Metadata, matcher: &Matcher, budget: usize, cancel: &Cancel) -> Vec<LineHit> {
+    // De un enlace, lo que hay al otro lado.
+    let target = if meta.file_type().is_symlink() { std::fs::metadata(path).ok() } else { None };
+    let meta = target.as_ref().unwrap_or(meta);
+    // WIN32-11: lo que solo está en la nube no se lee nunca. Y leer algo que no es un archivo puede
+    // no acabar.
+    if !meta.is_file() || luna_platform::attrs(meta).online_only {
+        return Vec::new();
+    }
+    let document = doctext::is_document(path);
+    // Un `.doc` o un `.xls` que por dentro no lo es (RTF, HTML…) se lee como texto.
+    let old = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("doc") || e.eq_ignore_ascii_case("xls"));
+    match document.then(|| doctext::read(path, cancel)).flatten() {
+        Some(pieces) => grep_pieces(&pieces, matcher, budget),
+        None if (!document || old) && meta.len() <= MAX_FILE => read_text(path).map_or_else(Vec::new, |text| grep_text(&text, matcher, budget)),
+        None => Vec::new(),
+    }
 }
 
 impl SearchPanel {
@@ -455,15 +642,26 @@ impl SearchPanel {
         self.last_root = Some(root.clone());
         let (tx, rx) = crossbeam_channel::unbounded();
         let cancel = Cancel::default();
-        let c2 = cancel.clone();
-        let options = SearchOptions {
+        let scope = Scope { root, include_subfolders: self.include_subfolders, show_hidden };
+        // Las pruebas no preguntan al índice de quien las pasa.
+        let query = if cfg!(test) { None } else { index_query(&q, self.content, self.regex) };
+        let index = query.map(|query| Index::ask(scope.clone(), query, Box::new(luna_platform::ask_index), cancel.clone()));
+        let tx2 = tx.clone();
+        let search = Search {
+            scope,
+            matcher,
             content: self.content,
-            include_subfolders: self.include_subfolders,
-            show_hidden,
+            index,
+            cancel: cancel.clone(),
+            tx,
+            waker,
+            batch: Vec::new(),
+            last: Instant::now(),
+            hits: 0,
+            seen: HashSet::new(),
         };
         let _ = std::thread::Builder::new().name("buscar".into()).spawn(move || {
-            let tx2 = tx.clone();
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_search(root, matcher, options, c2, tx, waker)));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| search.run()));
             if r.is_err() {
                 let _ = tx2.send(Batch::Error(tr("La búsqueda falló.")));
             }
@@ -1147,8 +1345,8 @@ mod tests {
 
     #[test]
     fn grep_lineas_y_rangos() {
-        let re = build_regex("puerto", false, false, true).unwrap();
-        let hits = grep_text("uno\nEl Puerto 80\nnada\npuerto y PUERTO\n", &re, 100);
+        let puerto = Matcher::new("puerto", true, false, false, true).unwrap();
+        let hits = grep_text("uno\nEl Puerto 80\nnada\npuerto y PUERTO\n", &puerto, 100);
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].line, 2);
         assert_eq!(&hits[0].text[hits[0].ranges[0].0..hits[0].ranges[0].1], "Puerto");
@@ -1164,25 +1362,165 @@ mod tests {
         assert!(build_regex("(", true, false, false).is_err());
     }
 
+    /// Busca en `dir` y da lo que sale, en orden.
+    fn search(dir: &Path, query: &str, content: bool, index: Option<Index>) -> Vec<FileHit> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let search = Search {
+            scope: Scope { root: dir.to_path_buf(), include_subfolders: true, show_hidden: false },
+            matcher: Matcher::new(query, content, false, false, true).unwrap(),
+            content,
+            index,
+            cancel: Cancel::default(),
+            tx,
+            waker: std::sync::Arc::new(|| {}),
+            batch: Vec::new(),
+            last: Instant::now(),
+            hits: 0,
+            seen: HashSet::new(),
+        };
+        search.run();
+        rx.try_iter().filter_map(|b| if let Batch::Files(v) = b { Some(v) } else { None }).flatten().collect()
+    }
+
+    /// Una carpeta con esos archivos, que dicen eso.
+    fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            std::fs::create_dir_all(d.path().join(name).parent().unwrap()).unwrap();
+            std::fs::write(d.path().join(name), text).unwrap();
+        }
+        d
+    }
+
+    fn names(hits: &[FileHit]) -> Vec<&str> {
+        hits.iter().map(|h| h.name.as_str()).collect()
+    }
+
+    /// Un índice que ya ha contestado.
+    fn answered(found: Vec<Indexed>, documents: Vec<Indexed>) -> Option<Index> {
+        let ((send_found, found_rx), (send_read, read)) = (crossbeam_channel::bounded(1), crossbeam_channel::bounded(1));
+        send_found.send(found).unwrap();
+        send_read.send(documents.into_iter().map(|i| (i.path, i.mtime)).collect()).unwrap();
+        Some(Index { found: found_rx, read, ended: Cancel::default() })
+    }
+
+    /// Lo que el índice sabe de ese archivo, tal como está ahora.
+    fn indexed(path: PathBuf, text: &str) -> Indexed {
+        let mtime = std::fs::metadata(&path).map(|m| mtime(&m)).unwrap_or(0);
+        Indexed { path, mtime, text: text.into() }
+    }
+
     #[test]
     fn busca_en_carpeta_temporal() {
-        let d = tempfile::tempdir().unwrap();
-        std::fs::create_dir(d.path().join("sub")).unwrap();
-        std::fs::write(d.path().join("sub").join("notas.txt"), "hola\nfin de LUNA\n").unwrap();
-        std::fs::write(d.path().join("bin.dat"), [0u8, 1, 2, b'l', b'u', b'n', b'a']).unwrap();
-        let (tx, rx) = crossbeam_channel::unbounded();
-        let matcher = Matcher::new("luna", true, false, false, true).unwrap();
-        let options = SearchOptions { content: true, include_subfolders: true, show_hidden: true };
-        run_search(d.path().to_path_buf(), matcher, options, Cancel::default(), tx, std::sync::Arc::new(|| {}));
-        let mut files = Vec::new();
-        while let Ok(b) = rx.try_recv() {
-            if let Batch::Files(v) = b {
-                files.extend(v);
-            }
-        }
+        let d = folder(&[("sub/notas.txt", "hola\nfin de LUNA\n"), ("bin.dat", "\0\u{1}luna")]);
+        let files = search(d.path(), "luna", true, None);
         assert_eq!(files.len(), 1, "el binario no cuenta");
         assert_eq!(files[0].lines[0].line, 2);
         assert_eq!(files[0].folder, "sub");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn ni_lo_oculto_ni_lo_que_no_es_un_archivo() {
+        let d = folder(&[(".cosas/luna.txt", "luna"), (".luna", "luna"), ("luna.txt", "luna")]);
+        // Leer una tubería no acabaría nunca.
+        assert!(std::process::Command::new("mkfifo").arg(d.path().join("luna")).status().unwrap().success());
+        std::os::unix::fs::symlink(d.path().join("luna"), d.path().join("enlace a luna")).unwrap();
+        assert_eq!(names(&search(d.path(), "luna", true, None)), ["luna.txt"]);
+        assert_eq!(names(&search(d.path(), "luna", false, None)), ["enlace a luna", "luna", "luna.txt"]);
+    }
+
+    #[test]
+    fn que_se_le_pregunta_al_indice() {
+        let name = |text: &str| Some(IndexQuery::Name(text.into()));
+        assert_eq!(index_query("Mi Música", false, false), name("Mi Música"));
+        assert_eq!(index_query("*.pdf", false, false), name(".pdf"));
+        assert_eq!(index_query("fa*[a-z0-9]ctura?", false, false), name("ctura"));
+        assert_eq!(index_query("*", false, false), None);
+        assert_eq!(index_query("a.*b", false, true), None, "una expresión regular");
+        assert_eq!(index_query("de la Casa", true, false), Some(IndexQuery::Text("de la Casa".into())));
+        // Los números sueltos y los signos no los guarda.
+        assert_eq!(index_query("2026", true, false), None);
+        assert_eq!(index_query("--", true, false), None);
+    }
+
+    #[test]
+    fn el_indice_solo_da_lo_que_esta_al_alcance() {
+        let d = folder(&[]);
+        let mut root = std::fs::canonicalize(d.path()).unwrap();
+        // En Linux, además, se busca a través de un enlace.
+        if cfg!(unix) {
+            let link = root.join("enlace");
+            luna_platform::symlink(&root, &link, true).unwrap();
+            root = link;
+        }
+        let all = ["b/dos.txt", "tres.txt", "a/b/hondo.txt", "a/uno.txt", "node_modules/x.txt", "a10.txt", "a9.txt"];
+        let fake = move |root: &Path, query: &IndexQuery, _: &dyn Fn() -> bool| {
+            let at = |p: &str| Indexed { path: root.join(p), mtime: 7, ..Default::default() };
+            match query {
+                IndexQuery::Documents => vec![at("a/uno.txt")],
+                _ => all.iter().map(|p| at(p)).chain([Indexed { path: "/otro/sitio.txt".into(), ..Default::default() }]).collect(),
+            }
+        };
+        let ask = |include_subfolders: bool| {
+            let scope = Scope { root: root.clone(), include_subfolders, show_hidden: false };
+            Index::ask(scope, IndexQuery::Text("x".into()), Box::new(fake), Cancel::default())
+        };
+        let index = ask(true);
+        let found: Vec<PathBuf> = index.found.recv().unwrap().into_iter().map(|i| i.path).collect();
+        // Como al recorrer la carpeta: por niveles, y cada uno por orden.
+        assert_eq!(found, ["a9.txt", "a10.txt", "tres.txt", "a/uno.txt", "b/dos.txt", "a/b/hondo.txt"].map(|p| root.join(p)));
+        assert_eq!(index.read.recv().unwrap(), HashMap::from([(root.join("a/uno.txt"), 7)]));
+        assert_eq!(ask(false).found.recv().unwrap().len(), 3, "sin las subcarpetas");
+    }
+
+    #[test]
+    fn lo_del_indice_sale_antes_y_una_sola_vez() {
+        let d = folder(&[("a.txt", ""), ("b/c.txt", ""), ("z.txt", ""), ("otro.pdf", "")]);
+        let known = |name: &str| indexed(d.path().join(name), "");
+        // Con uno que ya no está y otro que no es de lo buscado.
+        let index = answered(vec![known("z.txt"), known("borrado.txt"), known("otro.pdf"), known("b/c.txt")], Vec::new());
+        assert_eq!(names(&search(d.path(), "*.txt", false, index)), ["z.txt", "c.txt", "a.txt"]);
+    }
+
+    #[test]
+    fn lo_que_dicen_los_documentos_segun_el_indice() {
+        let d = folder(&[("a.txt", "nada\nel paraguas"), ("b.txt", "nada"), ("c.epub", "\0"), ("d.epub", "\0")]);
+        let known = |name: &str, text: &str| indexed(d.path().join(name), text);
+        let mut old = known("d.epub", "un paraguas");
+        old.mtime -= 1;
+        let index = answered(vec![known("a.txt", ""), known("b.txt", ""), known("c.epub", "uno\nun paraguas azul"), old], Vec::new());
+        let hits = search(d.path(), "paraguas", true, index);
+        // En `b.txt` ya no está, y `d.epub` ha cambiado desde que lo leyó.
+        assert_eq!(names(&hits), ["a.txt", "c.epub"]);
+        assert_eq!((hits[0].lines[0].place.clone(), hits[0].lines[0].line), (None, 2));
+        let line = &hits[1].lines[0];
+        assert_eq!((line.place.clone(), line.text.as_str()), (Some(Place::Paragraph(0)), "un paraguas azul"));
+    }
+
+    #[test]
+    fn lo_que_el_indice_descarta_se_mira_al_final() {
+        let d = folder(&[("a.txt", "paraguas"), ("b.txt", "paraguas"), ("c.txt", "paraguas")]);
+        let mut old = indexed(d.path().join("b.txt"), "");
+        old.mtime -= 1;
+        let index = answered(Vec::new(), vec![indexed(d.path().join("a.txt"), ""), old]);
+        assert_eq!(names(&search(d.path(), "aguas", true, index)), ["b.txt", "c.txt", "a.txt"]);
+    }
+
+    #[test]
+    fn el_texto_sin_tildes() {
+        let found = |query: &str, line: &str| {
+            let hits = Matcher::new(query, true, false, false, true).unwrap().find(line);
+            hits.into_iter().map(|(a, b)| line[a..b].to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(found("avion", "El avión y el AVIÓN"), ["avión", "AVIÓN"]);
+        assert_eq!(found("avión", "¿Un avion?"), ["avion"]);
+        // Con la tilde como letra aparte, y un alfabeto que se descompone.
+        assert_eq!(found("cancion", "la cancio\u{301}n, sí"), ["cancio\u{301}n"]);
+        assert_eq!(found("camio", "camio\u{301}n"), ["camio\u{301}"]);
+        assert_eq!(found("가", "새 각"), ["각"]);
+        // Una expresión regular mira lo que hay.
+        assert!(Matcher::new("avion", true, true, false, true).unwrap().find("avión").is_empty());
     }
 
     #[test]

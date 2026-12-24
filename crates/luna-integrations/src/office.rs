@@ -19,7 +19,7 @@ const CACHE: u64 = 300 << 20;
 pub fn is_office(mime: &str) -> bool {
     let starts = [
         "application/vnd.openxmlformats-officedocument.", "application/vnd.oasis.opendocument.", "application/vnd.ms-word",
-        "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
+        "application/vnd.ms-excel", "application/vnd.ms-powerpoint", "application/vnd.sun.xml.",
     ];
     starts.iter().any(|s| mime.starts_with(s)) || ["application/msword", "application/rtf", "text/rtf"].contains(&mime)
 }
@@ -151,8 +151,10 @@ mod tests {
     #[test]
     fn cuales_son() {
         let of = |n: &str| is_office(luna_core::mime::from_name(n));
-        assert!(["a.docx", "a.docm", "a.dotx", "a.dotm", "a.doc", "a.dot", "a.ott", "a.fodt", "a.xlsx", "a.xls", "a.pptx", "a.ppt", "a.odt", "a.ods", "a.odp", "a.rtf"].iter().all(|n| of(n)));
-        assert!(!["a.pdf", "a.zip", "a.txt", "a.epub", "a"].iter().any(|n| of(n)));
+        assert!(["a.docx", "a.docm", "a.dotx", "a.dotm", "a.doc", "a.dot", "a.ott", "a.fodt", "a.xlsx", "a.xlsm", "a.xlsb", "a.xls", "a.odt", "a.ods", "a.rtf"].iter().all(|n| of(n)));
+        // Todas las presentaciones: de PowerPoint, de LibreOffice y del antiguo OpenOffice.
+        assert!(["a.pptx", "a.pptm", "a.ppsx", "a.ppsm", "a.potx", "a.potm", "a.ppt", "a.pps", "a.odp", "a.otp", "a.fodp", "a.sxi", "a.sti"].iter().all(|n| of(n)));
+        assert!(!["a.pdf", "a.zip", "a.txt", "a.epub", "a.pot", "a"].iter().any(|n| of(n)));
         assert_eq!(file_url(Path::new(r"C:\Mis cosas\año")), "file:///C:/Mis%20cosas/a%C3%B1o");
     }
 

@@ -275,6 +275,11 @@ pub fn drives() -> Vec<Drive> {
     out
 }
 
+/// Los mismos: Windows monta los suyos solo.
+pub fn disks() -> Disks {
+    Disks { mounted: drives(), unmounted: Vec::new() }
+}
+
 /// En Windows «Este equipo» es la lista de unidades: no hay una raíz a la que ir.
 pub fn computer_root() -> Option<PathBuf> {
     None
@@ -485,6 +490,17 @@ pub fn copy_file(src: &Path, dst: &Path, progress: CopyProgress) -> Result<(), C
             }
         }
     }
+}
+
+/// Cierra un archivo recién escrito. Windows no da errores al cerrar.
+pub fn close_file(file: std::fs::File) -> io::Result<()> {
+    drop(file);
+    Ok(())
+}
+
+/// Espera a que lo escrito esté en el disco. Windows ya lo hace al copiar en los que se pueden quitar.
+pub fn settle<'a>(_paths: impl Iterator<Item = &'a Path>) -> io::Result<()> {
+    Ok(())
 }
 
 /// Renombra o mueve dentro del mismo volumen **sin reemplazar** (FALLO-11).

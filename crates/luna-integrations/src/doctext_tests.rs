@@ -95,6 +95,20 @@ fn powerpoint_y_libreoffice() {
     let deck = format!(r#"<office:document-content {ns}><draw:page><text:p>Portada</text:p></draw:page><draw:page><text:p>Fin</text:p></draw:page></office:document-content>"#);
     let p = zipped(d.path(), "charla.odp", &[("content.xml", &deck)]);
     assert_eq!(lines(&p), ["diap 1: Portada", "diap 2: Fin"]);
+
+    // Las que se abren ya proyectándose, las plantillas y la del antiguo OpenOffice.
+    for name in ["charla.ppsx", "charla.ppsm", "charla.pptm", "charla.potx", "charla.potm"] {
+        assert_eq!(lines(&zipped(d.path(), name, &[("ppt/slides/slide1.xml", &slide("hola"))])), ["diap 1: hola"], "{name}");
+    }
+    let old = format!(r#"<!DOCTYPE office:document-content PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "office.dtd">{deck}"#);
+    for name in ["charla.otp", "charla.sxi", "charla.sti"] {
+        assert_eq!(lines(&zipped(d.path(), name, &[("content.xml", &old)])), ["diap 1: Portada", "diap 2: Fin"], "{name}");
+    }
+    // Las planas son el XML, sin zip.
+    std::fs::write(d.path().join("charla.fodp"), &deck).unwrap();
+    std::fs::write(d.path().join("nota.fodt"), &text).unwrap();
+    assert_eq!(lines(&d.path().join("charla.fodp")), ["diap 1: Portada", "diap 2: Fin"]);
+    assert_eq!(lines(&d.path().join("nota.fodt")), ["§1: Título", "§2: Con negrita y más"]);
 }
 
 #[test]
@@ -160,7 +174,7 @@ fn doc_de_los_de_antes() {
 #[test]
 fn lo_que_no_se_puede_leer_no_rompe_nada() {
     let d = tempfile::tempdir().unwrap();
-    for name in ["roto.pdf", "roto.docx", "roto.xlsx", "roto.xls", "roto.doc", "roto.odt", "roto.pptx"] {
+    for name in ["roto.pdf", "roto.docx", "roto.xlsx", "roto.xls", "roto.doc", "roto.odt", "roto.pptx", "roto.fodp", "roto.sxi"] {
         let p = d.path().join(name);
         std::fs::write(&p, b"esto no es lo que dice el nombre").unwrap();
         assert!(is_document(&p) && read(&p, &Cancel::default()).is_none(), "{name}");

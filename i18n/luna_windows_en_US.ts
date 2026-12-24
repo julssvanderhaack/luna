@@ -2228,5 +2228,65 @@ You are asked only once for each repository.</translation>
       <source>No se puede comprobar el certificado de «%1» (quizá lo ha firmado el propio servidor). Sigue solo si su huella es la que esperas:</source>
       <translation>The certificate of “%1” cannot be verified (the server may have signed it itself). Continue only if its fingerprint is the one you expect:</translation>
     </message>
+    <message>
+      <source>Raíz</source>
+      <translation>Root</translation>
+    </message>
+    <message>
+      <source>Home</source>
+      <translation>Home</translation>
+    </message>
+    <message>
+      <source>Disco de %1</source>
+      <translation>%1 disk</translation>
+    </message>
+    <message>
+      <source>Montando «%1»…</source>
+      <translation>Mounting “%1”…</translation>
+    </message>
+    <message>
+      <source>Montado «%1»</source>
+      <translation>Mounted “%1”</translation>
+    </message>
+    <message>
+      <source>No se pudo montar</source>
+      <translation>Could not be mounted</translation>
+    </message>
+    <message>
+      <source>Quitando «%1»…</source>
+      <translation>Removing “%1”…</translation>
+    </message>
+    <message>
+      <source>Desmontado «%1»</source>
+      <translation>Unmounted “%1”</translation>
+    </message>
+    <message>
+      <source>Desmontar</source>
+      <translation>Unmount</translation>
+    </message>
+    <message>
+      <source>Montar y abrir</source>
+      <translation>Mount and open</translation>
+    </message>
+    <message>
+      <source>Cifrado y sin montar: %1</source>
+      <translation>Encrypted and not mounted: %1</translation>
+    </message>
+    <message>
+      <source>Sin montar: %1</source>
+      <translation>Not mounted: %1</translation>
+    </message>
+    <message>
+      <source>Este disco está cifrado. Contraseña:</source>
+      <translation>This disk is encrypted. Password:</translation>
+    </message>
+    <message>
+      <source>No se ha podido guardar en el disco lo copiado: %1. Los originales siguen en su sitio.</source>
+      <translation>The copied files could not be saved to disk: %1. The originals are still in place.</translation>
+    </message>
+    <message>
+      <source>«%1» ha cambiado mientras se movía: sigue también donde estaba.</source>
+      <translation>“%1” changed while it was being moved: it is still in its original place too.</translation>
+    </message>
   </context>
 </TS>

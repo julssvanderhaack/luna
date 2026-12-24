@@ -3,6 +3,7 @@
 //! CONTRATO con `luna-ui` (no cambiar las firmas públicas). En sistemas que no son Windows,
 //! las funciones devuelven vacío o error.
 
+use crate::DiskError;
 use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
@@ -71,9 +72,16 @@ pub fn open_with_app(paths: &[PathBuf], id: &str) -> Result<(), String> {
     imp::open_with_app(paths, id)
 }
 
-/// Expulsa con seguridad una unidad extraíble (WIN32-26). El error dice qué lo impide.
-pub fn eject_drive(root: &Path) -> Result<(), String> {
+/// Expulsa con seguridad una unidad extraíble (WIN32-26); en Linux también desmonta las demás. Dice
+/// si ya se puede desenchufar. Bloquea hasta que todo lo escrito está en el disco.
+pub fn eject_drive(root: &Path) -> Result<bool, DiskError> {
     imp::eject_drive(root)
+}
+
+/// Monta un disco sin montar y da su carpeta; si está cifrado, lo abre con `secret`. Bloquea, y el
+/// sistema puede pedir permiso.
+pub fn mount_volume(device: &Path, secret: Option<&str>) -> Result<PathBuf, DiskError> {
+    imp::mount_volume(device, secret)
 }
 
 /// Progreso en el icono de la barra de tareas (WIN32-30). `None` lo quita.
@@ -147,7 +155,7 @@ pub fn quote_arg(a: &str) -> String {
 #[cfg(windows)]
 pub(crate) mod imp {
     use super::{quote_arg, OpenWithApp, APP_USER_MODEL_ID};
-    use crate::ComGuard;
+    use crate::{ComGuard, DiskError};
     use std::cell::RefCell;
     use std::ffi::{c_void, OsStr};
     use std::os::windows::ffi::OsStrExt;
@@ -740,7 +748,16 @@ pub(crate) mod imp {
         }
     }
 
-    pub fn eject_drive(root: &Path) -> Result<(), String> {
+    pub fn eject_drive(root: &Path) -> Result<bool, DiskError> {
+        eject(root).map(|_| true).map_err(DiskError::Failed)
+    }
+
+    /// Windows monta los suyos solo.
+    pub fn mount_volume(_device: &Path, _secret: Option<&str>) -> Result<PathBuf, DiskError> {
+        Err(DiskError::Failed("no disponible en este sistema".into()))
+    }
+
+    fn eject(root: &Path) -> Result<(), String> {
         let s = root.to_string_lossy();
         let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
         let mut chars = s.chars();
@@ -1113,13 +1130,16 @@ pub(crate) mod imp {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn eject_drive(root: &Path) -> Result<(), String> {
-        crate::linux_devices::eject_drive(root)
+    pub use crate::linux_devices::{eject_drive, mount_volume};
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn eject_drive(_root: &Path) -> Result<bool, crate::DiskError> {
+        Err(crate::DiskError::Failed("no disponible en este sistema".into()))
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub fn eject_drive(_root: &Path) -> Result<(), String> {
-        Err("no disponible en este sistema".into())
+    pub fn mount_volume(_device: &Path, _secret: Option<&str>) -> Result<PathBuf, crate::DiskError> {
+        Err(crate::DiskError::Failed("no disponible en este sistema".into()))
     }
 
     pub fn set_taskbar_progress(_fraction: Option<f32>) {}

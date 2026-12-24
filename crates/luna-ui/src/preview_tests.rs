@@ -288,6 +288,45 @@ fn portada_de_word_moderno_y_antiguo() {
     }
 }
 
+/// Un documento de LibreOffice de los planos: un XML, sin zip.
+#[cfg(target_os = "linux")]
+fn flat(mime: &str, tag: &str, body: &str) -> String {
+    format!(r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+ xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+ office:mimetype="application/vnd.oasis.opendocument.{mime}" office:version="1.2">
+ <office:body><office:{tag}>{body}</office:{tag}></office:body>
+</office:document>"#)
+}
+
+/// Las presentaciones de PowerPoint que se abren ya proyectándose, la de ahora y la de antes.
+#[cfg(target_os = "linux")]
+#[test]
+fn vista_previa_de_powerpoint() {
+    if !office::available() || std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+        return;
+    }
+    let mut w = Win::new(&[]);
+    w.app.s.thumbs_enabled = false;
+    let input = w.tmp.path().join("charla.fodp");
+    std::fs::write(&input, flat("presentation", "presentation", r#"<draw:page draw:name="Primera"/><draw:page draw:name="Segunda"/>"#)).unwrap();
+    let profile = w.tmp.path().join("impress");
+    for format in ["ppsx", "pps"] {
+        let out = std::process::Command::new("soffice")
+            .arg(format!("-env:UserInstallation=file://{}", profile.display()))
+            .args(["--headless", "--convert-to", format, "--outdir"])
+            .arg(w.path("")).arg(&input).output().unwrap();
+        assert!(w.path(&format!("charla.{format}")).is_file(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    refresh(&mut w);
+    for name in ["charla.ppsx", "charla.pps"] {
+        let result = of(&mut w, name);
+        assert!(result.contains(": imagen ") && result.contains("Página 1 de 2"), "{result}");
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn vista_previa_de_opendocument() {
@@ -303,15 +342,7 @@ fn vista_previa_de_opendocument() {
         ("fodp", "presentation", "presentation", r#"<draw:page draw:name="Primera"/><draw:page draw:name="Segunda"/>"#),
     ];
     for (ext, mime, tag, body) in samples {
-        let xml = format!(r#"<?xml version="1.0" encoding="UTF-8"?>
-<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
- xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
- xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
- xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
- office:mimetype="application/vnd.oasis.opendocument.{mime}" office:version="1.2">
- <office:body><office:{tag}>{body}</office:{tag}></office:body>
-</office:document>"#);
-        std::fs::write(w.path(&format!("muestra.{ext}")), xml).unwrap();
+        std::fs::write(w.path(&format!("muestra.{ext}")), flat(mime, tag, body)).unwrap();
     }
     refresh(&mut w);
     for (ext, ..) in samples {

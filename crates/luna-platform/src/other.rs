@@ -1,6 +1,5 @@
-//! Implementación mínima para otros sistemas: solo lo necesario para que `luna-core`
-//! compile y pase sus pruebas fuera de Windows (ARQ-01). La versión de Linux de verdad
-//! vivirá aquí cuando se porte.
+//! La versión de Linux y, para otros sistemas, lo justo para que `luna-core` compile y pase sus
+//! pruebas (ARQ-01).
 
 use crate::*;
 use std::io;
@@ -65,14 +64,19 @@ pub fn full_path(p: &Path) -> io::Result<PathBuf> {
 }
 
 pub fn drives() -> Vec<Drive> {
+    disks().mounted
+}
+
+pub fn disks() -> Disks {
     #[cfg(target_os = "linux")]
     {
-        return crate::linux_devices::drives();
+        crate::linux_devices::disks()
     }
     #[cfg(not(target_os = "linux"))]
     {
         let (free, total) = disk_space(Path::new("/")).unwrap_or_default();
-        vec![Drive { root: PathBuf::from("/"), label: String::new(), kind: DriveKind::Fixed, total, free, filesystem: String::new() }]
+        let root = Drive { root: PathBuf::from("/"), label: String::new(), kind: DriveKind::Fixed, total, free, filesystem: String::new() };
+        Disks { mounted: vec![root], unmounted: Vec::new() }
     }
 }
 
@@ -147,51 +151,44 @@ pub fn set_attr(path: &Path, what: Attr, on: bool) -> io::Result<()> {
     else { Err(io::Error::new(io::ErrorKind::Unsupported, "En Linux se oculta renombrando el archivo con un punto inicial")) }
 }
 
+#[cfg(target_os = "linux")]
+pub use crate::linux_copy::{close_file, settle};
+
+/// Copia permisos, fecha y atributos de una carpeta a otra (OPS-12: al final de copiar su contenido).
 pub fn copy_dir_metadata(src: &Path, dst: &Path) -> io::Result<()> {
-    let meta = std::fs::metadata(src)?;
-    std::fs::set_permissions(dst, meta.permissions())
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_copy::copy_dir_metadata(src, dst)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::fs::set_permissions(dst, std::fs::metadata(src)?.permissions())
+    }
 }
 
 pub fn copy_file(src: &Path, dst: &Path, progress: CopyProgress) -> Result<(), CopyError> {
-    use std::io::{Read, Write};
-    let meta = std::fs::symlink_metadata(src).map_err(CopyError::Io)?;
-    if meta.file_type().is_symlink() {
-        let t = std::fs::read_link(src).map_err(CopyError::Io)?;
-        return std::os::unix::fs::symlink(t, dst).map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists { CopyError::Exists } else { CopyError::Io(e) }
-        });
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_copy::copy_file(src, dst, progress)
     }
-    let mut inp = std::fs::File::open(src).map_err(CopyError::Io)?;
-    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(dst).map_err(|e| {
-        if e.kind() == io::ErrorKind::AlreadyExists { CopyError::Exists } else { CopyError::Io(e) }
-    })?;
-    let total = meta.len();
-    let mut done = 0u64;
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = match inp.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) => {
-                let _ = std::fs::remove_file(dst);
-                return Err(CopyError::Io(e));
-            }
-        };
-        if let Err(e) = out.write_all(&buf[..n]) {
-            let _ = std::fs::remove_file(dst);
-            return Err(CopyError::Io(e));
+    #[cfg(not(target_os = "linux"))]
+    {
+        if std::fs::symlink_metadata(dst).is_ok() {
+            return Err(CopyError::Exists);
         }
-        done += n as u64;
-        if !progress(done, total) {
-            drop(out);
-            let _ = std::fs::remove_file(dst);
-            return Err(CopyError::Cancelled);
-        }
+        let done = std::fs::copy(src, dst).map_err(CopyError::Io)?;
+        if progress(done, done) { Ok(()) } else { Err(CopyError::Cancelled) }
     }
-    let _ = std::fs::set_permissions(dst, meta.permissions());
-    if let Ok(m) = meta.modified() {
-        let _ = out.set_modified(m);
-    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn close_file(file: std::fs::File) -> io::Result<()> {
+    drop(file);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn settle<'a>(_paths: impl Iterator<Item = &'a Path>) -> io::Result<()> {
     Ok(())
 }
 

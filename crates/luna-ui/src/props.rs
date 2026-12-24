@@ -2,7 +2,8 @@
 //! pueden seguir usando. Lo que tarda (lo que ocupa una carpeta, los metadatos, los permisos) se
 //! lee en otro hilo y se deja de leer al cerrarla.
 
-use crate::app::{drive_kind, drive_name, Action, LunaApp};
+use crate::app::{Action, LunaApp};
+use crate::disks::{drive_kind, drive_name};
 use crate::chores::{Done, Feed, Load};
 use crate::frame::pressed_once;
 use crate::lineicons::{self, Icon};
@@ -609,7 +610,7 @@ impl LunaApp {
 
     /// Cómo se llama el disco, o la carpeta de la red, en la que está.
     fn volume(&self, path: &Path) -> String {
-        let drive = self.drives.iter().find(|d| path.starts_with(&d.root)).map(drive_name);
+        let drive = self.drive_holding(path).map(drive_name);
         drive.unwrap_or_else(|| path.ancestors().last().map_or_else(String::new, |p| p.to_string_lossy().trim_end_matches('\\').to_string()))
     }
 

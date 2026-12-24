@@ -13,7 +13,7 @@ Luna es un explorador de archivos de escritorio escrito en Rust para Linux y Win
 - Vistas de iconos, lista detallada, árbol y columnas; panel dividido y pestañas.
 - Copiar, mover, renombrar por lotes, enviar a la papelera y deshacer o rehacer operaciones.
 - Búsqueda, marcadores, etiquetas y visualización de archivos ocultos.
-- Vista previa de imágenes, PDF, texto, documentos y contenido multimedia.
+- Vista previa de imágenes, PDF, texto, documentos, presentaciones y contenido multimedia.
 - Terminal integrada, información de Git y conexiones a servicios remotos.
 - Ajustes de apariencia, temas e idioma.
 
@@ -25,13 +25,17 @@ En la [última versión](https://github.com/julssvanderhaack/luna/releases/lates
 
 **Windows.** Ejecuta el instalador, `luna-<versión>-windows-x86_64-setup.exe`. Luna queda en *Archivos de programa* para todos los usuarios, con su acceso en el menú Inicio, y se quita desde **Configuración › Aplicaciones**. No está firmado, así que Windows puede pedir confirmación. Si no quieres instalarla, descomprime el zip y ejecuta `luna.exe`.
 
-**Linux.** Descomprime el zip y ejecuta `luna`. Necesita una distribución con glibc 2.35 o posterior (Ubuntu 22.04, Debian 12, Fedora 36…). Para instalarla con su icono y su lanzador, compílala como se explica más abajo y ejecuta:
+**Linux.** El instalador pone los paquetes que falten, compila Luna y la deja en el menú de aplicaciones. Sirve para Arch, Debian, Ubuntu, Fedora y openSUSE, y también para actualizarla:
 
 ```sh
-sudo packaging/linux/install.sh
+git clone https://github.com/julssvanderhaack/luna.git
+cd luna
+./instalar.sh
 ```
 
-La deja en `/usr/local`; con `--uninstall` se quita.
+Ejecútalo con tu usuario, sin `sudo`: pide la contraseña cuando le hace falta. Con `--ver` solo dice qué falta, con `--sin-opcionales` pone lo imprescindible y con `--quitar` quita Luna.
+
+Si prefieres no compilarla, descomprime el zip y ejecuta `luna`. Necesita una distribución con glibc 2.35 o posterior (Ubuntu 22.04, Debian 12, Fedora 36…).
 
 ## Luna como explorador predeterminado
 
@@ -43,7 +47,7 @@ Instalar Luna no cambia con qué se abren las carpetas. Cada usuario lo elige en
 
 ## Compilación y ejecución desde el código fuente
 
-Necesitas Git y una instalación reciente de Rust con Cargo. En Linux necesitas además una sesión gráfica Wayland o X11 y las bibliotecas de desarrollo que requiera la interfaz. En Windows utiliza la herramienta de Rust compatible con MSVC.
+Necesitas Git y Rust 1.96 o posterior con Cargo. En Linux necesitas además una sesión gráfica Wayland o X11, un compilador de C y las cabeceras de OpenSSL; `./instalar.sh --ver` dice lo que te falta. En Windows utiliza la herramienta de Rust compatible con MSVC.
 
 ```sh
 git clone https://github.com/julssvanderhaack/luna.git
@@ -69,7 +73,7 @@ Para crear el instalador de Windows necesitas además [Inno Setup](https://jrsof
 powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 ```
 
-En Linux, algunas vistas previas requieren programas externos: Poppler (`pdfinfo` y `pdftoppm`) para PDF, `ffprobe` y `ffmpeg` para contenido multimedia, LibreOffice para documentos de oficina y `mpv` para fragmentos de audio. Sin ellos, la función correspondiente no estará disponible. Encontrarás otras dependencias opcionales en la [guía de Linux](docs/LINUX.md).
+En Linux, algunas vistas previas requieren programas externos: Poppler (`pdfinfo` y `pdftoppm`) para PDF, `ffprobe` y `ffmpeg` para contenido multimedia, LibreOffice para documentos y presentaciones y `mpv` para fragmentos de audio. Sin ellos, la función correspondiente no estará disponible. `instalar.sh` los pone todos; en la [guía de Linux](docs/LINUX.md) se explica para qué sirve cada uno.
 
 ## Guía de uso
 
@@ -137,7 +141,7 @@ Pulsa `Esc` o haz clic fuera del desplegable para cerrarlo sin interrumpir las t
 2. Pulsa `Espacio` para abrir la vista previa sin salir de Luna.
 3. Inspecciona el contenido y pulsa `Espacio` o `Esc` para cerrar la vista previa y volver a la carpeta. Con varios archivos seleccionados, las flechas pasan de uno a otro y la selección se conserva.
 
-Puedes previsualizar código y texto, imágenes, PDF y otros formatos compatibles. Algunas vistas necesitan herramientas externas, como se explica en la sección de instalación.
+Puedes previsualizar código y texto, imágenes, PDF y otros formatos compatibles. De los documentos de Word y Excel y de las presentaciones se ven las páginas, tanto en los formatos de Office como en los libres; `RePág` y `AvPág` pasan de una a otra. Algunas vistas necesitan herramientas externas, como se explica en la sección de instalación.
 
 ![Vista previa de un archivo de código](docs/capturas/nuevas/previa-retro-texto.png)
 
@@ -167,7 +171,9 @@ Necesitas un servidor SSH con SFTP habilitado, acceso de red y el programa `ssh`
 
 ### Buscar archivos
 
-Pulsa `Ctrl+F` para abrir la búsqueda. Puedes buscar por nombre o por contenido y utilizar los filtros disponibles para acotar los resultados. Selecciona un resultado para trabajar con él.
+Pulsa `Ctrl+F` para abrir la búsqueda. Puedes buscar por nombre o por contenido, también dentro de PDF, documentos y presentaciones, y utilizar los filtros disponibles para acotar los resultados. Da igual que escribas las tildes y las mayúsculas o no. Selecciona un resultado para trabajar con él.
+
+En Linux, Luna le pregunta además al índice del escritorio, el mismo que usa Nautilus, y lo que él ya sabe sale al momento. El resto lo encuentra recorriendo la carpeta. Está explicado en la [guía de Linux](docs/LINUX.md#búsqueda-con-índice).
 
 ### Git y ajustes
 

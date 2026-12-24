@@ -172,6 +172,18 @@ mod linux {
         }
     }
 
+    /// Donde udev apunta los discos y las particiones que hay. Los montajes no dicen nada de los que
+    /// están sin montar.
+    const DEVICES: [&str; 2] = ["/dev/block", "/dev/disk/by-uuid"];
+
+    fn watch_devices(dirs: &[PathBuf]) -> Option<OwnedFd> {
+        let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok()?;
+        for dir in dirs {
+            let _ = inotify::add_watch(&watch, dir, WatchFlags::CREATE | WatchFlags::MOVED_TO | WatchFlags::DELETE | WatchFlags::ONLYDIR);
+        }
+        Some(watch)
+    }
+
     /// `gsettings monitor` escribe una línea por cambio y, mientras, no gasta nada.
     fn monitor() -> Option<Child> {
         std::env::var_os("DBUS_SESSION_BUS_ADDRESS")?;
@@ -188,12 +200,13 @@ mod linux {
     /// `gsettings` dicen algo: con Luna en reposo no se despierta.
     pub fn watch_system(notify: impl Fn(SystemChange) + Send + 'static) -> Option<SystemWatcher> {
         let dirs = std::env::var_os("HOME").map(|home| super::desktop_theme_dirs(Path::new(&home)).to_vec()).unwrap_or_default();
-        start(dirs, true, notify)
+        start(dirs, &DEVICES.map(PathBuf::from), true, notify)
     }
 
-    fn start(dirs: Vec<PathBuf>, desktop: bool, notify: impl Fn(SystemChange) + Send + 'static) -> Option<SystemWatcher> {
+    fn start(dirs: Vec<PathBuf>, devices: &[PathBuf], desktop: bool, notify: impl Fn(SystemChange) + Send + 'static) -> Option<SystemWatcher> {
         let (stop, stopped) = UnixStream::pair().ok()?;
         let mounts = std::fs::File::open("/proc/self/mounts").ok();
+        let devices = watch_devices(devices);
         let theme = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok();
         if let Some(watch) = &theme {
             watch_theme(watch, &dirs);
@@ -210,6 +223,7 @@ mod linux {
                         let mut fds = vec![PollFd::new(&stopped, PollFlags::IN)];
                         // Un cambio en los montajes llega como PRI y ERR.
                         let mounts_at = mounts.as_ref().map(|f| { fds.push(PollFd::new(f, PollFlags::PRI)); fds.len() - 1 });
+                        let devices_at = devices.as_ref().map(|f| { fds.push(PollFd::new(f, PollFlags::IN)); fds.len() - 1 });
                         let theme_at = theme.as_ref().map(|f| { fds.push(PollFd::new(f, PollFlags::IN)); fds.len() - 1 });
                         let looks_at = looks.as_ref().map(|f| { fds.push(PollFd::new(f, PollFlags::IN)); fds.len() - 1 });
                         match poll(&mut fds, None) {
@@ -218,18 +232,22 @@ mod linux {
                             Err(_) => break,
                         }
                         let on = |at: Option<usize>| at.is_some_and(|i| !fds[i].revents().is_empty());
-                        (on(Some(0)), on(mounts_at), on(theme_at), on(looks_at))
+                        (on(Some(0)), on(mounts_at), on(devices_at), on(theme_at), on(looks_at))
                     };
-                    let (stopping, mounted, themed, looked) = ready;
+                    let (stopping, mounted, plugged, themed, looked) = ready;
                     if stopping {
                         break;
                     }
-                    if mounted {
+                    let mut drain = |watch: &OwnedFd| while rustix::io::read(watch, &mut buffer).is_ok_and(|n| n > 0) {};
+                    if let Some(watch) = devices.as_ref().filter(|_| plugged) {
+                        drain(watch);
+                    }
+                    if mounted || plugged {
                         notify(SystemChange::Drives);
                     }
                     if themed {
                         if let Some(watch) = &theme {
-                            while rustix::io::read(watch, &mut buffer).is_ok_and(|n| n > 0) {}
+                            drain(watch);
                             watch_theme(watch, &dirs);
                         }
                         let now = theme_stamp(&dirs);
@@ -292,7 +310,7 @@ mod linux {
             };
             link("uno");
             let (tx, rx) = std::sync::mpsc::channel();
-            let watcher = start(vec![current.join("theme")], false, move |c| {
+            let watcher = start(vec![current.join("theme")], &[], false, move |c| {
                 let _ = tx.send(c);
             })
             .unwrap();
@@ -309,6 +327,27 @@ mod linux {
             let start = Instant::now();
             drop(watcher);
             assert!(start.elapsed() < Duration::from_millis(500));
+            std::fs::remove_dir_all(tmp).unwrap();
+        }
+
+        /// Enchufar un disco, o quitarlo, avisa aunque no se monte. En `/dev` son enlaces.
+        #[test]
+        fn un_disco_nuevo_avisa() {
+            let tmp = std::env::temp_dir().join(format!("luna-discos-{}", std::process::id()));
+            std::fs::create_dir_all(&tmp).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let watcher = start(Vec::new(), &[tmp.clone(), tmp.join("no-está")], false, move |c| {
+                let _ = tx.send(c);
+            });
+            let told = |wait: u64| std::iter::from_fn(|| rx.recv_timeout(Duration::from_millis(wait)).ok()).any(|c| c == SystemChange::Drives);
+            // Los montajes de otras pruebas también avisan: primero, silencio.
+            while told(200) {}
+            std::os::unix::fs::symlink("../sdz1", tmp.join("8:200")).unwrap();
+            assert!(told(5000), "puesto");
+            while told(200) {}
+            std::fs::remove_file(tmp.join("8:200")).unwrap();
+            assert!(told(5000), "quitado");
+            drop(watcher);
             std::fs::remove_dir_all(tmp).unwrap();
         }
     }

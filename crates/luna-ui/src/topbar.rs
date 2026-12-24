@@ -172,7 +172,7 @@ impl LunaApp {
         }
 
         let p = self.pane();
-        let (can_back, can_forward, can_up) = (!p.back.is_empty(), !p.fwd.is_empty(), p.loc != Location::Computer);
+        let (can_back, can_forward, can_up) = (!p.back.is_empty(), !p.fwd.is_empty(), p.loc != crate::disks::computer());
         for (it, r) in items.iter().zip(rects) {
             let mut tool = |ui: &mut Ui, spot: &'static str, icon: Icon, tip: String, enabled: bool, act: Action| {
                 crate::spots::mark(spot, r);

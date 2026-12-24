@@ -83,6 +83,11 @@ impl LunaApp {
         self.chores.push(Chore { id, title, task, since: Instant::now() });
     }
 
+    /// ¿Se está haciendo ya?
+    pub fn busy_with(&self, title: &str) -> bool {
+        self.chores.iter().any(|c| c.title == title)
+    }
+
     pub fn chore_finished(&mut self, ctx: &egui::Context, id: u64, done: Done) {
         if let Some(chore) = self.chores.iter().find(|c| c.id == id) {
             let paths = done.created.iter().cloned().map(|path| (PathBuf::new(), path)).collect();

@@ -109,19 +109,20 @@ fn kind(name: &str, mime: &str) -> (Glyph, Color32) {
         "doc" | "dot" | "docx" | "docm" | "dotx" | "dotm" | "odt" | "ott" | "fodt" | "rtf" => (Badge("W"), rgb(0x2b579a)),
         "xls" | "xlsx" | "xlsm" | "xlsb" | "ods" => (Badge("X"), rgb(0x21a366)),
         "csv" | "tsv" => (Page, rgb(0x21a366)),
-        "ppt" | "pptx" | "odp" => (Page, rgb(0xd24726)),
         "txt" | "log" | "out" => (Page, GREY),
         "ttf" | "otf" | "woff" | "woff2" => (Badge("Aa"), rgb(0xe53935)),
         "lock" => (Lock, GREY),
         "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "zst" | "7z" | "rar" | "deb" | "rpm" | "jar" | "whl" | "cab" | "msi" | "msix" | "iso" | "img" | "vhdx" => (Archive, rgb(0xaf8b5a)),
         "o" | "a" | "so" | "dll" | "exe" | "bin" | "elf" | "wasm" | "class" | "pyc" | "sys" | "dat" => (Gear, rgb(0x6d6d6d)),
-        // Los demás, por su clase: imágenes, vídeos, música y comprimidos de cualquier formato.
+        // Los demás, por su clase: imágenes, vídeos, presentaciones y comprimidos de cualquier formato.
         _ => match class_of(mime) {
             FileClass::Image => (Image, rgb(0x26a69a)),
             FileClass::Video | FileClass::Music => (Media, rgb(0xab47bc)),
             FileClass::Archive | FileClass::Package | FileClass::DiskImage => (Archive, rgb(0xaf8b5a)),
             FileClass::Program => (Gear, rgb(0x6d6d6d)),
             FileClass::Font => (Badge("Aa"), rgb(0xe53935)),
+            FileClass::Presentation => (Page, rgb(0xd24726)),
+            FileClass::Spreadsheet => (Badge("X"), rgb(0x21a366)),
             _ => (Page, GREY),
         },
     }
@@ -271,6 +272,9 @@ mod tests {
         assert_eq!(of("película.mkv"), Glyph::Media);
         assert_eq!(of("instalar.ps1"), Glyph::Shell);
         assert_eq!(of("sin extensión"), Glyph::Page);
+        // Las presentaciones, todas del mismo color.
+        let color = |name: &str| kind(name, luna_core::mime::from_name(name));
+        assert!(["a.ppt", "a.ppsx", "a.potm", "a.odp", "a.sxi"].iter().all(|n| color(n) == color("a.pptx")) && color("a.pptx").1 != GREY);
     }
 
     /// Los programas y los accesos directos llevan el suyo, el de Windows.

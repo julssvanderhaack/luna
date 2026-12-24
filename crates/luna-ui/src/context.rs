@@ -296,8 +296,8 @@ impl LunaApp {
             if !self.bookmarks.contains(&first.path) && m.item(tr("Añadir a marcadores"), "") {
                 acts.push(Action::AddBookmark(first.path.clone()));
             }
-            if self.drives.iter().any(|d| d.root == first.path && crate::sidebar::ejectable(d.kind)) && m.item(tr("Expulsar"), "") {
-                acts.push(Action::Eject(first.path.clone()));
+            if let Some(d) = self.drives.iter().find(|d| d.root == first.path) {
+                crate::sidebar::eject_item(m, d, acts);
             }
         }
         m.sep();

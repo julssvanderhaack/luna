@@ -2,7 +2,8 @@
 //! (Lugares, Buscar y, abajo, Ajustes) y, a su lado, el panel elegido, que se puede esconder y
 //! se estira por su borde.
 
-use crate::app::{display_name, drive_name, Action, DropZone, LunaApp};
+use crate::app::{display_name, Action, DropZone, LunaApp};
+use crate::disks::{drive_name, volume_name};
 use crate::gestures::by_touch;
 use crate::lineicons::{self, Icon};
 use crate::menus::{self, Menu};
@@ -17,7 +18,7 @@ use crate::servers::{located, Neighbour, ServerCommand};
 use luna_core::remote::{is_remote_path, RemoteLocation, Server};
 use luna_core::remote::SmbAddress;
 use luna_core::{format, Location};
-use luna_platform::{DriveKind, KnownFolders};
+use luna_platform::{Drive, DriveKind, KnownFolders};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -72,9 +73,16 @@ pub fn drive_icon(kind: DriveKind) -> Icon {
     }
 }
 
-/// ¿Se puede expulsar un disco así?
-pub fn ejectable(kind: DriveKind) -> bool {
-    matches!(kind, DriveKind::Removable | DriveKind::CdRom)
+/// Lo que quita un disco: «Expulsar» o, en Linux, «Desmontar» los que no se desenchufan.
+pub fn eject_item(m: &mut Menu, d: &Drive, acts: &mut Vec<Action>) {
+    let text = match d.kind {
+        DriveKind::Removable | DriveKind::CdRom => tr("Expulsar"),
+        _ if luna_platform::computer_root().is_some() => tr("Desmontar"),
+        _ => return,
+    };
+    if m.item(text, "") {
+        acts.push(Action::Eject(d.root.clone()));
+    }
 }
 
 /// Las secciones de la barra lateral que se muestran u ocultan desde su menú (L08).
@@ -121,6 +129,8 @@ fn section_items(m: &mut Menu, shown: [bool; 3], acts: &mut Vec<Action>) {
 /// Lo que se dibuja delante del nombre de un sitio.
 enum Lead {
     Icon(Icon),
+    /// El de algo que aún no está: también el nombre va en gris.
+    Faded(Icon),
     /// El punto de una etiqueta.
     Dot(Color32),
 }
@@ -154,15 +164,37 @@ impl Rows<'_> {
         }
         let inset = if self.compact { 0.0 } else { 8.0 };
         let at = pos2(r.left() + inset + self.icon * 0.5, r.center().y);
+        let color = if matches!(lead, Lead::Faded(_)) { lk.muted } else { lk.fg };
         match lead {
+            Lead::Faded(icon) => lineicons::draw(p, at, self.icon, icon, lk.muted),
             Lead::Icon(icon) => lineicons::draw(p, at, self.icon, icon, if here { lk.accent } else if self.compact { lk.fg } else { lk.muted }),
             Lead::Dot(color) => {
                 p.circle_filled(at, self.icon * 0.32, color);
             }
         }
         let x = r.left() + self.icon + inset + 10.0;
-        let (_, cut) = line(p, pos2(x, at.y), r.right() - x - 6.0, label, self.font.clone(), lk.fg);
+        let (_, cut) = line(p, pos2(x, at.y), r.right() - x - 6.0, label, self.font.clone(), color);
         if cut { resp.on_hover_text(label) } else { resp }
+    }
+
+    /// Lo ocupado de un disco, en una barra bajo su nombre.
+    fn usage(&self, ui: &Ui, row: Response, d: &Drive, iec: bool) {
+        if d.total == 0 {
+            return;
+        }
+        let (lk, r) = (&self.lk, row.rect);
+        let used = (1.0 - d.free as f32 / d.total as f32).clamp(0.0, 1.0);
+        let left = r.left() + self.icon + 18.0;
+        let track = Rect::from_min_max(pos2(left, r.bottom() - 4.0), pos2((r.right() - 8.0).max(left + 10.0), r.bottom() - 2.0));
+        ui.painter().rect_filled(track, 1.0, lk.border);
+        let fill = Rect::from_min_size(track.min, vec2(track.width() * used, track.height()));
+        ui.painter().rect_filled(fill, 1.0, if used > 0.9 { lk.pal.red } else { lk.accent });
+        let mut tip = trf("%1 libres de %2", &[&format::size(d.free as i64, iec), &format::size(d.total as i64, iec)]);
+        if cfg!(not(windows)) {
+            // Su nombre no dice dónde está.
+            tip = format!("{}\n{tip}", d.root.display());
+        }
+        row.on_hover_text(tip);
     }
 
     /// Una fila que lleva a `loc`: con clic, aquí; con el central, en otra pestaña.
@@ -377,6 +409,11 @@ impl LunaApp {
         let kf = self.kf.clone();
         let here = self.pane().loc.clone();
         let known = self.known_places();
+        let computer = self.computer_places();
+        // La carpeta personal lleva su barra solo si está en otro disco que la raíz.
+        let mut inside: Vec<Option<Drive>> = computer.iter().map(|(_, loc)| self.drive_holding(loc.dir()?).cloned()).collect();
+        inside.dedup_by(|b, a| a.as_ref().map(|d| &d.root) == b.as_ref().map(|d| &d.root));
+        let others: Vec<Drive> = self.other_drives().cloned().collect();
         let shown = [self.s.sidebar_places, self.s.sidebar_bookmarks, self.s.sidebar_devices];
         let visible = ui.max_rect();
         crate::spots::mark("barra-lugares", visible);
@@ -500,23 +537,29 @@ impl LunaApp {
                     network_rows(ui, &mut rows, &self.network, &self.bookmarks, (&self.servers.open(), &self.nearby.list), shown, acts);
                     return;
                 }
+                let iec = self.s.size_iec;
                 rows.section(ui, &tr("Este equipo"));
-                let computer = rows.place(ui, Lead::Icon(Icon::Computer), &tr("Este equipo"), Location::Computer, acts);
-                menus::context(&lk, &computer, |m| {
-                    open_items(m, &Location::Computer, acts);
-                    section_items(m, shown, acts);
-                });
-                for d in &self.drives {
+                for (i, (name, loc)) in computer.into_iter().enumerate() {
+                    let row = rows.place(ui, Lead::Icon(place_icon(&loc, &kf)), &name, loc.clone(), acts);
+                    menus::context(&lk, &row, |m| {
+                        open_items(m, &loc, acts);
+                        m.sep();
+                        if loc.dir().is_some() && m.item(tr("Propiedades"), "") {
+                            acts.push(Action::PropertiesOf(loc.dir().map(Path::to_path_buf).into_iter().collect()));
+                        }
+                        section_items(m, shown, acts);
+                    });
+                    if let Some(Some(d)) = inside.get(i) {
+                        rows.usage(ui, row, d, iec);
+                    }
+                }
+                for d in &others {
                     let loc = Location::Dir(d.root.clone());
                     let row = rows.place(ui, Lead::Icon(drive_icon(d.kind)), &drive_name(d), loc.clone(), acts);
                     menus::context(&lk, &row, |m| {
                         open_items(m, &loc, acts);
-                        if ejectable(d.kind) {
-                            m.sep();
-                            if m.item(tr("Expulsar"), "") {
-                                acts.push(Action::Eject(d.root.clone()));
-                            }
-                        }
+                        m.sep();
+                        eject_item(m, d, acts);
                         m.sep();
                         if m.item(tr("Propiedades"), "") {
                             let root = vec![d.root.clone()];
@@ -524,17 +567,24 @@ impl LunaApp {
                         }
                         section_items(m, shown, acts);
                     });
-                    if d.total > 0 {
-                        // Lo ocupado, en una barra bajo el nombre.
-                        let used = (1.0 - d.free as f32 / d.total as f32).clamp(0.0, 1.0);
-                        let r = row.rect;
-                        let track = Rect::from_min_max(pos2(r.left() + icon + 18.0, r.bottom() - 4.0), pos2((r.right() - 8.0).max(r.left() + icon + 28.0), r.bottom() - 2.0));
-                        ui.painter().rect_filled(track, 1.0, lk.border);
-                        let fill = Rect::from_min_size(track.min, vec2(track.width() * used, track.height()));
-                        ui.painter().rect_filled(fill, 1.0, if used > 0.9 { lk.pal.red } else { lk.accent });
-                        let iec = self.s.size_iec;
-                        row.on_hover_text(trf("%1 libres de %2", &[&format::size(d.free as i64, iec), &format::size(d.total as i64, iec)]));
+                    rows.usage(ui, row, d, iec);
+                }
+                for v in &self.volumes {
+                    let row = rows.row(ui, Lead::Faded(drive_icon(v.kind)), &volume_name(v), None);
+                    if row.clicked() || row.middle_clicked() {
+                        acts.push(Action::Mount(v.clone(), row.middle_clicked()));
                     }
+                    menus::context(&lk, &row, |m| {
+                        if m.item(tr("Montar y abrir"), "") {
+                            acts.push(Action::Mount(v.clone(), false));
+                        }
+                        if m.item(tr("Abrir en pestaña nueva"), "") {
+                            acts.push(Action::Mount(v.clone(), true));
+                        }
+                        section_items(m, shown, acts);
+                    });
+                    let size = format::size(v.total as i64, iec);
+                    row.on_hover_text(if v.locked { trf("Cifrado y sin montar: %1", &[&size]) } else { trf("Sin montar: %1", &[&size]) });
                 }
                 if !self.wsl.is_empty() {
                     // Las distribuciones de WSL (WIN32-29).

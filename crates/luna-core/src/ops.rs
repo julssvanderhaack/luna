@@ -11,10 +11,11 @@ use crate::names::unique_name;
 use crate::places::{is_inside, same_path};
 use crossbeam_channel::{bounded, Sender};
 use luna_platform::{io_error_text, CopyError};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -172,20 +173,8 @@ pub fn start(spec: JobSpec, owner: u64, events: Sender<JobEvent>, waker: Waker) 
         .name(format!("trabajo-{id}"))
         .spawn(move || {
             let _com = luna_platform::ComGuard::new();
-            let mut job = Job {
-                id,
-                cancel: h.cancel.clone(),
-                progress: h.progress.clone(),
-                events: events.clone(),
-                waker: waker.clone(),
-                errors: Vec::new(),
-                pairs: Vec::new(),
-                sticky: if spec.replace_all { Some(Answer::Replace) } else { None },
-                last_report: 0,
-                move_counts: Vec::new(),
-                denied: Vec::new(),
-                denied_errors: 0,
-            };
+            let mut job = Job::new(id, h.cancel.clone(), h.progress.clone(), events.clone(), waker.clone());
+            job.sticky = spec.replace_all.then_some(Answer::Replace);
             job.run(&spec);
             let cancelled = job.cancel.is_cancelled();
             if cancelled && !job.errors.iter().any(|e| e == &tr("Cancelado.")) {
@@ -228,6 +217,41 @@ struct Job {
     move_counts: Vec<(u64, u64)>,
     denied: Vec<usize>,
     denied_errors: usize,
+    /// Por cuál de los pedidos va.
+    current: usize,
+    /// Lo que se mueve a otro disco: copiado, y con el original por borrar.
+    copied: Vec<Copied>,
+    /// Cuándo se borraron los últimos, las carpetas en las que se ha quedado alguno y cuántos de
+    /// `denied_errors` son de ellos.
+    settled: Instant,
+    stuck: HashSet<PathBuf>,
+    denied_late: usize,
+}
+
+/// Cada cuánto se borran los originales al mover a otro disco.
+const SETTLE: Duration = Duration::from_secs(10);
+
+struct Copied {
+    from: PathBuf,
+    to: PathBuf,
+    what: Original,
+    /// Cuál de los pedidos es, o cuál lo contiene.
+    of: usize,
+}
+
+enum Original {
+    /// Un archivo: lo que medía y su fecha antes de copiarlo.
+    File(u64, Option<SystemTime>),
+    /// Una carpeta. Lo de dentro va aparte.
+    Folder,
+    /// Un enlace, o una carpeta con todo lo de dentro.
+    Whole,
+}
+
+impl Original {
+    fn of(meta: &std::fs::Metadata) -> Original {
+        if meta.is_file() { Original::File(meta.len(), meta.modified().ok()) } else { Original::Whole }
+    }
 }
 
 enum Resolution {
@@ -396,6 +420,28 @@ fn count(p: &Path, cancel: &Cancel) -> (u64, u64) {
 }
 
 impl Job {
+    fn new(id: u64, cancel: Cancel, progress: Arc<Mutex<Progress>>, events: Sender<JobEvent>, waker: Waker) -> Job {
+        Job {
+            id,
+            cancel,
+            progress,
+            events,
+            waker,
+            errors: Vec::new(),
+            pairs: Vec::new(),
+            sticky: None,
+            last_report: 0,
+            move_counts: Vec::new(),
+            denied: Vec::new(),
+            denied_errors: 0,
+            current: 0,
+            copied: Vec::new(),
+            settled: Instant::now(),
+            stuck: HashSet::new(),
+            denied_late: 0,
+        }
+    }
+
     fn report(&mut self, force: bool) {
         let done = self.progress.lock().map(|p| p.bytes_done).unwrap_or(0);
         if force || done.saturating_sub(self.last_report) > 4 * 1_048_576 {
@@ -429,9 +475,11 @@ impl Job {
     }
 
     fn tracked(&mut self, i: usize, work: impl FnOnce(&mut Self)) {
-        let before = self.denied_errors;
+        self.current = i;
+        let (before, late) = (self.denied_errors, self.denied_late);
         work(self);
-        self.mark(i, before);
+        // Lo que no se ha podido borrar mientras tanto es de los de antes, y ya está apuntado.
+        self.mark(i, before + self.denied_late - late);
     }
 
     fn add_files(&mut self, n: u64) {
@@ -599,6 +647,7 @@ impl Job {
             }
             self.tracked(i, |job| job.transfer_one(&sources[i..], &dest, is_move));
         }
+        self.remove_originals();
     }
 
     fn transfer_exact(&mut self, sources: &[PathBuf], dsts: &[PathBuf], is_move: bool) {
@@ -618,6 +667,52 @@ impl Job {
             }
             self.tracked(i, |job| job.transfer_one(&sources[i..], dest, is_move));
         }
+        self.remove_originals();
+    }
+
+    /// Apunta el original de algo que se ha movido copiándolo.
+    fn moved(&mut self, from: &Path, to: &Path, what: Original) {
+        self.copied.push(Copied { from: from.to_path_buf(), to: to.to_path_buf(), what, of: self.current });
+        if self.settled.elapsed() > SETTLE {
+            self.remove_originals();
+        }
+    }
+
+    /// Borra los originales de lo que se ha movido copiándolo. Antes espera a que las copias estén en
+    /// el disco: recién escritas pueden estar solo en memoria, y un USB se quita en cualquier momento.
+    fn remove_originals(&mut self) {
+        let mut copied = std::mem::take(&mut self.copied);
+        if let Err(e) = luna_platform::settle(copied.iter().map(|c| c.to.as_path())) {
+            self.stuck.extend(copied.drain(..).filter_map(|c| c.from.parent().map(Path::to_path_buf)));
+            self.errors.push(trf("No se ha podido guardar en el disco lo copiado: %1. Los originales siguen en su sitio.", &[&io_error_text(&e)]));
+        }
+        let start = self.denied_errors;
+        for c in copied {
+            let before = self.denied_errors;
+            let gone = match c.what {
+                // Queda algo dentro, y ya se ha dicho por qué.
+                Original::Folder if self.stuck.contains(&c.from) => false,
+                Original::Folder => match std::fs::remove_dir(&c.from) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        self.failed(&e, trf("No se pudo eliminar «%1»: %2", &[&c.from.to_string_lossy(), &io_error_text(&e)]));
+                        false
+                    }
+                    _ => true,
+                },
+                // Alguien ha seguido escribiendo en él: eso no está en la copia.
+                Original::File(len, modified) if std::fs::symlink_metadata(&c.from).is_ok_and(|m| m.len() != len || m.modified().ok() != modified) => {
+                    self.errors.push(trf("«%1» ha cambiado mientras se movía: sigue también donde estaba.", &[&c.from.to_string_lossy()]));
+                    false
+                }
+                _ => self.remove(&c.from, &mut |_| true),
+            };
+            if !gone {
+                self.stuck.extend(c.from.parent().map(Path::to_path_buf));
+            }
+            self.mark(c.of, before);
+        }
+        self.denied_late += self.denied_errors - start;
+        self.settled = Instant::now();
     }
 
     // Al primer movimiento que necesita copiar, contar también los orígenes que
@@ -704,7 +799,7 @@ impl Job {
                 match self.swap_in(&tmp, &d) {
                     Ok(()) => {
                         if is_move && !moved_fast {
-                            self.remove(src, &mut |_| true);
+                            self.moved(src, &d, Original::of(&smeta));
                         }
                         if moved_fast {
                             self.no_copy(planned);
@@ -744,7 +839,7 @@ impl Job {
         Ok(())
     }
 
-    /// Copia recursiva (OPS-12…18). Al mover, borra cada origen tras copiarlo entero.
+    /// Copia recursiva (OPS-12…18). Al mover, apunta los originales para borrarlos después.
     fn copy_tree(&mut self, src: &Path, dest: &Path, is_move: bool, final_path: Option<&Path>) -> Outcome {
         let fail = Outcome { complete: false, created: Vec::new() };
         if self.cancel.is_cancelled() {
@@ -765,8 +860,10 @@ impl Job {
                 return fail;
             }
             self.add_files(1);
-            let complete = !is_move || self.remove(src, &mut |_| true);
-            return Outcome { complete, created: vec![(src.to_path_buf(), dest.to_path_buf())] };
+            if is_move {
+                self.moved(src, dest, Original::Whole);
+            }
+            return Outcome { complete: true, created: vec![(src.to_path_buf(), dest.to_path_buf())] };
         }
         if meta.is_dir() {
             let children = match children_of(src) {
@@ -802,6 +899,11 @@ impl Job {
                     }
                 };
                 match self.resolve(&child, &cmeta, &cdest) {
+                    // Al fusionar carpetas del mismo disco no hay nada que copiar.
+                    Resolution::Write(d) if is_move && luna_platform::rename_noreplace(&child, &d).is_ok() => {
+                        self.no_copy(count(&d, &self.cancel));
+                        created.push((child, d));
+                    }
                     Resolution::Write(d) | Resolution::Merge(d) => {
                         let o = self.copy_tree(&child, &d, is_move, shown.as_deref());
                         complete &= o.complete;
@@ -814,7 +916,7 @@ impl Job {
                             match self.swap_in(&tmp, &d) {
                                 Ok(()) => {
                                     if is_move {
-                                        complete &= self.remove(&child, &mut |_| true);
+                                        self.moved(&child, &d, Original::of(&cmeta));
                                     }
                                     created.push((child.clone(), d));
                                 }
@@ -840,10 +942,7 @@ impl Job {
             }
             // OPS-13: al mover, la carpeta solo se borra si se movió entera.
             if is_move && complete {
-                if let Err(e) = std::fs::remove_dir(src) {
-                    complete = false;
-                    self.failed(&e, trf("No se pudo eliminar «%1»: %2", &[&src.to_string_lossy(), &io_error_text(&e)]));
-                }
+                self.moved(src, dest, Original::Folder);
             }
             // En una fusión o una copia parcial, deshacer solo lo que se terminó.
             if complete && !existed {
@@ -884,9 +983,7 @@ impl Job {
                 }
                 self.add_files(1);
                 if is_move {
-                    if !self.remove(src, &mut |_| true) {
-                        return Outcome { complete: false, created: vec![(src.to_path_buf(), dest.to_path_buf())] };
-                    }
+                    self.moved(src, dest, Original::of(&meta));
                 }
                 Outcome { complete: true, created: vec![(src.to_path_buf(), dest.to_path_buf())] }
             }
@@ -1211,7 +1308,7 @@ mod tests {
             }
             w(&file, "x");
         };
-        let job = |cancel: Cancel, waker: Waker| Job { id: 1, cancel, progress: Default::default(), events: crossbeam_channel::unbounded().0, waker, errors: Vec::new(), pairs: Vec::new(), sticky: None, last_report: 0, move_counts: Vec::new(), denied: Vec::new(), denied_errors: 0 };
+        let job = |cancel: Cancel, waker: Waker| Job::new(1, cancel, Default::default(), crossbeam_channel::unbounded().0, waker);
         let items = [folder.clone(), file.clone()];
         let done = |j: &Job| j.progress.lock().map(|p| (p.files_done, p.files_total)).unwrap();
 
@@ -1362,6 +1459,156 @@ mod tests {
         assert!(current.moving);
         assert_eq!(current.source, d.path().join("b/dato"));
         assert_eq!(current.destination, dst.join("b/dato"));
+    }
+
+    /// Dos carpetas en discos distintos, si los hay: la de siempre y otra en memoria.
+    #[cfg(target_os = "linux")]
+    fn two_disks() -> Option<(tempfile::TempDir, tempfile::TempDir)> {
+        use std::os::unix::fs::MetadataExt;
+        let (a, b) = (tempfile::tempdir_in("/var/tmp").ok()?, tempfile::tempdir_in("/dev/shm").ok()?);
+        let disk = |d: &tempfile::TempDir| d.path().metadata().unwrap().dev();
+        (disk(&a) != disk(&b)).then_some((a, b))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mover_a_otro_disco() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some((a, b)) = two_disks() else { return };
+        let src = a.path().join("viaje");
+        std::fs::create_dir_all(src.join("fotos/vacía")).unwrap();
+        w(&src.join("notas"), "hola");
+        w(&src.join("fotos/una"), "1");
+        std::os::unix::fs::symlink("../notas", src.join("fotos/enlace")).unwrap();
+        w(&a.path().join("suelto"), "s");
+        std::fs::set_permissions(src.join("fotos"), std::fs::Permissions::from_mode(0o750)).unwrap();
+        let when = UNIX_EPOCH + Duration::from_secs(1_234_567_890);
+        for p in ["fotos", "notas", ""] {
+            std::fs::File::open(src.join(p)).unwrap().set_modified(when).unwrap();
+        }
+        let sources = vec![src.clone(), a.path().join("suelto")];
+        let done = run_blocking(JobSpec::new(JobKind::Move(b.path().into()), sources), Answer::Skip);
+        assert!(done.errors.is_empty() && done.denied.is_empty(), "{:?}", done.errors);
+        let dst = b.path().join("viaje");
+        assert_eq!(done.pairs, [(src.clone(), dst.clone()), (a.path().join("suelto"), b.path().join("suelto"))]);
+        // Está todo allí, con su fecha y sus permisos, y aquí no queda nada.
+        assert_eq!((r(&dst.join("notas")), r(&dst.join("fotos/una"))), ("hola".into(), "1".into()));
+        assert_eq!(std::fs::read_link(dst.join("fotos/enlace")).unwrap(), Path::new("../notas"));
+        assert!(dst.join("fotos/vacía").is_dir());
+        assert_eq!(dst.join("fotos").metadata().unwrap().permissions().mode() & 0o777, 0o750);
+        assert!(["fotos", "notas", ""].iter().all(|p| dst.join(p).metadata().unwrap().modified().unwrap() == when));
+        assert_eq!(std::fs::read_dir(a.path()).unwrap().count(), 0);
+        // Y de vuelta, como al deshacer.
+        let (back, there): (Vec<_>, Vec<_>) = done.pairs.into_iter().unzip();
+        let undone = run_blocking(JobSpec::new(JobKind::MoveExact(back), there), Answer::Skip);
+        assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+        assert_eq!((r(&src.join("fotos/una")), std::fs::read_dir(b.path()).unwrap().count()), ("1".into(), 0));
+    }
+
+    /// Mientras se pregunta por «choca» ya está copiado lo anterior, y su original sigue ahí.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mover_a_otro_disco_no_borra_lo_que_no_ha_copiado() {
+        crate::i18n::init("es");
+        let Some((a, b)) = two_disks() else { return };
+        let (src, dst) = (a.path().join("datos"), b.path().join("datos"));
+        for dir in ["uno", "dos"] {
+            std::fs::create_dir_all(src.join(dir)).unwrap();
+            w(&src.join(dir).join("quieto"), "q");
+        }
+        w(&src.join("uno/registro"), "primera línea");
+        w(&a.path().join("z choca"), "nuevo");
+        w(&b.path().join("z choca"), "viejo");
+        let run = |answer: Answer, meanwhile: &dyn Fn()| {
+            let (tx, rx) = crossbeam_channel::unbounded();
+            start(JobSpec::new(JobKind::Move(b.path().into()), vec![src.clone(), a.path().join("z choca")]), 0, tx, Arc::new(|| {}));
+            loop {
+                match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                    JobEvent::Conflict(q) => {
+                        meanwhile();
+                        q.reply.send((answer, false)).unwrap();
+                    }
+                    JobEvent::Finished(done) => return done,
+                }
+            }
+        };
+        let done = run(Answer::Skip, &|| {
+            assert!(src.join("dos/quieto").exists() && dst.join("dos/quieto").exists(), "se borró antes de tiempo");
+            // Alguien sigue escribiendo en uno, y en la otra carpeta aparece algo.
+            w(&src.join("uno/registro"), "primera línea y segunda");
+            w(&src.join("dos/recién llegado"), "x");
+        });
+        // Lo que no estaba en la copia se queda; lo demás se ha ido.
+        assert_eq!((r(&src.join("uno/registro")), r(&src.join("dos/recién llegado"))), ("primera línea y segunda".into(), "x".into()));
+        assert_eq!(r(&dst.join("uno/registro")), "primera línea");
+        assert!(!src.join("uno/quieto").exists() && !src.join("dos/quieto").exists());
+        assert_eq!(done.errors.len(), 2, "{:?}", done.errors);
+        assert!(done.errors.iter().any(|e| e.contains("registro» ha cambiado mientras se movía")));
+        assert!(done.errors.iter().any(|e| e.contains("dos»: ") && e.contains("eliminar")), "{:?}", done.errors);
+
+        // Al cancelar, cada cosa queda en un solo sitio: lo copiado, allí; lo demás, aquí.
+        std::fs::remove_dir_all(&src).unwrap();
+        std::fs::remove_dir_all(&dst).unwrap();
+        std::fs::create_dir(&src).unwrap();
+        w(&src.join("ya"), "copiado");
+        let done = run(Answer::Cancel, &|| {});
+        assert!(done.cancelled);
+        assert_eq!((r(&dst.join("ya")), src.exists()), ("copiado".into(), false));
+        assert_eq!((r(&a.path().join("z choca")), r(&b.path().join("z choca"))), ("nuevo".into(), "viejo".into()));
+        // Y al reemplazar, también se borra el original.
+        std::fs::create_dir(&src).unwrap();
+        let done = run(Answer::Replace, &|| {});
+        assert!(done.errors.is_empty(), "{:?}", done.errors);
+        assert_eq!((r(&b.path().join("z choca")), a.path().join("z choca").exists()), ("nuevo".into(), false));
+    }
+
+    /// Donde no dejan borrar, se dice de qué era y no se pierde nada.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mover_a_otro_disco_lo_que_no_se_deja_borrar() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some((a, b)) = two_disks() else { return };
+        for dir in ["fijo", "libre"] {
+            std::fs::create_dir_all(a.path().join(dir)).unwrap();
+            w(&a.path().join(dir).join("dato"), dir);
+        }
+        let lock = |at: &Path, mode| std::fs::set_permissions(at.join("fijo"), std::fs::Permissions::from_mode(mode)).unwrap();
+        lock(a.path(), 0o555);
+        if std::fs::write(a.path().join("fijo/otro"), "").is_ok() {
+            return; // root puede con todo.
+        }
+        let done = run_blocking(JobSpec::new(JobKind::Move(b.path().into()), vec![a.path().join("fijo"), a.path().join("libre")]), Answer::Skip);
+        // La copia es igual: sin esto, ninguna de las dos se podría borrar.
+        lock(a.path(), 0o755);
+        lock(b.path(), 0o755);
+        // Un solo aviso, por el archivo; de la carpeta no hace falta otro.
+        assert_eq!((done.errors.len(), done.denied, done.denied_errors), (1, vec![0], 1), "{:?}", done.errors);
+        assert_eq!((r(&a.path().join("fijo/dato")), r(&b.path().join("fijo/dato"))), ("fijo".into(), "fijo".into()));
+        assert!(!a.path().join("libre").exists() && b.path().join("libre/dato").exists());
+    }
+
+    /// Fusionar carpetas del mismo disco no copia nada: lo que no estorba se mueve tal cual.
+    #[cfg(unix)]
+    #[test]
+    fn fusionar_al_mover_en_el_mismo_disco_no_copia() {
+        use std::os::unix::fs::MetadataExt;
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("de/datos"), d.path().join("a/datos"));
+        std::fs::create_dir_all(src.join("nueva")).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        w(&src.join("nueva/dentro"), "d");
+        w(&src.join("suelto"), "s");
+        w(&dst.join("suyo"), "y");
+        let same = |p: &Path| p.metadata().unwrap().ino();
+        let before = (same(&src.join("nueva/dentro")), same(&src.join("suelto")));
+        let done = run_blocking(JobSpec::new(JobKind::Move(d.path().join("a")), vec![src.clone()]), Answer::Skip);
+        assert!(done.errors.is_empty(), "{:?}", done.errors);
+        assert_eq!((same(&dst.join("nueva/dentro")), same(&dst.join("suelto"))), before);
+        assert!(!src.exists() && dst.join("suyo").exists());
+        // Deshacer devuelve lo que ha llegado y deja lo que ya estaba.
+        let mut from: Vec<_> = done.pairs.iter().map(|p| p.0.clone()).collect();
+        from.sort();
+        assert_eq!(from, [src.join("nueva"), src.join("suelto")]);
     }
 
     #[test]

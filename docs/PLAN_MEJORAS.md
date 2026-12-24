@@ -139,7 +139,7 @@ Los flujos están en [productividad_tests.rs](../crates/luna-ui/src/productivida
 
 ### Funciones pendientes de priorizar
 
-- [ ] Búsqueda indexada opcional.
+- [x] Búsqueda indexada en Linux con el índice del escritorio, en [linux_index.rs](../crates/luna-platform/src/linux_index.rs). Si no está instalado, se recorre la carpeta como antes. En Windows falta preguntar al suyo.
 - [ ] Historial persistente de operaciones.
 - [x] Indicador visual del espacio ocupado por carpetas, en [spaces.rs](../crates/luna-ui/src/spaces.rs). Viene desactivado. Mide en un hilo de prioridad baja solo lo que se ve y recuerda lo medido.
 - [ ] Ampliación de la comparación y sincronización entre paneles.
@@ -149,7 +149,7 @@ Los flujos están en [productividad_tests.rs](../crates/luna-ui/src/productivida
 - [ ] Unificar la apariencia de vistas, menús y diálogos.
 - [ ] Revisar contraste, foco visible, accesibilidad y navegación por teclado.
 - [ ] Comprobar la paridad entre Linux y Windows y documentar las diferencias en las [guías de Linux](LINUX.md) y [Windows](TODO.md).
-- [ ] Simplificar la instalación y explicar qué funciones dependen de herramientas externas.
+- [x] Simplificar la instalación y explicar qué funciones dependen de herramientas externas: en Linux, [instalar.sh](../instalar.sh) y la [guía](LINUX.md#instalar).
 - [ ] Probar la instalación desde cero y la actualización conservando los ajustes.
 
 **Criterio de cierre.** Validar en ambos sistemas la instalación, navegación, copia, movimiento, papelera, deshacer, vista previa y terminal.

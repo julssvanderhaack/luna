@@ -115,6 +115,19 @@ pub fn unaccent(s: &str) -> String {
     s.nfd().filter(|c| !is_combining_mark(*c)).collect()
 }
 
+/// Lo mismo y, de cada uno de sus bytes, dónde está en `s` la letra de la que sale; uno más, para
+/// el final.
+pub fn unaccent_from(s: &str) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(s.len());
+    let mut from = Vec::with_capacity(s.len() + 1);
+    for (i, c) in s.char_indices() {
+        out.extend(c.nfd().filter(|c| !is_combining_mark(*c)));
+        from.resize(out.len(), i);
+    }
+    from.push(s.len());
+    (out, from)
+}
+
 /// Orden natural independiente del idioma (THB-22), para páginas de cómics y similares.
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
@@ -172,6 +185,17 @@ mod tests {
         assert_eq!(sort_key("arbol", true), sort_key("Arbol", true));
         assert_eq!(sort_key("b", true), sort_key("B", true));
         assert!(sort_key("arbol", true) < sort_key("árbol", true));
+    }
+
+    #[test]
+    fn sin_tildes_y_de_donde_sale() {
+        assert_eq!(unaccent_from("año"), ("ano".into(), vec![0, 1, 3, 4]));
+        // La tilde, como letra aparte, no deja nada.
+        assert_eq!(unaccent_from("n\u{303}a"), ("na".into(), vec![0, 3, 4]));
+        for s in ["", "abc", "Ñandú ﬁn 각 🙂"] {
+            let (bare, from) = unaccent_from(s);
+            assert_eq!((bare.as_str(), from.len(), from[from.len() - 1]), (unaccent(s).as_str(), bare.len() + 1, s.len()));
+        }
     }
 
     #[test]

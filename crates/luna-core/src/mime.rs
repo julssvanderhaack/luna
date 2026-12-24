@@ -60,17 +60,27 @@ const TABLE: &[(&str, &str)] = &[
     ("odb", "application/vnd.oasis.opendocument.base"),
     ("epub", "application/epub+zip"),
     ("log", "text/x-log"), ("rst", "text/x-rst"), ("tex", "text/x-tex"),
-    ("xls", "application/vnd.ms-excel"),
+    ("xls", "application/vnd.ms-excel"), ("xlt", "application/vnd.ms-excel"),
     ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ("xltx", "application/vnd.openxmlformats-officedocument.spreadsheetml.template"),
+    ("xlsm", "application/vnd.ms-excel.sheet.macroEnabled.12"),
+    ("xltm", "application/vnd.ms-excel.template.macroEnabled.12"),
+    ("xlsb", "application/vnd.ms-excel.sheet.binary.macroEnabled.12"),
     ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
     ("ots", "application/vnd.oasis.opendocument.spreadsheet-template"),
     ("fods", "application/vnd.oasis.opendocument.spreadsheet-flat-xml"), ("csv", "text/csv"),
     ("tsv", "text/tab-separated-values"),
-    ("ppt", "application/vnd.ms-powerpoint"),
+    ("ppt", POWERPOINT), ("pps", POWERPOINT), ("pot", GETTEXT),
     ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+    ("ppsx", "application/vnd.openxmlformats-officedocument.presentationml.slideshow"),
+    ("potx", "application/vnd.openxmlformats-officedocument.presentationml.template"),
+    ("pptm", "application/vnd.ms-powerpoint.presentation.macroEnabled.12"),
+    ("ppsm", "application/vnd.ms-powerpoint.slideshow.macroEnabled.12"),
+    ("potm", "application/vnd.ms-powerpoint.template.macroEnabled.12"),
     ("odp", "application/vnd.oasis.opendocument.presentation"),
     ("otp", "application/vnd.oasis.opendocument.presentation-template"),
     ("fodp", "application/vnd.oasis.opendocument.presentation-flat-xml"),
+    ("sxi", "application/vnd.sun.xml.impress"), ("sti", "application/vnd.sun.xml.impress.template"),
     ("cbz", "application/vnd.comicbook+zip"), ("cbr", "application/vnd.comicbook-rar"),
     ("cb7", "application/x-cb7"), ("cbt", "application/x-cbt"),
     // Código y datos
@@ -186,27 +196,37 @@ pub fn from_content(head: &[u8], len: u64) -> &'static str {
     }
 }
 
-/// `.ts` es de vídeo y de TypeScript, y sin leerlo lo dice el tamaño: el vídeo va en trozos de
-/// 188 bytes, y el código no llega a ser tan grande.
+/// Hay nombres que valen para dos cosas, y sin leer el archivo lo dice el tamaño. `.ts` es de vídeo
+/// y de TypeScript: el vídeo va en trozos de 188 bytes, y el código no llega a ser tan grande.
+/// `.pot` es de traducciones y de plantillas de PowerPoint: estas van en trozos de 512.
 pub fn by_size(named: &'static str, size: u64) -> &'static str {
     let video = size > 8 << 20 || (size % 188 == 0 && size > 256 << 10);
-    if named == "video/mp2t" && !video { TYPESCRIPT } else { named }
+    match named {
+        "video/mp2t" if !video => TYPESCRIPT,
+        GETTEXT if size > 2048 && size % 512 == 0 => POWERPOINT,
+        _ => named,
+    }
 }
 
 const TYPESCRIPT: &str = "text/x-typescript";
+const GETTEXT: &str = "text/x-gettext-translation-template";
+const POWERPOINT: &str = "application/vnd.ms-powerpoint";
 
 /// El tipo de un archivo que se va a leer: el de su nombre, `named`, salvo que no diga nada o
-/// valga para dos cosas (`.ts` es de vídeo y de TypeScript).
+/// valga para dos cosas (`.ts` y `.pot`: ver `by_size`).
 pub fn of_file(path: &std::path::Path, named: &'static str) -> &'static str {
     use std::io::Read;
+    let template = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("pot"));
     let both = named == "video/mp2t" || named == TYPESCRIPT;
-    if named != UNKNOWN && !both {
+    if named != UNKNOWN && !both && !template {
         return named;
     }
     let mut head = Vec::new();
     let read = std::fs::File::open(path).and_then(|f| f.take(512).read_to_end(&mut head));
     match read {
         Err(_) => named,
+        // Lo que guardaban los Office de antes empieza siempre igual.
+        Ok(_) if template => if head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) { POWERPOINT } else { GETTEXT },
         // Cada trozo de un vídeo empieza por la misma señal.
         Ok(_) if both => if head.first() == Some(&0x47) && head.get(188) == Some(&0x47) { "video/mp2t" } else { TYPESCRIPT },
         Ok(_) => from_content(&head, head.len() as u64),
@@ -275,6 +295,7 @@ impl FileClass {
 pub fn class_of(mime: &str) -> FileClass {
     let own = mime.strip_prefix("application/");
     let app = |list: &[&str]| own.is_some_and(|m| list.contains(&m));
+    let family = |list: &[&str]| own.is_some_and(|m| list.iter().any(|start| m.starts_with(start)));
     if mime == DIRECTORY {
         return FileClass::Folder;
     }
@@ -307,11 +328,12 @@ pub fn class_of(mime: &str) -> FileClass {
         return FileClass::Document;
     }
     if ["text/csv", "text/tab-separated-values"].contains(&mime)
-        || app(&["vnd.ms-excel", "vnd.apple.numbers", "x-gnumeric", "vnd.openxmlformats-officedocument.spreadsheetml.sheet"])
+        || app(&["vnd.apple.numbers", "x-gnumeric"])
+        || family(&["vnd.ms-excel", "vnd.openxmlformats-officedocument.spreadsheetml."])
     {
         return FileClass::Spreadsheet;
     }
-    if app(&["vnd.ms-powerpoint", "vnd.apple.keynote", "vnd.openxmlformats-officedocument.presentationml.presentation"]) {
+    if app(&["vnd.apple.keynote"]) || family(&["vnd.ms-powerpoint", "vnd.openxmlformats-officedocument.presentationml.", "vnd.sun.xml.impress"]) {
         return FileClass::Presentation;
     }
     if app(&["vnd.sqlite3", "x-sqlite3", "x-sqlite2", "vnd.ms-access", "x-msaccess", "x-dbf", "x-lmdb"]) {
@@ -399,5 +421,24 @@ mod tests {
         assert_eq!(class_of(DIRECTORY), FileClass::Folder);
         assert_eq!((class_of(from_name("a.cb7")), class_of(from_name("a.cbt"))), (FileClass::Archive, FileClass::Archive));
         assert_eq!((class_of(from_name("a.sql")), class_of(from_name("a.iso"))), (FileClass::Code, FileClass::DiskImage));
+        let all = |names: &str, class| names.split(' ').for_each(|x| assert_eq!(class_of(from_name(&format!("a.{x}"))), class, "{x}"));
+        all("ppt pps pptx ppsx potx pptm ppsm potm odp otp fodp sxi sti", FileClass::Presentation);
+        all("xls xlt xlsx xltx xlsm xltm xlsb ods ots fods csv", FileClass::Spreadsheet);
+        all("doc dot docx dotx docm dotm odt ott fodt rtf", FileClass::Document);
+    }
+
+    #[test]
+    fn los_pot_son_traducciones_o_plantillas() {
+        let named = from_name("a.pot");
+        assert_eq!((by_size(named, 0), by_size(named, 5000), by_size(named, 512 * 40)), (GETTEXT, GETTEXT, POWERPOINT));
+        // Al leerlo se sabe de verdad, también si el tamaño engañaba.
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a.POT");
+        std::fs::write(&p, "msgid \"\"\nmsgstr \"\"\n").unwrap();
+        assert_eq!((of_file(&p, GETTEXT), of_file(&p, POWERPOINT)), (GETTEXT, GETTEXT));
+        std::fs::write(&p, [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]).unwrap();
+        assert_eq!((of_file(&p, GETTEXT), of_file(&p, POWERPOINT)), (POWERPOINT, POWERPOINT));
+        // Los otros de PowerPoint no hace falta leerlos.
+        assert_eq!(of_file(&d.path().join("a.ppt"), POWERPOINT), POWERPOINT);
     }
 }

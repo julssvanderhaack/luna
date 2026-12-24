@@ -332,7 +332,14 @@ impl Transfer<'_> {
                 let mut file = fs::File::open(source).map_err(Why::Io)?;
                 to.upload(&mut file, part, &mut step).map_err(Why::Io)
             }
-            (Store::Remote(from), Store::Local) => fetch(&mut **from, source, Path::new(part), info.mtime, &mut step).map_err(Why::Io),
+            (Store::Remote(from), Store::Local) => {
+                fetch(&mut **from, source, Path::new(part), info.mtime, &mut step).map_err(Why::Io)?;
+                if self.cut {
+                    // Se va a borrar el del servidor: antes, que este no esté solo en memoria.
+                    fs::File::options().write(true).open(part).and_then(|f| f.sync_all()).map_err(Why::Io)?;
+                }
+                Ok(())
+            }
             (Store::Remote(from), Store::Remote(to)) => {
                 // De servidor a servidor, pasando por el equipo.
                 fs::create_dir_all(&self.temp).map_err(Why::Io)?;
@@ -354,7 +361,7 @@ pub fn fetch(from: &mut dyn RemoteFs, path: &str, to: &Path, mtime: i64, step: &
     if mtime > 0 {
         let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(mtime as u64));
     }
-    Ok(())
+    luna_platform::close_file(file)
 }
 
 /// Borra del todo `path`. Los enlaces se quitan, no se siguen.

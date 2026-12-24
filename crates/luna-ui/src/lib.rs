@@ -14,6 +14,7 @@ mod compare_dlg;
 mod context;
 mod crypt_dlg;
 mod dialogs;
+mod disks;
 mod dupes_dlg;
 mod fileicons;
 mod frame;
