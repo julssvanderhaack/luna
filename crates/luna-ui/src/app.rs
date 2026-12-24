@@ -1703,6 +1703,10 @@ impl LunaApp {
                 }
             }
         }
+        // Lo tecleado antes de que llegara el listado.
+        if !p.loading && p.typed.missed() {
+            p.go_to_typed(false);
+        }
     }
 
     pub fn touch_settings(&mut self) {

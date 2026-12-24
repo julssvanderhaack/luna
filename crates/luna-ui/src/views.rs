@@ -82,7 +82,7 @@ pub(crate) fn name_font(ui: &Ui, strong: bool) -> FontId {
 }
 
 /// Corta el nombre por el centro para que quepa en `w` (PAN-38).
-fn elide_middle(ui: &Ui, s: &str, font: &FontId, w: f32) -> String {
+pub(crate) fn elide_middle(ui: &Ui, s: &str, font: &FontId, w: f32) -> String {
     let width = |t: &str| text_w(ui, t, font.clone());
     if width(s) <= w {
         return s.to_string();
@@ -180,6 +180,7 @@ impl LunaApp {
         self.view_menu(&p, None, &bg, full.left_top() + vec2(16.0, 8.0), |app, m| app.background_menu(m, &p, acts));
         p.area = full;
         p.drawn.clear();
+        p.typed.over = None;
         p.sideways = false;
         if p.visible.is_empty() {
             p.offset = 0.0;
@@ -218,6 +219,9 @@ impl LunaApp {
             p.band_paint(&ui3, &lk);
         } else {
             p.band = None;
+        }
+        if active {
+            self.draw_typed(&ui3, &p);
         }
         self.tabs[t].panes[idx] = p;
     }
@@ -748,7 +752,7 @@ impl LunaApp {
         let full = ui.max_rect();
         p.page_rows = ((full.height() / row_h).floor() as usize).max(1);
         let from = p.begin(1, full.height() - 8.0, p.visible.len() as f32 * row_h + 4.0, |pos| (pos as f32 * row_h, row_h));
-        let cur = if p.scroll_to_current { p.current_pos() } else { None };
+        let cur = if p.scroll_to_current { p.current_at() } else { None };
         // Mientras se ensancha una de en medio, nada se mueve por su cuenta.
         let stick = !self.cols.stretching(ncols - 1);
         let out = scroller(ui, ScrollArea::horizontal(), IdSalt::new(("columnas", p.id)), 0, None).stick_to_right(stick).show(ui, |ui| {
@@ -784,8 +788,12 @@ impl LunaApp {
                         let origin = ui.max_rect().min;
                         let first = (vp.min.y / row_h).floor().max(0.0) as usize;
                         let last = ((vp.max.y / row_h).ceil() as usize + 1).min(count);
-                        if let Some(c) = cur.filter(|_| level == 0) {
-                            ui.scroll_to_rect(Rect::from_min_size(origin + vec2(0.0, c as f32 * row_h), vec2(10.0, row_h)), None);
+                        if let Some((_, c)) = cur.filter(|c| c.0 == level) {
+                            let row = Rect::from_min_size(origin + vec2(0.0, c as f32 * row_h), vec2(10.0, row_h));
+                            // Si no se ve, en medio; en la primera, de eso se ocupa `begin`.
+                            let view = ui.clip_rect();
+                            let hidden = row.top() < view.top() || row.bottom() > view.bottom();
+                            ui.scroll_to_rect(row, (level > 0 && hidden).then_some(Align::Center));
                         }
                         if let Some(band) = p.band_at(ui, level, 1) {
                             let here = band.x_range().intersects(rect.x_range());
@@ -798,6 +806,8 @@ impl LunaApp {
                             let row = Rect::from_min_size(origin + vec2(0.0, pos as f32 * row_h), vec2(ui.max_rect().width(), row_h));
                             if level == 0 {
                                 p.drawn.push((pos, row));
+                            } else if p.current.as_deref() == Some(key.as_str()) {
+                                p.typed.over = Some(row);
                             }
                             let resp = Self::tip(ui.interact(row, ui.scope_id().with(("e", &key)), Sense::click_and_drag()), e, None);
                             let st = State { hot: resp.hovered(), ..State::of(ui, p, e, &key) };

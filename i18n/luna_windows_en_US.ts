@@ -641,8 +641,8 @@
       <translation>Quit</translation>
     </message>
     <message>
-      <source>Saltar al archivo que empieza así</source>
-      <translation>Jump to the file that starts with that</translation>
+      <source>Ir al archivo con ese nombre</source>
+      <translation>Go to the file with that name</translation>
     </message>
     <message>
       <source>Se muestran los archivos ocultos</source>
@@ -2287,6 +2287,10 @@ You are asked only once for each repository.</translation>
     <message>
       <source>«%1» ha cambiado mientras se movía: sigue también donde estaba.</source>
       <translation>“%1” changed while it was being moved: it is still in its original place too.</translation>
+    </message>
+    <message>
+      <source>Nada se llama así</source>
+      <translation>Nothing by that name</translation>
     </message>
   </context>
 </TS>

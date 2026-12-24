@@ -80,6 +80,7 @@ mod fonts;
 mod themes;
 mod tiles;
 mod theme;
+mod typed;
 mod views;
 #[cfg(test)]
 mod views_tests;

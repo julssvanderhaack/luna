@@ -140,6 +140,13 @@ impl LunaApp {
         if results {
             self.results_keys(ctx, acts);
         }
+        if typing || renaming {
+            self.pane_mut().typed.clear();
+        } else if self.name_keys(ctx) {
+            // También desde el buscador: a partir de ahí, las teclas son de la lista.
+            self.search.focused = false;
+        }
+        let asked = acts.len();
         ctx.input_mut(|i| {
             use egui::{KeyboardShortcut as KS, Modifiers as M};
             let mut sc = |m: M, k: Key| i.consume_shortcut(&KS::new(m, k));
@@ -310,34 +317,21 @@ impl LunaApp {
             out
         });
         for (k, m) in nav {
-            // Espacio, salvo en mitad de un nombre que se está escribiendo; y dejarlo pulsado no la
-            // vuelve a abrir.
+            // El espacio de un nombre no llega aquí; y dejarlo pulsado no la vuelve a abrir.
             if k == Key::Space && m.is_none() {
-                let now = ctx.input(|i| i.time);
                 // Si un botón tiene el foco (con el tabulador), es para él.
                 let free = ctx.memory(|m| m.focused().is_none());
-                if free && pressed_once(ctx, k) && !self.pane().space_follows(now) {
+                if free && pressed_once(ctx, k) {
                     acts.push(Action::Preview);
                 }
                 continue;
             }
+            self.pane_mut().typed.clear();
             self.move_cursor(k, m);
         }
-        // Escribir salta al nombre que empieza así (PAN-61), como en el Explorador: no esconde
-        // nada.
-        let (text, now) = ctx.input(|i| {
-            let mut text = String::new();
-            if !i.modifiers.ctrl && !i.modifiers.alt {
-                for e in &i.events {
-                    if let egui::Event::Text(t) = e {
-                        text.push_str(t);
-                    }
-                }
-            }
-            (text, i.time)
-        });
-        if !text.is_empty() && !results {
-            self.pane_mut().jump_to_name(&text, now);
+        // Cualquier otra orden da por acabado el nombre que se tecleaba.
+        if acts.len() > asked {
+            self.pane_mut().typed.clear();
         }
     }
 

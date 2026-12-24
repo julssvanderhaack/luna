@@ -438,7 +438,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+L, Alt+D", "Escribir la ruta"),
     ("Ctrl+F", "Buscar archivos o texto (barra lateral)"),
     ("Espacio", "Vista previa"),
-    ("Escribir", "Saltar al archivo que empieza así"),
+    ("Escribir", "Ir al archivo con ese nombre"),
     ("Ctrl+H", "Mostrar u ocultar archivos ocultos"),
     ("Ctrl+1 … Ctrl+4", "Iconos, Compacta, Lista, Lista detallada"),
     ("Ctrl++ / Ctrl+−, Ctrl+rueda", "Iconos más grandes / más pequeños"),

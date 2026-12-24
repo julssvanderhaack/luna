@@ -117,9 +117,13 @@ impl Win {
         self.send(vec![]);
     }
 
-    /// Deja pasar un rato sin teclear.
+    /// Deja pasar un rato sin teclear: lo siguiente es ya otro nombre.
     pub fn pause(&mut self) {
-        self.time += 3.0;
+        self.wait(4.0);
+    }
+
+    pub fn wait(&mut self, seconds: f64) {
+        self.time += seconds;
         self.send(vec![]);
     }
 

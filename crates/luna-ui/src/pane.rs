@@ -3,8 +3,8 @@
 
 use crate::chores::Load;
 use crate::gestures::Band;
+use crate::typed::Typed;
 use egui::{Key, Pos2, Rect, Vec2};
-use luna_core::collate::fold;
 use luna_core::places::path_key;
 use luna_core::view::GroupKey;
 use luna_core::{Entry, Location};
@@ -12,9 +12,6 @@ use luna_integrations::git::RepoStatus;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
-
-/// Segundos sin teclear tras los que lo escrito en la lista empieza otro nombre.
-const TYPE_PAUSE: f64 = 1.0;
 
 /// Por dónde empieza a verse la lista la próxima vez que se pinte.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,9 +48,8 @@ pub struct Pane {
     pub loading: bool,
     pub error: Option<String>,
     pub gen: u64,
-    /// Lo tecleado en la lista para saltar a un nombre, y cuándo (segundos).
-    pub typed: String,
-    typed_at: f64,
+    /// Lo que se está tecleando en la lista para ir a un nombre.
+    pub typed: Typed,
     pub rename: Option<Rename>,
     /// Lo que hay que seleccionar cuando llegue el listado.
     pub pending_select: Vec<PathBuf>,
@@ -131,8 +127,7 @@ impl Pane {
             loading: true,
             error: None,
             gen: 0,
-            typed: String::new(),
-            typed_at: 0.0,
+            typed: Typed::default(),
             rename: None,
             pending_select: Vec::new(),
             pending_rename: None,
@@ -249,6 +244,16 @@ impl Pane {
         }
     }
 
+    /// En qué columna está el elemento actual y en qué fila (fuera de la vista Columnas solo hay una).
+    pub fn current_at(&self) -> Option<(usize, usize)> {
+        let k = self.current.as_ref()?;
+        let last = if self.mode == 5 { self.columns.len() } else { 0 };
+        (0..=last).find_map(|level| {
+            let pos = (0..self.level_rows(level)).find(|pos| &path_key(&self.level_row(level, *pos).path) == k)?;
+            Some((level, pos))
+        })
+    }
+
     /// Elementos seleccionados, en el orden en que se ven (también los de las columnas).
     pub fn selection(&self) -> Vec<&Entry> {
         if self.selected.is_empty() {
@@ -275,49 +280,6 @@ impl Pane {
         self.selected.insert(key.clone());
         self.anchor = Some(key.clone());
         self.current = Some(key);
-    }
-
-    /// ¿El espacio es del nombre que se está escribiendo? Si ninguno sigue así, no lo es.
-    pub fn space_follows(&self, now: f64) -> bool {
-        let want = fold(&format!("{} ", self.typed));
-        let typing = !self.typed.is_empty() && now - self.typed_at <= TYPE_PAUSE;
-        typing && self.visible.iter().any(|(i, _)| fold(&self.entries[*i].display).starts_with(&want))
-    }
-
-    /// Escribir en la lista salta al siguiente elemento cuyo nombre empieza así, sin mirar
-    /// mayúsculas ni tildes (PAN-61). Las letras seguidas se suman; repetir la misma va
-    /// pasando por los que empiezan por ella. `now`: segundos.
-    pub fn jump_to_name(&mut self, text: &str, now: f64) {
-        if now - self.typed_at > TYPE_PAUSE {
-            self.typed.clear();
-        }
-        // Un espacio solo cuenta dentro de un nombre ya empezado.
-        let mut text: String = text.chars().filter(|c| !c.is_control()).collect();
-        if self.typed.is_empty() {
-            text = text.trim_start().to_string();
-        }
-        if text.is_empty() {
-            return;
-        }
-        self.typed.push_str(&text);
-        self.typed_at = now;
-        let typed = fold(&self.typed);
-        let Some(first) = typed.chars().next() else { return };
-        let same = typed.chars().all(|c| c == first);
-        let want = if same { first.to_string() } else { typed };
-        // Con una sola letra se busca a partir del siguiente; al seguir un nombre, el actual
-        // también vale.
-        let from = match self.current_pos() {
-            Some(p) if same => p + 1,
-            Some(p) => p,
-            None => 0,
-        };
-        let n = self.visible.len();
-        let hit = (from..from + n).map(|i| i % n).find(|i| fold(&self.entries[self.visible[*i].0].display).starts_with(&want));
-        if let Some(key) = hit.and_then(|i| self.key_at(i)) {
-            self.select_only(key);
-            self.scroll_to_current = true;
-        }
     }
 
     /// En la vista de iconos, el que queda `by` filas más abajo (o más arriba), en su misma

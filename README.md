@@ -83,6 +83,8 @@ Abre una carpeta desde la vista principal o utiliza la barra lateral para accede
 
 Selecciona archivos y utiliza el menú contextual o los atajos habituales para copiarlos, cortarlos, pegarlos o cambiarles el nombre. La búsqueda permite localizar archivos; desde el menú también puedes mostrar los archivos ocultos.
 
+Para ir a un archivo de la carpeta en la que estás, escribe su nombre. Luna lo selecciona y te lleva hasta él, sin esconder los demás. Sirve también una parte del nombre, y da igual que escribas las tildes y las mayúsculas o no. Lo que vas escribiendo se ve unos segundos en una esquina de la lista: `Retroceso` borra la última letra y `Esc` lo cancela.
+
 | Acción | Atajo |
 | --- | --- |
 | Paleta de comandos | `Ctrl+Mayús+P` |
@@ -91,6 +93,7 @@ Selecciona archivos y utiliza el menú contextual o los atajos habituales para c
 | Nueva ventana | `Ctrl+N` |
 | Nueva carpeta | `Ctrl+Mayús+N` |
 | Buscar | `Ctrl+F` |
+| Ir a un archivo de la carpeta | Escribir su nombre |
 | Ir a una carpeta | `Ctrl+P` |
 | Mostrar archivos ocultos | `Ctrl+H` |
 | Renombrar selección | `F2` |

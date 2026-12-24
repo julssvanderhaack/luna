@@ -52,6 +52,7 @@ fn todo_traducido() {
         include_str!("tiles.rs"),
         include_str!("topbar.rs"),
         include_str!("transfer.rs"),
+        include_str!("typed.rs"),
         include_str!("views.rs"),
         include_str!("widgets.rs"),
         include_str!("winbtn.rs"),
