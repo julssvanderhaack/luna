@@ -152,7 +152,7 @@ mod imp {
     use std::io::{self, Read};
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use windows::core::BOOL;
     use windows::Win32::Foundation::*;
     use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
@@ -228,12 +228,13 @@ mod imp {
     }
 
     fn open(name: &str) -> io::Result<File> {
-        let mut tries = 0;
+        let start = Instant::now();
         loop {
             // Quien está al otro lado no puede hacerse pasar por quien llama.
             match OpenOptions::new().read(true).write(true).security_qos_flags(SECURITY_IDENTIFICATION.0).open(name) {
-                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) && tries < 5 => {
-                    tries += 1;
+                // Ha entrado otro antes. Con muchos a la vez puede pasar muchas veces seguidas en un
+                // momento: el límite es de tiempo, no de intentos.
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) && start.elapsed() < PATIENCE => {
                     let _ = unsafe { WaitNamedPipeW(pcw(&wide(name)), 500) };
                 }
                 r => return r,
@@ -468,10 +469,11 @@ mod tests {
         }
     }
 
-    /// Una ventana que escucha y varias carpetas abiertas a la vez: llegan todas.
+    /// Una ventana que escucha y muchas carpetas abiertas a la vez: llegan todas.
     #[test]
     #[cfg(any(windows, target_os = "linux"))]
     fn varias_a_la_vez() {
+        const MANY: usize = 40;
         let (tx, rx) = std::sync::mpsc::channel();
         let tx = std::sync::Mutex::new(tx);
         let on: Heard = std::sync::Arc::new(move |w| tx.lock().unwrap().send(w).unwrap());
@@ -494,14 +496,14 @@ mod tests {
             move |m: &[u8]| imp::tell(&dir, m)
         };
         std::thread::scope(|s| {
-            for i in 0..12 {
+            for i in 0..MANY {
                 let tell = &tell;
                 s.spawn(move || assert!(tell(&encode(&[OsString::from(format!("carpeta {i}"))])), "{i}"));
             }
         });
-        let mut got: Vec<OsString> = (0..12).flat_map(|_| rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).collect();
+        let mut got: Vec<OsString> = (0..MANY).flat_map(|_| rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).collect();
         got.sort();
-        let mut want: Vec<OsString> = (0..12).map(|i| format!("carpeta {i}").into()).collect();
+        let mut want: Vec<OsString> = (0..MANY).map(|i| format!("carpeta {i}").into()).collect();
         want.sort();
         assert_eq!(got, want);
         // La de Linux; en Windows no hay ninguna.
