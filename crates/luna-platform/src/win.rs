@@ -163,10 +163,14 @@ fn decode_page(bytes: &[u8], page: u32) -> String {
     }
 }
 
-/// Baja la prioridad de CPU y de E/S del hilo actual (HIL-02, SRCH-07).
+/// Baja la prioridad de CPU del hilo actual (HIL-02, SRCH-07).
+///
+/// No con `THREAD_MODE_BACKGROUND_BEGIN`, que baja también las del disco y la memoria. Con el
+/// disco ocupado, un hilo así puede tardar mucho en soltar lo que comparte con los demás (la
+/// memoria del proceso, los cerrojos de egui y los de Luna), y la ventana se queda esperándolo.
 pub fn lower_thread_priority() {
     unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
 }
 
@@ -1386,6 +1390,16 @@ pub fn ui_languages() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Solo la de CPU: en el modo de segundo plano, un hilo hace esperar a la ventana.
+    #[test]
+    fn la_prioridad_baja_no_es_el_modo_de_segundo_plano() {
+        let lowered = std::thread::spawn(|| {
+            lower_thread_priority();
+            unsafe { GetThreadPriority(GetCurrentThread()) }
+        });
+        assert_eq!(lowered.join().unwrap(), THREAD_PRIORITY_BELOW_NORMAL.0);
+    }
 
     #[test]
     fn ordenes_de_windows_terminal() {

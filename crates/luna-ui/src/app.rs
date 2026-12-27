@@ -1745,7 +1745,9 @@ impl LunaApp {
         let (Some(dir), false) = (&self.visit.0, self.visit.2) else { return };
         let wait = Duration::from_millis(1500).saturating_sub(self.visit.1.elapsed());
         if wait.is_zero() {
-            luna_integrations::zoxide::add(dir);
+            // Lanzar un programa puede tardar, con el disco ocupado: no desde la ventana.
+            let dir = dir.clone();
+            self.pool.spawn(move || luna_integrations::zoxide::add(&dir));
             self.visit.2 = true;
         } else {
             ctx.request_repaint_after(wait);

@@ -17,7 +17,7 @@ pub struct Pool {
 }
 
 impl Pool {
-    /// `low_priority` baja CPU y E/S de los hilos (miniaturas, conteos…).
+    /// `low_priority` baja la prioridad de los hilos (miniaturas, conteos…).
     pub fn new(name: &str, size: usize, low_priority: bool, com: bool) -> Pool {
         let (tx, rx) = unbounded::<Job>();
         let threads = (0..size.max(1))

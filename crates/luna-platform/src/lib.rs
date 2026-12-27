@@ -26,6 +26,8 @@ mod media;
 mod network;
 mod perms;
 mod system;
+#[cfg(any(windows, test))]
+mod taskbar;
 mod wsl;
 pub use extra::*;
 pub use media::*;

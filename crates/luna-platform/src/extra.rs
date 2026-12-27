@@ -85,7 +85,7 @@ pub fn mount_volume(device: &Path, secret: Option<&str>) -> Result<PathBuf, Disk
 }
 
 /// Progreso en el icono de la barra de tareas (WIN32-30). `None` lo quita.
-/// Hay que llamarla desde el hilo de la ventana; repetir el mismo valor no cuesta nada.
+/// Hay que llamarla desde el hilo de la ventana, que no espera: lo pinta otro hilo.
 pub fn set_taskbar_progress(fraction: Option<f32>) {
     imp::set_taskbar_progress(fraction);
 }
@@ -155,6 +155,7 @@ pub fn quote_arg(a: &str) -> String {
 #[cfg(windows)]
 pub(crate) mod imp {
     use super::{quote_arg, OpenWithApp, APP_USER_MODEL_ID};
+    use crate::taskbar::{Percent, Taskbar};
     use crate::{ComGuard, DiskError};
     use std::cell::RefCell;
     use std::ffi::{c_void, OsStr};
@@ -213,7 +214,8 @@ pub(crate) mod imp {
 
     /// Ventana principal de Luna: la activa del hilo o, si no, la primera ventana visible y sin
     /// dueño del proceso (a diferencia de `owner_window()` de `win.rs`, nunca devuelve una
-    /// ventana de otro programa).
+    /// ventana de otro programa). No vale una sin botón en la barra de tareas: winit tiene una
+    /// para sus mensajes que Windows da por visible.
     pub(crate) fn app_window() -> Option<HWND> {
         unsafe {
             let h = GetActiveWindow();
@@ -231,6 +233,7 @@ pub(crate) mod imp {
                 if pid == f.pid
                     && unsafe { IsWindowVisible(h) }.as_bool()
                     && unsafe { GetWindow(h, GW_OWNER) }.map_or(true, |o| o.is_invalid())
+                    && unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32 & WS_EX_TOOLWINDOW.0 == 0
                 {
                     f.found = h;
                     return BOOL(0);
@@ -819,51 +822,28 @@ pub(crate) mod imp {
     // -----------------------------------------------------------------------
     // Barra de tareas (WIN32-30)
 
-    struct Taskbar {
-        list: ITaskbarList3,
-        hwnd: HWND,
-        last: Option<u32>,
-    }
-
     thread_local! {
-        static TASKBAR: RefCell<Option<Taskbar>> = const { RefCell::new(None) };
+        static TASKBAR: RefCell<Taskbar<fn(Percent) -> bool>> = const { RefCell::new(Taskbar::new(paint_progress)) };
     }
 
     pub fn set_taskbar_progress(fraction: Option<f32>) {
-        let Some(hwnd) = app_window() else { return };
-        let value = fraction.map(|f| (f.clamp(0.0, 1.0) * 1000.0).round() as u32);
-        TASKBAR.with(|t| {
-            let mut t = t.borrow_mut();
-            if t.is_none() {
-                // COM queda iniciado en el hilo mientras viva el objeto (todo el programa).
-                std::mem::forget(ComGuard::new());
-                let list: Option<ITaskbarList3> =
-                    unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) }.ok();
-                let Some(list) = list else { return };
-                if unsafe { list.HrInit() }.is_err() {
-                    return;
+        TASKBAR.with_borrow_mut(|t| t.show(fraction));
+    }
+
+    /// Lo pinta en el icono de la ventana. Dice si ha podido.
+    fn paint_progress(percent: Percent) -> bool {
+        let Some(hwnd) = app_window() else { return false };
+        // COM, solo mientras se usa: el hilo pasa el resto del tiempo esperando.
+        let _com = ComGuard::new();
+        unsafe {
+            let Ok(list) = CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER) else { return false };
+            list.HrInit().is_ok()
+                && match percent {
+                    Some(p) => list.SetProgressValue(hwnd, p.into(), 100),
+                    None => list.SetProgressState(hwnd, TBPF_NOPROGRESS),
                 }
-                *t = Some(Taskbar { list, hwnd, last: None });
-            }
-            let Some(tb) = t.as_mut() else { return };
-            if tb.hwnd == hwnd && tb.last == value {
-                return;
-            }
-            unsafe {
-                let ok = match value {
-                    Some(v) => {
-                        let _ = tb.list.SetProgressState(hwnd, TBPF_NORMAL);
-                        tb.list.SetProgressValue(hwnd, v as u64, 1000).is_ok()
-                    }
-                    None => tb.list.SetProgressState(hwnd, TBPF_NOPROGRESS).is_ok(),
-                };
-                // Si el botón aún no existe, se reintenta en la siguiente llamada.
-                if ok {
-                    tb.hwnd = hwnd;
-                    tb.last = value;
-                }
-            }
-        });
+                .is_ok()
+        }
     }
 
     // Lista de accesos
