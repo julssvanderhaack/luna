@@ -62,12 +62,25 @@ fn starts_of(widths: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+// Las pruebas miran lo que se le pide a la ventana, y no deben tocar las del escritorio.
+fn minimize(ctx: &egui::Context) {
+    if cfg!(test) || !luna_platform::hyprland::minimize() {
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+}
+
+fn toggle_maximized(ctx: &egui::Context, maximized: bool) {
+    if cfg!(test) || !luna_platform::hyprland::toggle_maximized() {
+        ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+    }
+}
+
 impl LunaApp {
     /// Arrastrar una zona libre de la cabecera mueve la ventana; el doble clic la maximiza.
     fn title_area(&self, ui: &Ui, r: Rect, id: &str, maximized: bool) -> Response {
         let resp = ui.interact(r, Id::unique(id), Sense::click_and_drag());
         if resp.double_clicked() {
-            ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+            toggle_maximized(ui.ctx(), maximized);
         } else if resp.drag_started_by(egui::PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
@@ -89,11 +102,13 @@ impl LunaApp {
         };
         let buttons_width = if position == Hidden { 0.0 } else { style.width() };
         let button_rect = if position == Left { bar.with_max_x(bar.left() + buttons_width) } else { bar };
-        let button = (position != Hidden).then(|| winbtn::window_buttons(ui, button_rect, style, &lk, maximized)).flatten();
+        let repaint = ctx.clone();
+        let show_restore = luna_platform::hyprland::hypr_maximized(maximized, move || repaint.request_repaint());
+        let button = (position != Hidden).then(|| winbtn::window_buttons(ui, button_rect, style, &lk, show_restore)).flatten();
         match button {
             Some(Btn::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
-            Some(Btn::Maximize) => ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized)),
-            Some(Btn::Minimize) => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+            Some(Btn::Maximize) => toggle_maximized(&ctx, maximized),
+            Some(Btn::Minimize) => minimize(&ctx),
             None => {}
         }
 

@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 mod extra;
+pub mod hyprland;
 #[cfg(target_os = "linux")]
 mod linux_apps;
 #[cfg(target_os = "linux")]
